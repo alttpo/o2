@@ -62,6 +62,9 @@ export function GameViewALTTP({ch, vm}: GameViewProps) {
     const [syncUnderworldLocal, setsyncUnderworldLocal] = useState(true);
     const [syncOverworldLocal, setsyncOverworldLocal] = useState(true);
     const [syncTorches, setsyncTorches] = useState(true);
+    const [syncRupees, setsyncRupees] = useState(false);
+    const [syncBombs, setsyncBombs] = useState(false);
+    const [syncArrows, setsyncArrows] = useState(false);
     const [syncEnemiesKilled, setsyncEnemiesKilled] = useState(true);
     const [killDeadEnemies, setkillDeadEnemies] = useState(true);
     const [syncSfx, setsyncSfx] = useState(true);
@@ -105,6 +108,9 @@ export function GameViewALTTP({ch, vm}: GameViewProps) {
         setsyncUnderworldLocal(game.syncUnderworldLocal);
         setsyncOverworldLocal(game.syncOverworldLocal);
         setsyncTorches(game.syncTorches);
+        setsyncRupees(game.syncRupees);
+        setsyncBombs(game.syncBombs);
+        setsyncArrows(game.syncArrows);
         setsyncEnemiesKilled(game.syncEnemiesKilled);
         setkillDeadEnemies(game.killDeadEnemies);
         setsyncSfx(game.syncSfx);
@@ -421,6 +427,33 @@ export function GameViewALTTP({ch, vm}: GameViewProps) {
                            checked={syncTorches}
                            onChange={setField.bind(this, sendGameCommand, setsyncTorches, "syncTorches", getTargetChecked)}
                     />Torches
+                </label></div>
+
+                <div><label for="syncRupees"
+                       title="Rupees picked up and spent by every player; syncs the changes, so one player picking up a rupee gives every player a rupee">
+                    <input type="checkbox"
+                           id="syncRupees"
+                           checked={syncRupees}
+                           onChange={setField.bind(this, sendGameCommand, setsyncRupees, "syncRupees", getTargetChecked)}
+                    />Rupees
+                </label></div>
+
+                <div><label for="syncBombs"
+                       title="Bombs picked up and used by every player; syncs the changes, up to each player's capacity">
+                    <input type="checkbox"
+                           id="syncBombs"
+                           checked={syncBombs}
+                           onChange={setField.bind(this, sendGameCommand, setsyncBombs, "syncBombs", getTargetChecked)}
+                    />Bombs
+                </label></div>
+
+                <div><label for="syncArrows"
+                       title="Arrows picked up and fired by every player; syncs the changes, up to each player's capacity">
+                    <input type="checkbox"
+                           id="syncArrows"
+                           checked={syncArrows}
+                           onChange={setField.bind(this, sendGameCommand, setsyncArrows, "syncArrows", getTargetChecked)}
+                    />Arrows
                 </label></div>
             </div>
             <div style="margin-top: 0.5em"><label for="disableBgMusic"

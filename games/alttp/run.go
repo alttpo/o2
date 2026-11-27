@@ -619,6 +619,7 @@ func (g *Game) readMainComplete(rsps []snes.Response) {
 				// key counts without attributing any changes to the local player and re-adopt the group's counts:
 				g.invalidateSmallKeys(true)
 				g.invalidateHearts(true)
+				g.invalidateConsumables(true)
 			}
 		}
 		g.lastModule = moduleStaging

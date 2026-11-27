@@ -88,6 +88,7 @@ var msgTypeNames = []struct {
 	{MsgSmallKeys, "small keys"},
 	{MsgSmallKeysChanges, "small keys changes"},
 	{MsgHearts, "hearts"},
+	{MsgConsumables, "consumables"},
 	{MsgReset, "reset"},
 	{MsgRunTiming, "run timing"},
 	{MsgRunRestore, "run restore"},

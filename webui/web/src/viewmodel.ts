@@ -89,6 +89,9 @@ export interface GameALTTPViewModel extends GameViewModel {
     syncUnderworldLocal: boolean;
     syncOverworldLocal: boolean;
     syncTorches: boolean;
+    syncRupees: boolean;
+    syncBombs: boolean;
+    syncArrows: boolean;
     syncEnemiesKilled: boolean;
     killDeadEnemies: boolean;
     syncSfx: boolean;

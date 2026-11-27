@@ -10,7 +10,8 @@ import (
 //
 // Each frame, o2 sends at most one packet to all players and one to the players in its sector (see BANDWIDTH.md):
 //
-//   - To all players: the location, crystal switch (in the dungeon), manipulable objects, small keys and hearts. They are sent when they
+//   - To all players: the location, crystal switch (in the dungeon), manipulable objects, small keys, hearts and
+//     consumables (rupees, bombs, arrows). They are sent when they
 //     change and refreshed every few frames (see changeSender). alttpo stops parsing a packet at the first message
 //     type it doesn't know, so the newest types go last.
 //   - To the sector: Link's sprites, the room's state in the dungeon (torches, star switch, manipulable objects, trap
@@ -43,8 +44,8 @@ type sendState struct {
 	frame   uint8
 	frameOK bool
 
-	location, crystal, manip, smallKeys, hearts changeSender
-	sprites, enemiesKilled                      changeSender
+	location, crystal, manip, smallKeys, hearts, consumables changeSender
+	sprites, enemiesKilled                                   changeSender
 	// the room's messages to the sector:
 	torches, star, roomManip, roomState, roomDoors, flyingTiles, roomKills, rupees changeSender
 	// whether the crystal switch was last sent as known:
@@ -159,6 +160,10 @@ func (g *Game) sendPackets() {
 	// the newest:
 	g.addSmallKeysCompact(all)
 	g.addOnChange(all, &st.hearts, smallKeysRefresh, g.SerializeHearts)
+	if g.anyConsumableSyncEnabled() {
+		// rupees, bombs and arrows (delta based; shared with alttpo's Consumables.as):
+		g.addOnChange(all, &st.consumables, smallKeysRefresh, g.SerializeConsumables)
+	}
 
 	g.sendIfAny(all)
 

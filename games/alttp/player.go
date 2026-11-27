@@ -153,6 +153,8 @@ type Player struct {
 
 	SmallKeys smallKeysRemote
 	Hearts    heartsRemote
+	// Consumables is the player's rupees, bombs and arrows state; see syncconsumables.go:
+	Consumables consumablesRemote
 	// the features the player's client has and the full messages its changes are relative to (see compact.go):
 	Compact compactRemote
 

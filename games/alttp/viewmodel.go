@@ -412,6 +412,9 @@ type setFieldArgs struct {
 	SyncProgress     *bool `json:"syncProgress"`
 	SyncHearts       *bool `json:"syncHearts"`
 	SyncSmallKeys    *bool `json:"syncSmallKeys"`
+	SyncRupees       *bool `json:"syncRupees"`
+	SyncBombs        *bool `json:"syncBombs"`
+	SyncArrows       *bool `json:"syncArrows"`
 	SyncUnderworld   *bool `json:"syncUnderworld"`
 	SyncOverworld    *bool `json:"syncOverworld"`
 	SyncChests       *bool `json:"syncChests"`
@@ -456,6 +459,18 @@ func (c *setFieldCmd) Execute(args interfaces.CommandArgs) error {
 	}
 	if f.SyncSmallKeys != nil {
 		g.SyncSmallKeys = *f.SyncSmallKeys
+		g.clean = false
+	}
+	if f.SyncRupees != nil {
+		g.SyncRupees = *f.SyncRupees
+		g.clean = false
+	}
+	if f.SyncBombs != nil {
+		g.SyncBombs = *f.SyncBombs
+		g.clean = false
+	}
+	if f.SyncArrows != nil {
+		g.SyncArrows = *f.SyncArrows
 		g.clean = false
 	}
 	if f.SyncOverworld != nil {

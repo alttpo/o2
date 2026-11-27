@@ -282,6 +282,27 @@ so two players collecting different heart pieces at about the same time ended up
 - **Not handled.** Two players collecting the *same* heart piece in the same moment both count it. The heart piece
   removal below makes that unlikely.
 
+## Consumables
+
+o2 (`games/alttp/syncconsumables.go`) and alttpo (`Consumables.as`) share rupees, bombs and arrows as deltas in game
+protocol v2 message 0x24, like small keys: one player picking up a rupee gives every player with "Rupees" synced a
+rupee. Each consumable has its own setting ("Rupees", "Bombs", "Arrows"; off by default).
+
+- **Message format (0x24).** `session u32`, `count u8` (3), then for rupees, bombs and arrows: `net i32`, `value u16`
+  (`$FFFF` if unknown or not synced), `ts u32`. Sent to all players when it changes and every 32 sends, while any of
+  the three is synced.
+- **The counts.** Rupees: the goal `$7EF360` (16-bit; the HUD counts `$7EF362` towards it), taken as at most the
+  HUD's cap (999, or 9999 in randomizers: the operand of the `LDA.w #999` at `$0DDBF0`). Bombs: `$7EF343`. Arrows:
+  `$7EF377`. Refills (`$7EF375`, `$7EF376`) add one a frame, each a change.
+- **Local changes.** Sampled in modules `$07`/`$09`/`$0B` with submodule 0. A consumable whose sync is off keeps its
+  `net` and is sent as unknown; turning it on re-reads it and catches up to the group again. The arrows are not sampled
+  or written while an archery game sprite (`$65`) is active, since it sets them back every frame.
+- **Receiving and applying** as for small keys (baseline, pending sum from players on the same team, catch up once to
+  the latest changed or highest value), capped at `[0, capacity]`: the rupee cap above, and for bombs and arrows the
+  capacity from `$7EF370`/`$7EF371` (the vanilla tables `10..50` and `30..70` by upgrade level, the value itself in
+  randomizers). A write taking the arrows to or from zero sets the bow (`$7EF340`) to 1/3 or 2/4 as `Hud_RefreshIcon`
+  does.
+
 ## Overworld heart pieces
 
 Picking up a heart piece (`$EB`) or heart container (`$EA`) on the overworld sets bit `$40` of the area's flags

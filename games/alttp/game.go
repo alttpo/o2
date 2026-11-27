@@ -164,8 +164,9 @@ type Game struct {
 	// the local player's run timing; see runtiming.go:
 	runTiming runTimingLocal
 
-	smallKeys smallKeysLocal
-	hearts    heartsLocal
+	smallKeys   smallKeysLocal
+	hearts      heartsLocal
+	consumables consumablesLocal
 
 	// overworld area flags ($7EF280..$7EF33F) last read, to send them as soon as they change:
 	owFlags      [0xC0]uint8
@@ -226,6 +227,10 @@ type Game struct {
 	SyncProgress     bool   `json:"syncProgress"`
 	SyncHearts       bool   `json:"syncHearts"`
 	SyncSmallKeys    bool   `json:"syncSmallKeys"`
+	// SyncRupees, SyncBombs and SyncArrows share the changes to each consumable as deltas; see syncconsumables.go:
+	SyncRupees bool `json:"syncRupees"`
+	SyncBombs  bool `json:"syncBombs"`
+	SyncArrows bool `json:"syncArrows"`
 	// SyncUnderworld and SyncOverworld ("Underworld (Global)", "Overworld (Global)") share the dungeon room flags and
 	// the overworld area flags in SRAM, which every player keeps for good:
 	SyncUnderworld bool `json:"syncUnderworld"`
@@ -360,6 +365,7 @@ func (g *Game) FirstFrame() {
 	// SNES state may have changed while disconnected; re-read small key counts without attributing changes:
 	g.invalidateSmallKeys(false)
 	g.invalidateHearts(false)
+	g.invalidateConsumables(false)
 	g.owFlagsKnown = [0xC0]bool{}
 	g.resetCrystalSwitch()
 	g.resetStarSwitch()

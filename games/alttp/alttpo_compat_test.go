@@ -165,6 +165,10 @@ func alttpoParseBody(t uint8, r []byte, parsed *alttpoParsed) (c int, known bool
 		skip(int(u8()) * 7)
 	case MsgHearts:
 		skip(4 + 2 + 1)
+	case MsgConsumables:
+		// Consumables.as: session u32, count u8, then net i32, value u16, ts u32 each:
+		skip(4)
+		skip(int(u8()) * 10)
 	case MsgSmallKeysChanges:
 		u8() // base
 		skip(int(u8()) * 8)
@@ -305,6 +309,15 @@ func (p *alttpoPacket) heartDeltas(session uint32, net int16, value uint8) *altt
 	return p.m(MsgHearts).u32(session).u16(uint16(net)).u8(value)
 }
 
+// consumableDeltas writes message 0x24 as Consumables.as's serialize does.
+func (p *alttpoPacket) consumableDeltas(session uint32, net [consumableCount]int32, value [consumableCount]uint16, ts [consumableCount]uint32) *alttpoPacket {
+	p.m(MsgConsumables).u32(session).u8(consumableCount)
+	for k := 0; k < consumableCount; k++ {
+		p.u32(uint32(net[k])).u16(value[k]).u32(ts[k])
+	}
+	return p
+}
+
 // TestAlttpoCompat_O2PacketsParseInAlttpo captures every packet o2 sends over several hundred frames and verifies that
 // they all parse under alttpo's rules: framing, and the body of every message type both share.
 func TestAlttpoCompat_O2PacketsParseInAlttpo(t *testing.T) {
@@ -317,6 +330,7 @@ func TestAlttpoCompat_O2PacketsParseInAlttpo(t *testing.T) {
 	gs.g.players[0] = *gs.g.local
 	gs.g.local = &gs.g.players[0]
 	gs.g.local.GameStartTime = time.Now()
+	gs.g.SyncRupees = true
 
 	gs.e.WRAM[0x10] = 0x07
 	gs.e.WRAM[0x040C] = 0x04
@@ -362,7 +376,7 @@ func TestAlttpoCompat_O2PacketsParseInAlttpo(t *testing.T) {
 	if allCount == 0 || sectorCount == 0 {
 		t.Fatalf("expected packets to all and to the sector; got %d and %d", allCount, sectorCount)
 	}
-	for _, ty := range []MessageType{MsgLocation, MsgWRAM, MsgSRAM, MsgRunTiming, MsgReset} {
+	for _, ty := range []MessageType{MsgLocation, MsgWRAM, MsgSRAM, MsgRunTiming, MsgReset, MsgConsumables} {
 		if seen[uint8(ty)] == 0 {
 			t.Errorf("expected o2 to send message type %#02x", ty)
 		}
@@ -697,6 +711,39 @@ func TestAlttpoCompat_HeartDeltasFromAlttpo(t *testing.T) {
 	send(5, 17)
 	h.frames(8)
 	h.expectHearts("no change", 4<<3, 1)
+}
+
+func TestAlttpoCompat_ConsumableDeltasFromAlttpo(t *testing.T) {
+	h := newConsumablesScenario(t, 1, 100, 5, 10)
+	g := h.gs[0].g
+
+	frame := uint8(0)
+	send := func(net [consumableCount]int32, value [consumableCount]uint16) {
+		frame++
+		p := newAlttpoPacket(3, frame)
+		p.location(0x09, 0xFF, uint32(hpAreaB), 0, 0)
+		p.consumableDeltas(0x13572468, net, value, [consumableCount]uint32{1, 1, 1})
+		p.name("alttpo")
+		p.send(t, g)
+	}
+
+	// first message only establishes a baseline:
+	send([consumableCount]int32{40, -3, 7}, [consumableCount]uint16{100, 5, 10})
+	h.frames(8)
+	if name := g.players[3].Name(); name != "alttpo" {
+		t.Fatalf("expected parsing to continue past consumables; name = %q", name)
+	}
+	h.expectConsumables("baseline", 100, 5, 10)
+
+	// the alttpo player picks up a rupee, uses a bomb and picks up 5 arrows:
+	send([consumableCount]int32{41, -4, 12}, [consumableCount]uint16{101, 4, 15})
+	h.frames(8)
+	h.expectConsumables("alttpo changes", 101, 4, 15)
+
+	// repeated messages without changes don't apply anything:
+	send([consumableCount]int32{41, -4, 12}, [consumableCount]uint16{101, 4, 15})
+	h.frames(8)
+	h.expectConsumables("no change", 101, 4, 15)
 }
 
 // TestAlttpoCompat_UnknownMessageTypeKeepsPacket verifies that a message type o2 does not know (e.g. one added by a newer

@@ -62,6 +62,7 @@ func (g *Game) initSync() {
 	// WRAM offsets for small keys, crystal switches, etc:
 	g.initSmallKeysSync()
 	g.initHeartsSync()
+	g.initConsumablesSync()
 	g.resetCrystalSwitch()
 	g.resetStarSwitch()
 	g.resetEnemiesKilled()

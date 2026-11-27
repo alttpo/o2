@@ -414,6 +414,23 @@ func (g *Game) generateUpdateAsm(a *asm.Emitter) bool {
 			}
 		}
 
+		if g.anyConsumableSyncEnabled() {
+			g.adoptConsumables()
+			for k := 0; k < consumableCount; k++ {
+				if u, ta, confirmers := g.generateConsumableUpdate(k, newEmitter, genIndex); u != nil {
+					// don't emit the routine if it pushes us over the code size limit:
+					if ta.Len()+a.Len()+epilogSize <= updateBufSize {
+						genIndex += uint32(len(confirmers))
+						asmConfirmers = append(asmConfirmers, confirmers...)
+						u.begin()
+
+						a.Append(ta)
+						updated = true
+					}
+				}
+			}
+		}
+
 		if g.SyncOverworldLocal {
 			if u, ta := g.generateOwEventsUpdate(newEmitter, genIndex); u != nil {
 				// don't emit the routine if it pushes us over the code size limit:
