@@ -6,6 +6,7 @@ import (
 
 	"github.com/alttpo/snes/asm"
 	"o2/games"
+	"o2/snes"
 )
 
 // Pendant and crystal counters (VT randomizers)
@@ -77,9 +78,27 @@ func (g *Game) syncPrizeCounter(fieldOffs uint16, mask uint8) games.SyncableCust
 }
 
 // isDoorRandomizer reports whether the ROM is made by the Door Randomizer from version 1.3 on, whose SRAM layout differs
-// from ALTTPR's in a few places; see isDoorRandomizerTitle.
+// from ALTTPR's in a few places. The ROM says so with its version (romDoorRandomizerVersion), whatever its title: the
+// Overworld Randomizer and avianart.games make Door Randomizer ROMs titled e.g. "ORAVT_1_1_0bxpcyNmN". A ROM without
+// the version is told by its title (isDoorRandomizerTitle).
 func (g *Game) isDoorRandomizer() bool {
-	return isDoorRandomizerTitle(g.rom.Header.Title[:])
+	return isDoorRandomizerROM(g.rom)
+}
+
+func isDoorRandomizerROM(rom *snes.ROM) bool {
+	if version, ok := romDoorRandomizerVersion(rom); ok && version != "" {
+		return isDoorRandomizerVersionAtLeast13(version)
+	}
+	return isDoorRandomizerTitle(rom.Header.Title[:])
+}
+
+// isDoorRandomizerVersionAtLeast13 reports whether a Door Randomizer version, e.g. "1.5.10-u", is 1.3 or later.
+func isDoorRandomizerVersionAtLeast13(version string) bool {
+	var major, minor int
+	if n, _ := fmt.Sscanf(version, "%d.%d", &major, &minor); n < 2 {
+		return false
+	}
+	return major > 1 || major == 1 && minor >= 3
 }
 
 // isDoorRandomizerTitle reports whether a ROM title is the Door Randomizer's from version 1.3 on: "DR" and the first

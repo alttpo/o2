@@ -532,6 +532,13 @@ func (g *Game) Start() {
 	}
 	g.running = true
 
+	description, _ := describeROM(g.rom)
+	log.Printf("alttp: ROM %q is %s\n", g.rom.Header.Title[:], description)
+	if w := unrecognizedROMWarning(g.rom); w != "" {
+		log.Println("alttp: " + w)
+		g.PushNotification(w)
+	}
+
 	g.NotifyView()
 
 	go func() {

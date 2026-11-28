@@ -10,6 +10,7 @@ var itemSwapRandomizerTitles = []string{
 	"VT ry08z8Q5y5",
 	"ER101_1_1_288795599",
 	"DR101_1_1_288795599",
+	"ORAVT_1_1_0bxpcyNmN",
 	"AP250_1_1_16070690178",
 	"BM250_1_1_16070690178",
 	"BD251_1_1_23654700304",

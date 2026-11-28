@@ -26,6 +26,12 @@ func setupTestLogger(t *testing.T) (logger *testLogger) {
 }
 
 func createTestEmulator(romTitle string, logger io.Writer) (system *emulator.System, rom *snes.ROM, err error) {
+	return createTestEmulatorPrep(romTitle, logger, nil)
+}
+
+// createTestEmulatorPrep is createTestEmulator with prep, if not nil, writing to the ROM image before it is made into
+// the test ROM, e.g. the marks a randomizer leaves in it.
+func createTestEmulatorPrep(romTitle string, logger io.Writer, prep func(rom []byte)) (system *emulator.System, rom *snes.ROM, err error) {
 	// create the SNES emulator: a CPU, and a PPU for its scanline counter (see testPPU):
 	system = &emulator.System{
 		Logger:  logger,
@@ -33,6 +39,10 @@ func createTestEmulator(romTitle string, logger io.Writer) (system *emulator.Sys
 	}
 	if err = system.CreateEmulator(); err != nil {
 		return
+	}
+
+	if prep != nil {
+		prep(system.ROM[:])
 	}
 
 	// create a ROM for testing our patch process and the generated ASM code:

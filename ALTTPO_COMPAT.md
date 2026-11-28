@@ -336,8 +336,15 @@ game adds when a crystal it already has is picked up again. alttpo still syncs t
 The NPC flags `$7EF410`/`$7EF411` (which NPCs and tablets gave their items) are bitfields and are now synced as bits
 by o2, as alttpo does; o2 used to take the highest value, which lost bits.
 
-The Door Randomizer (title `DRnnn_`, version 1.3 and later) keeps the locations checked per dungeon in words at
-`$7EF4B0` (ALTTPR: bytes at `$7EF4C0`); o2 syncs the low bytes there. alttpo's Door Randomizer mapping sends neither
+The Door Randomizer keeps the locations checked per dungeon in words at `$7EF4B0` from version 1.3 on (ALTTPR: bytes
+at `$7EF4C0`); o2 syncs the low bytes there.
+
+A Door Randomizer ROM is told by the `"DR"` its base patch writes at `$A7:8000` (PC `0x138000`, followed by `DRMode`),
+and its version by the string at `$A7:8010` (e.g. `1.5.10-u`, written since March 2023), whatever the title. The
+Overworld Randomizer (built on the Door Randomizer, `"OR"` at `$AA:8000` and its version at `$AA:8010`) and
+avianart.games title their ROMs differently, e.g. `ORAVT_1_1_0bxpcyNmN`; o2 took such a ROM for the vanilla game and
+synced none of the randomizer's SRAM. o2 logs which game it takes the ROM for, and warns the player in a notification
+when it recognizes neither the title nor the marks. alttpo's Door Randomizer mapping sends neither
 `DungeonsCompleted $7EF472` nor `CrystalCounter $7EF476`, so for alttpo players a boss whose prize another player
 already got drops it again.
 

@@ -209,10 +209,15 @@ func (t *testQueue) IsTerminalError(err error) bool {
 }
 
 func createTestGameSync(romTitle string, playerName string, logger io.Writer) (gs gameSync, err error) {
+	return createTestGameSyncPrep(romTitle, nil, playerName, logger)
+}
+
+// createTestGameSyncPrep is createTestGameSync with prep writing to the ROM image; see createTestEmulatorPrep.
+func createTestGameSyncPrep(romTitle string, prep func(rom []byte), playerName string, logger io.Writer) (gs gameSync, err error) {
 	var rom *snes.ROM
 
 	// ROM title must start with "VT " to indicate randomizer
-	gs.e, rom, err = createTestEmulator(romTitle, logger)
+	gs.e, rom, err = createTestEmulatorPrep(romTitle, logger, prep)
 	if err != nil {
 		return
 	}

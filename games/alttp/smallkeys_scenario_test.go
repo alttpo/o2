@@ -33,11 +33,18 @@ type skScenario struct {
 
 func newSKScenario(t *testing.T, players int) *skScenario {
 	t.Helper()
+	return newSKScenarioROM(t, players, "VT test", nil)
+}
+
+// newSKScenarioROM is newSKScenario with every player's ROM titled romTitle and prep writing to its image; see
+// createTestEmulatorPrep.
+func newSKScenarioROM(t *testing.T, players int, romTitle string, prep func(rom []byte)) *skScenario {
+	t.Helper()
 	h := &skScenario{t: t}
 
 	clients := make([]*testClient, 0, players)
 	for i := 0; i < players; i++ {
-		gs, err := createTestGameSync("VT test", fmt.Sprintf("g%d", i+1), io.Discard)
+		gs, err := createTestGameSyncPrep(romTitle, prep, fmt.Sprintf("g%d", i+1), io.Discard)
 		if err != nil {
 			t.Fatal(err)
 		}

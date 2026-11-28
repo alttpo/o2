@@ -1,8 +1,10 @@
 package alttp
 
 import (
+	"fmt"
 	"log"
 	"o2/snes"
+	"strings"
 )
 
 type romFunction int
@@ -71,12 +73,24 @@ const (
 )
 
 func (g *Game) isVTRandomizer() bool {
-	return isVTRandomizerTitle(g.rom.Header.Title[:])
+	return isVTRandomizerROM(g.rom)
+}
+
+// isVTRandomizerROM reports whether a ROM is made by one of the randomizers built on the VT randomizer's base patch
+// (z3randomizer): by its title (isVTRandomizerTitle), or by the marks the Door Randomizer's base patch leaves in the ROM
+// whatever the title, which the Overworld Randomizer (built on it) and sites like avianart.games change, e.g.
+// "ORAVT_1_1_0bxpcyNmN" for an Overworld and Door Randomizer seed from avianart; see romDoorRandomizerVersion.
+func isVTRandomizerROM(rom *snes.ROM) bool {
+	if isVTRandomizerTitle(rom.Header.Title[:]) {
+		return true
+	}
+	_, ok := romDoorRandomizerVersion(rom)
+	return ok
 }
 
 // isVTRandomizerTitle reports whether a ROM title is one of the randomizers built on the VT randomizer's base patch
 // (z3randomizer), as alttpo's ROMMapping detect() recognizes them: ALTTPR "VT <seed>", and "XXnnn_..." for the
-// Entrance and Door Randomizers (ER, DR), Archipelago (AP) and Berserker MultiWorld (BM, BD) e.g.
+// Entrance, Door and Overworld Randomizers (ER, DR, OR), Archipelago (AP) and Berserker MultiWorld (BM, BD) e.g.
 // "ER101_1_1_288795599". These all let the Y button swap the item in the bow, boomerang, mushroom and flute slots
 // ($7EF340, $7EF341, $7EF344, $7EF34C) among the items $7EF38C and $7EF38E track, so those slots must not sync as
 // in the vanilla game: the highest value would win and undo the local player's choice of e.g. shovel over flute.
@@ -88,10 +102,92 @@ func isVTRandomizerTitle(title []byte) bool {
 		return false
 	}
 	switch string(title[0:2]) {
-	case "ER", "DR", "AP", "BM", "BD":
+	case "ER", "DR", "OR", "AP", "BM", "BD":
 		return true
 	}
 	return false
+}
+
+const (
+	// romDoorRandomizerMark is where the Door Randomizer's base patch puts "DR" ($A7:8000, doorrando.asm), followed by
+	// DRMode; the Overworld Randomizer's puts "OR" at $AA:8000 (owrando.asm):
+	romDoorRandomizerMark = 0x138000
+	// romDoorRandomizerVersionAddr is where the Door Randomizer (since March 2023) writes its version, e.g. "1.5.10-u"
+	// (DRVersionInfo at $A7:8010, 16 bytes):
+	romDoorRandomizerVersionAddr = 0x138010
+)
+
+// romDoorRandomizerVersion returns the version the Door Randomizer wrote in a ROM it made, e.g. "1.5.10-u", or "" for a
+// version before March 2023 that didn't write one; ok is false for a ROM the Door Randomizer didn't make.
+func romDoorRandomizerVersion(rom *snes.ROM) (version string, ok bool) {
+	c := rom.Contents
+	if len(c) < romDoorRandomizerVersionAddr+0x10 {
+		return
+	}
+	switch string(rom.Header.Title[:]) {
+	case "THE LEGEND OF ZELDA  ", "ZELDANODENSETSU      ":
+		// an expanded vanilla ROM repeats its first MiB here:
+		return
+	}
+	if c[romDoorRandomizerMark] != 'D' || c[romDoorRandomizerMark+1] != 'R' {
+		return
+	}
+	return romVersionString(c[romDoorRandomizerVersionAddr : romDoorRandomizerVersionAddr+0x10]), true
+}
+
+// describeROM says which game o2 takes a ROM for, e.g. "Door Randomizer 1.5.10-u (Overworld Randomizer 0.8.0.4-u)"; it
+// is not recognized when neither its title nor the marks a randomizer leaves in it are ones o2 knows, and o2 then syncs
+// it as the vanilla game, or as a randomizer if only the title looked like one.
+func describeROM(rom *snes.ROM) (description string, recognized bool) {
+	title := rom.Header.Title[:]
+	if version, ok := romDoorRandomizerVersion(rom); ok {
+		if version == "" {
+			version = "before 1.3"
+		}
+		description = "Door Randomizer " + version
+		if c := rom.Contents; len(c) >= 0x150020 && c[0x150000] == 'O' && c[0x150001] == 'R' {
+			description += " (Overworld Randomizer " + romVersionString(c[0x150010:0x150020]) + ")"
+		}
+		return description, true
+	}
+	switch string(title) {
+	case "THE LEGEND OF ZELDA  ":
+		return "the vanilla USA game", true
+	case "ZELDANODENSETSU      ":
+		return "the vanilla Japanese game", true
+	}
+	if isVTRandomizerTitle(title) {
+		if string(title[0:3]) == "VT " {
+			return "ALTTPR (VT randomizer)", true
+		}
+		return fmt.Sprintf("%s randomizer", title[0:2]), true
+	}
+	if isVTRandomizerROM(rom) {
+		return "VT randomizer", true
+	}
+	return "the vanilla game", false
+}
+
+// romVersionString returns the printable start of a version string from the ROM, e.g. "0.8.0.4-u":
+func romVersionString(v []byte) string {
+	n := 0
+	for n < len(v) && v[n] >= 0x20 && v[n] < 0x7F {
+		n++
+	}
+	return string(v[:n])
+}
+
+// unrecognizedROMWarning returns the warning to show the player about a ROM o2 doesn't recognize, or "":
+func unrecognizedROMWarning(rom *snes.ROM) string {
+	description, recognized := describeROM(rom)
+	if recognized {
+		return ""
+	}
+	return fmt.Sprintf(
+		"warning: o2 does not recognize the ROM title %q; it treats it as %s, so the ROM's features may not be detected properly and it may not sync correctly",
+		strings.TrimRight(string(rom.Header.Title[:]), "\x00 "),
+		description,
+	)
 }
 
 func (g *Game) fillRomFunctions() {
