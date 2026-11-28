@@ -32,7 +32,7 @@ func (h *skScenario) expectItemCounters(when string, want uint16) {
 	}
 }
 
-func TestItemCounterScenario_LocationsCheckedByDifferentPlayersAddUp(t *testing.T) {
+func TestLocationCountersScenario_LocationsCheckedByDifferentPlayersAddUp(t *testing.T) {
 	h := newSKScenario(t, 2)
 	h.onOverworld(0, 0)
 	h.onOverworld(1, 0)
@@ -58,7 +58,7 @@ func TestItemCounterScenario_LocationsCheckedByDifferentPlayersAddUp(t *testing.
 	h.expectItemCounters("after more locations", 313)
 }
 
-func TestItemCounterScenario_PlayerWithoutHistoryCatchesUp(t *testing.T) {
+func TestLocationCountersScenario_PlayerWithoutHistoryCatchesUp(t *testing.T) {
 	h := newSKScenario(t, 2)
 	// the bug report: one player had 24/920, the other 0/920:
 	h.onOverworld(0, 0)
@@ -76,7 +76,7 @@ func TestItemCounterScenario_PlayerWithoutHistoryCatchesUp(t *testing.T) {
 	h.expectItemCounters("after another location", 26)
 }
 
-func TestItemCounterScenario_NotInVanilla(t *testing.T) {
+func TestLocationCountersScenario_NotInVanilla(t *testing.T) {
 	h := newSKScenarioROM(t, 2, "ZELDANODENSETSU", nil)
 	h.onOverworld(0, 0)
 	h.onOverworld(1, 0)
@@ -86,4 +86,29 @@ func TestItemCounterScenario_NotInVanilla(t *testing.T) {
 	if got := h.itemCounter(1); got != 0 {
 		t.Errorf("vanilla: expected $7EF423 untouched; got %d", got)
 	}
+}
+
+// ALTTPR counts the locations checked in each dungeon in bytes at $7EF4C0:
+func TestLocationCountersScenario_DungeonsAddUp(t *testing.T) {
+	h := newSKScenario(t, 2)
+	h.onOverworld(0, 0)
+	h.onOverworld(1, 0)
+	h.frames(pgSettleFrames)
+
+	for d := uint16(0); d < 0xE; d++ {
+		h.gs[0].e.WRAM[0xF4C0+d] = uint8(d)
+		h.gs[1].e.WRAM[0xF4C0+d] = 1
+	}
+	h.frames(pgSettleFrames * 3)
+	for d := uint16(0); d < 0xE; d++ {
+		h.expectAllWRAM(dungeonNames[d], 0xF4C0+d, uint8(d)+1)
+	}
+	h.expectAllWRAM("past the dungeons", 0xF4CE, 0)
+	h.expectItemCounters("dungeons only", 0)
+
+	// capped at 255:
+	h.gs[0].e.WRAM[0xF4C2] = 250
+	h.gs[1].e.WRAM[0xF4C2] = 10
+	h.frames(pgSettleFrames)
+	h.expectAllWRAM("capped", 0xF4C2, 255)
 }

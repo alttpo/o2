@@ -195,14 +195,34 @@ func TestBugReportORDR_SwordsAndShieldsFromBothPlayersAddUp(t *testing.T) {
 	h.expectAllWRAM("after two shields", pgHighestShield, 2)
 }
 
-// The Door Randomizer counts the locations checked in each dungeon in words at $7EF4B0 (the HUD shows them):
+// The Door Randomizer counts the locations checked in each dungeon in words at $7EF4B0 (the HUD shows them), which add
+// up when two players check different locations:
 func TestBugReportORDR_DungeonLocationsChecked(t *testing.T) {
 	h := newBugReportScenario(t)
 	// Eastern Palace is the third word:
 	h.gs[0].e.WRAM[brLocsChecked+4] = 3
 	h.gs[1].e.WRAM[brLocsChecked+4] = 5
 	h.frames(pgSettleFrames)
-	h.expectAllWRAM("after checking locations", brLocsChecked+4, 5)
+	h.expectAllWRAM("after checking locations", brLocsChecked+4, 8)
+	h.expectAllWRAM("after checking locations", brLocsChecked+5, 0)
+	// the neighboring words are untouched:
+	h.expectAllWRAM("after checking locations", brLocsChecked+2, 0)
+	h.expectAllWRAM("after checking locations", brLocsChecked+6, 0)
+}
+
+// The top counter, TotalItemCounter ($7EF423), was 24/920 for one player and 0/920 for the other in an ORAVT seed:
+func TestBugReportORDR_TotalItemCounter(t *testing.T) {
+	h := newSKScenarioROM(t, 2, brTitle, brPrepROM)
+	h.onOverworld(0, 0)
+	h.setItemCounter(0, 24)
+	h.onOverworld(1, 0)
+	h.frames(pgSettleFrames)
+	h.expectItemCounters("after catching up", 24)
+
+	h.checkLocations(0, 2)
+	h.checkLocations(1, 3)
+	h.frames(pgSettleFrames)
+	h.expectItemCounters("after checking locations", 29)
 }
 
 func TestDescribeROM(t *testing.T) {

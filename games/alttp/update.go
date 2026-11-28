@@ -431,17 +431,19 @@ func (g *Game) generateUpdateAsm(a *asm.Emitter) bool {
 			}
 		}
 
-		if g.itemCounterSyncEnabled() {
-			g.adoptItemCounter()
-			if u, ta, confirmers := g.generateItemCounterUpdate(newEmitter, genIndex); u != nil {
-				// don't emit the routine if it pushes us over the code size limit:
-				if ta.Len()+a.Len()+epilogSize <= updateBufSize {
-					genIndex += uint32(len(confirmers))
-					asmConfirmers = append(asmConfirmers, confirmers...)
-					u.begin()
+		if g.locationCountersSyncEnabled() {
+			g.adoptLocationCounters()
+			for k := 0; k < locationCounterCount; k++ {
+				if u, ta, confirmers := g.generateLocationCounterUpdate(k, newEmitter, genIndex); u != nil {
+					// don't emit the routine if it pushes us over the code size limit:
+					if ta.Len()+a.Len()+epilogSize <= updateBufSize {
+						genIndex += uint32(len(confirmers))
+						asmConfirmers = append(asmConfirmers, confirmers...)
+						u.begin()
 
-					a.Append(ta)
-					updated = true
+						a.Append(ta)
+						updated = true
+					}
 				}
 			}
 		}

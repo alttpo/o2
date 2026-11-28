@@ -64,7 +64,7 @@ func (g *Game) initSync() {
 	g.initHeartsSync()
 	g.initConsumablesSync()
 	g.initProgressiveSync()
-	g.initItemCounterSync()
+	g.initLocationCountersSync()
 	g.resetCrystalSwitch()
 	g.resetStarSwitch()
 	g.resetEnemiesKilled()
@@ -492,20 +492,7 @@ func (g *Game) initSync() {
 		// dungeons completed:
 		g.NewSyncableBitU16(0x472, &g.SyncProgress, [16]string{}, nil)
 
-		// dungeon location checks, one per dungeon from Sewers to Ganon's Tower; words in the Door Randomizer, whose
-		// counts stay below 256:
-		base, stride := dungeonLocationsChecked(g.isDoorRandomizer())
-		for d := 0; d < 0xe; d++ {
-			d := d
-			g.NewSyncableMaxU8(base+uint16(d)*stride, &g.SyncProgress, nil, func(s *games.SyncableMaxU8, asm *asm.Emitter, initial, updated uint8) {
-				s.Notification = fmt.Sprintf(
-					"synced %s location checks = %d from %s",
-					dungeonNames[d],
-					updated,
-					s.PlayerWithMaxValue.Name(),
-				)
-			})
-		}
+		// the locations checked in all and in each dungeon are synced as deltas; see synclocationcounters.go
 	}
 
 	// underworld rooms:

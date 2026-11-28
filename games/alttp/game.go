@@ -172,9 +172,11 @@ type Game struct {
 	smallKeys   smallKeysLocal
 	hearts      heartsLocal
 	progressive progressiveLocal
-	// itemCounter is the local player's item counter; see syncitemcounter.go:
-	itemCounter itemCounterLocal
-	consumables consumablesLocal
+	// locCounters is the local player's location counters, and locCounterSlots where they are; see
+	// synclocationcounters.go:
+	locCounters     locationCountersLocal
+	locCounterSlots [locationCounterCount]locationCounter
+	consumables     consumablesLocal
 
 	// overworld area flags ($7EF280..$7EF33F) last read, to send them as soon as they change:
 	owFlags      [0xC0]uint8
@@ -373,7 +375,7 @@ func (g *Game) FirstFrame() {
 	g.invalidateSmallKeys(false)
 	g.invalidateHearts(false)
 	g.invalidateProgressive(false)
-	g.invalidateItemCounter(false)
+	g.invalidateLocationCounters(false)
 	g.invalidateConsumables(false)
 	g.owFlagsKnown = [0xC0]bool{}
 	g.resetCrystalSwitch()
