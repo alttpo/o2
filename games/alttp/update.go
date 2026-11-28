@@ -448,6 +448,12 @@ func (g *Game) generateUpdateAsm(a *asm.Emitter) bool {
 			}
 		}
 
+		if u, ta := g.generatePotsUpdate(newEmitter, updateBufSize-a.Len()-epilogSize); u != nil {
+			u.begin(g)
+			a.Append(ta)
+			updated = true
+		}
+
 		if g.anyConsumableSyncEnabled() {
 			g.adoptConsumables()
 			for k := 0; k < consumableCount; k++ {

@@ -380,6 +380,8 @@ func (g *Game) enqueueSRAMRead(q []snes.Read) []snes.Read {
 	q = g.enqueueFlyingTilesRead(q, true)
 	// the rupees deleted in the room:
 	q = g.enqueueRupeesRead(q)
+	// a chunk of the pot shuffle tables:
+	q = g.enqueuePotsRead(q)
 	return q
 }
 
@@ -621,6 +623,7 @@ func (g *Game) readMainComplete(rsps []snes.Response) {
 				g.invalidateConsumables(true)
 				g.invalidateProgressive(true)
 				g.invalidateLocationCounters(true)
+				g.invalidatePots()
 			}
 		}
 		g.lastModule = moduleStaging

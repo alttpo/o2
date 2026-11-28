@@ -57,6 +57,21 @@ func (s *SyncableWRAM) ConfirmAsmExecuted(index uint32, value uint8) {
 	s.Value = s.ValueExpected
 }
 
+// PotShadow is a player's copy of the pot shuffle tables at $7F6018; see syncpots.go.
+type PotShadow struct {
+	data  *[potTablesSize]byte
+	fresh *[potTablesSize]bool
+}
+
+// sramBytes returns the player's SRAM in [start, end), in the SRAM message's offsets: $7EF000 from 0, and the pot
+// shuffle tables from potTablesSRAMOffs (alttpo's offsets, which put $7F6000 at $500).
+func (p *Player) sramBytes(start, end uint16) []byte {
+	if start >= potTablesSRAMOffs {
+		return p.Pots.data[start-potTablesSRAMOffs : end-potTablesSRAMOffs]
+	}
+	return p.SRAM.data[start:end]
+}
+
 type SRAMShadow struct {
 	data  *[0x500]byte
 	fresh *[0x500]bool
@@ -143,6 +158,8 @@ type Player struct {
 	PlayerColor uint16
 
 	SRAM SRAMShadow
+	// Pots is the player's pot shuffle tables; see syncpots.go:
+	Pots PotShadow
 	WRAM WRAMReadable
 
 	// sprites last received in message 0x03/0x04:

@@ -482,8 +482,7 @@ func (g *Game) initSync() {
 		// the progressive sword, shield and mail levels (HighestSword $417, HighestShield $422, HighestMail $46E) are
 		// synced as deltas; see syncprogressive.go
 
-		// goal item counter:
-		g.NewSyncableMaxU8(0x418, &g.SyncItems, nil, nil)
+		// the goal item counter (triforce pieces) is synced as deltas; see synclocationcounters.go
 
 		// pendants and crystals counters, kept at the number of pendants and crystals; see syncPrizeCounter:
 		g.NewSyncableCustomU8(0x429, &g.SyncDungeonItems, g.syncPrizeCounter(0x374, 0x07))

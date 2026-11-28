@@ -68,6 +68,8 @@ type sendState struct {
 	enemiesKilledRecent int
 
 	items, underworld, overworld sramSender
+	// the pot shuffle tables; see syncpots.go:
+	pots sramSender
 }
 
 // trackPeers notes the players that arrived in the local player's location or in the group since last frame.
@@ -96,7 +98,7 @@ func (g *Game) trackPeers() {
 	st.peersHere, st.peersGroup = here, group
 	if st.newPeerGroup {
 		// the SRAM is sent every 16 or 32 frames; send all of it then:
-		st.underworld.full, st.overworld.full, st.items.full = true, true, true
+		st.underworld.full, st.overworld.full, st.items.full, st.pots.full = true, true, true, true
 		// and the full messages that the compact ones change:
 		st.compact.locOK, st.compact.skOK = false, false
 	}
@@ -215,6 +217,11 @@ func (g *Game) sendPackets() {
 		g.sendSRAMChanges(&st.items, ranges, 1)
 	}
 
+	if g.monotonicFrameTime&31 == 8 {
+		// the pot shuffle tables, where they changed:
+		g.sendPots()
+	}
+
 	if g.SyncUnderworld && g.monotonicFrameTime&31 == 0 {
 		// dungeon rooms
 		g.sendSRAMChanges(&st.underworld, [][2]uint16{{0x000, 0x250}}, 2)
@@ -284,7 +291,7 @@ func (g *Game) sendSRAMChanges(ss *sramSender, ranges [][2]uint16, unit int) {
 	o := 0
 	for _, r := range ranges {
 		start, end := r[0], r[1]
-		cur := local.SRAM.data[start:end]
+		cur := local.sramBytes(start, end)
 		if full || o+len(cur) > len(ss.last) {
 			if err := m.add(func(w io.Writer) error { return g.SerializeSRAM(local, w, start, end) }); err != nil {
 				panic(err)

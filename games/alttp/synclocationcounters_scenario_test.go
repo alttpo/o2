@@ -112,3 +112,57 @@ func TestLocationCountersScenario_DungeonsAddUp(t *testing.T) {
 	h.frames(pgSettleFrames)
 	h.expectAllWRAM("capped", 0xF4C2, 255)
 }
+
+// Two players who each find a triforce piece both have two (GoalCounter, a word at $7EF418):
+func TestLocationCountersScenario_TriforcePiecesAddUp(t *testing.T) {
+	h := newSKScenario(t, 2)
+	h.onOverworld(0, 0)
+	h.onOverworld(1, 0)
+	h.frames(pgSettleFrames)
+
+	h.gs[0].e.WRAM[0xF418] = 1
+	h.gs[1].e.WRAM[0xF418] = 1
+	h.frames(pgSettleFrames)
+	h.expectAllWRAM("after a piece each", 0xF418, 2)
+	h.expectAllWRAM("after a piece each", 0xF419, 0)
+
+	h.gs[1].e.WRAM[0xF418] = 4
+	h.frames(pgSettleFrames)
+	h.expectAllWRAM("after two more", 0xF418, 4)
+}
+
+// The keys found in each dungeon's chests (DungeonCollectedKeys, bytes at $7EF4E0) add up; the Door Randomizer's keys
+// of all kinds (DungeonAllCollectedKeys, bytes at $7EF4F1 from Hyrule Castle on) too:
+func TestLocationCountersScenario_KeysAddUp(t *testing.T) {
+	h := newBugReportScenario(t)
+	for d := uint16(0); d < 0xE; d++ {
+		h.gs[0].e.WRAM[0xF4E0+d] = 1
+		h.gs[1].e.WRAM[0xF4E0+d] = uint8(d)
+	}
+	for d := uint16(0); d < 0xD; d++ {
+		h.gs[0].e.WRAM[0xF4F1+d] = uint8(d)
+		h.gs[1].e.WRAM[0xF4F1+d] = 2
+	}
+	h.frames(pgSettleFrames * 4)
+	for d := uint16(0); d < 0xE; d++ {
+		h.expectAllWRAM(dungeonNames[d]+" chest keys", 0xF4E0+d, uint8(d)+1)
+	}
+	for d := uint16(0); d < 0xD; d++ {
+		h.expectAllWRAM(dungeonNames[d+1]+" keys", 0xF4F1+d, uint8(d)+2)
+	}
+	// FileMarker, between the two tables, is left alone:
+	h.expectAllWRAM("FileMarker", 0xF4F0, 0)
+}
+
+// ALTTPR has no DungeonAllCollectedKeys:
+func TestLocationCountersScenario_NoAllKeysInALTTPR(t *testing.T) {
+	h := newSKScenario(t, 2)
+	h.onOverworld(0, 0)
+	h.onOverworld(1, 0)
+	h.frames(pgSettleFrames)
+	h.gs[0].e.WRAM[0xF4F1] = 3
+	h.frames(pgSettleFrames)
+	if got := h.gs[1].e.WRAM[0xF4F1]; got != 0 {
+		t.Errorf("expected $7EF4F1 untouched in ALTTPR; got %d", got)
+	}
+}

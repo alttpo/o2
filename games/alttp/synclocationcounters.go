@@ -19,7 +19,16 @@ import (
 // at $7EF4B0 in the Door Randomizer (see dungeonLocationsChecked). The locations themselves (chests, NPCs, heart pieces)
 // are synced, so a location one player checked is gone for the others, but nothing added it to their total: one player
 // had 24/920 and the other 0/920. The dungeon counters used to be synced by their highest value, which is no better:
-// two players who each checked 2 different chests in a dungeon have checked 4.
+// two players who each checked 2 different chests in a dungeon have checked 4. The same goes for the triforce pieces
+// found (GoalCounter, $7EF418, a word, which the HUD shows and the triforce hunt goals compare with
+// GoalItemRequirement), the keys found in each dungeon's chests (DungeonCollectedKeys, $7EF4E0, a byte per dungeon,
+// which the HUD shows) and, in the Door Randomizer, the keys of all kinds found in each dungeon
+// (DungeonAllCollectedKeys, $7EF4F1, a byte per dungeon from Hyrule Castle on), all of which used to be synced by their
+// highest value or not at all.
+//
+// A triforce piece received from another player doesn't finish a hunt by itself: the game checks GoalCounter when a
+// piece is picked up or turned in, so the player who goes over the requirement this way finishes it with the next
+// piece or turn-in.
 //
 // So the counters are synced like the progressive items (syncprogressive.go), as per-player counters of *changes*:
 //
@@ -36,7 +45,9 @@ import (
 // The counters travel at the end of message 0x26 (see syncprogressive.go), after the progressive items, which older o2
 // versions skip by the message's length:
 //
-//	uint8 count (15), then per counter k (the total, then each dungeon from Sewers to Ganon's Tower):
+//	uint8 count (43), then per counter k: the total, the locations checked in each dungeon from Sewers to Ganon's
+//	Tower, the triforce pieces, the chest keys of each dungeon from Sewers to Ganon's Tower, and the keys of all kinds
+//	of each dungeon from Hyrule Castle to Ganon's Tower (Door Randomizer only; $FFFF elsewhere):
 //	  int16  net    cumulative count added by that player this session
 //	  uint16 value  current count; $FFFF if unknown or not synced
 
@@ -44,9 +55,19 @@ const (
 	// locationCounterTotal is the index of TotalItemCounter; the dungeons' follow:
 	locationCounterTotal    = 0
 	locationCounterDungeons = 1
-	locationCounterCount    = locationCounterDungeons + 0xE
+	// locationCounterGoal is the index of GoalCounter, the triforce pieces; the dungeons' chest keys follow, and then
+	// the Door Randomizer's keys of all kinds per dungeon:
+	locationCounterGoal      = locationCounterDungeons + 0xE
+	locationCounterChestKeys = locationCounterGoal + 1
+	locationCounterAllKeys   = locationCounterChestKeys + 0xE
+	locationCounterCount     = locationCounterAllKeys + 0xD
 
 	totalItemCounterOffs = uint16(0x423)
+	goalCounterOffs      = uint16(0x418)
+	// DungeonCollectedKeys, a byte per dungeon from Sewers to Ganon's Tower:
+	chestKeysOffs = uint16(0x4E0)
+	// DungeonAllCollectedKeys, a byte per dungeon from Hyrule Castle to Ganon's Tower (Door Randomizer):
+	allKeysOffs = uint16(0x4F1)
 	// updateHUDFlag is z3randomizer's UpdateHUDFlag, which makes NewDrawHud redraw its counters:
 	updateHUDFlag = uint32(0x7EBE00)
 	// locationCounterUnknown is sent as the value of a counter not yet read from the SNES or not synced:
@@ -62,21 +83,57 @@ type locationCounter struct {
 	// max caps the counter; seeds have fewer than a thousand locations (the HUD draws four digits), and fewer than 256
 	// in a dungeon:
 	max uint16
+	// present is false for a counter the ROM doesn't have:
+	present bool
+	// setting is the sync setting the counter is synced with:
+	setting *bool
 }
 
 // initLocationCounters sets where the ROM's location counters are.
 func (g *Game) initLocationCounters() {
 	c := &g.locCounterSlots
-	c[locationCounterTotal] = locationCounter{name: "locations checked", offs: totalItemCounterOffs, wide: true, max: 9999}
-	base, stride := dungeonLocationsChecked(g.isDoorRandomizer())
+	doors := g.isDoorRandomizer()
+	c[locationCounterTotal] = locationCounter{
+		name: "locations checked", offs: totalItemCounterOffs, wide: true, max: 9999, present: true, setting: &g.SyncProgress,
+	}
+	base, stride := dungeonLocationsChecked(doors)
 	for d := 0; d < 0xE; d++ {
 		c[locationCounterDungeons+d] = locationCounter{
-			name: fmt.Sprintf("%s location checks", dungeonNames[d]),
-			offs: base + uint16(d)*stride,
-			wide: stride == 2,
-			max:  255,
+			name:    fmt.Sprintf("%s location checks", dungeonNames[d]),
+			offs:    base + uint16(d)*stride,
+			wide:    stride == 2,
+			max:     255,
+			present: true,
+			setting: &g.SyncProgress,
 		}
 	}
+	c[locationCounterGoal] = locationCounter{
+		name: "triforce pieces", offs: goalCounterOffs, wide: true, max: 9999, present: true, setting: &g.SyncItems,
+	}
+	for d := 0; d < 0xE; d++ {
+		c[locationCounterChestKeys+d] = locationCounter{
+			name:    fmt.Sprintf("%s chest keys", dungeonNames[d]),
+			offs:    chestKeysOffs + uint16(d),
+			max:     255,
+			present: true,
+			setting: &g.SyncProgress,
+		}
+	}
+	for d := 0; d < 0xD; d++ {
+		c[locationCounterAllKeys+d] = locationCounter{
+			name:    fmt.Sprintf("%s keys", dungeonNames[d+1]),
+			offs:    allKeysOffs + uint16(d),
+			max:     255,
+			present: doors,
+			setting: &g.SyncProgress,
+		}
+	}
+}
+
+// locationCounterEnabled reports whether counter k is synced: the ROM has it, and its setting is on.
+func (g *Game) locationCounterEnabled(k int) bool {
+	c := &g.locCounterSlots[k]
+	return g.locationCountersSyncEnabled() && c.present && c.setting != nil && *c.setting
 }
 
 // locationCountersLocal tracks the local player's location counters.
@@ -108,9 +165,10 @@ type locationCountersRemote struct {
 	applied [locationCounterCount]int16
 }
 
-// locationCountersSyncEnabled reports whether the location counters are synced: in VT randomizers, with progress.
+// locationCountersSyncEnabled reports whether the location counters can be synced: in VT randomizers. Each is synced
+// with its own setting; see locationCounterEnabled.
 func (g *Game) locationCountersSyncEnabled() bool {
-	return g.SyncProgress && g.isVTRandomizer()
+	return g.isVTRandomizer()
 }
 
 // initLocationCountersSync called from Reset(); starts a new location counters sync session (along with the
@@ -161,6 +219,9 @@ func (g *Game) readLocationCounters() {
 	counters := &g.locCounterSlots
 	for k := 0; k < locationCounterCount; k++ {
 		c := &counters[k]
+		if !c.present {
+			continue
+		}
 		o := 0xF000 + uint32(c.offs)
 		if !g.wramFresh[o] || (c.wide && !g.wramFresh[o+1]) || lc.inflight[k] != nil {
 			// wait for the update to confirm; it accounts for any local changes made in the meantime:
@@ -200,7 +261,7 @@ func (g *Game) recordLocalLocationCounterChange(k int, delta int) {
 func (g *Game) adoptLocationCounters() {
 	lc := &g.locCounters
 	for k := 0; k < locationCounterCount; k++ {
-		if !lc.valid[k] || lc.caughtUp[k] || lc.inflight[k] != nil {
+		if !lc.valid[k] || lc.caughtUp[k] || lc.inflight[k] != nil || !g.locationCounterEnabled(k) {
 			continue
 		}
 
@@ -311,7 +372,7 @@ func (u *locationCounterUpdate) AbortAsm() {
 // effects; the caller must call begin() if the routine is emitted.
 func (g *Game) generateLocationCounterUpdate(k int, newEmitter func() *asm.Emitter, index uint32) (u *locationCounterUpdate, a *asm.Emitter, confirmers []games.AsmExecConfirmer) {
 	lc := &g.locCounters
-	if !lc.valid[k] || lc.inflight[k] != nil || lc.pending[k] <= 0 {
+	if !lc.valid[k] || lc.inflight[k] != nil || lc.pending[k] <= 0 || !g.locationCounterEnabled(k) {
 		return
 	}
 	c := &g.locCounterSlots[k]
@@ -391,7 +452,7 @@ func (g *Game) serializeLocationCounters(w io.Writer) (err error) {
 			return
 		}
 		value := lc.observed[k]
-		if !lc.valid[k] || !g.locationCountersSyncEnabled() {
+		if !lc.valid[k] || !g.locationCounterEnabled(k) {
 			// don't let anyone adopt a value we haven't read yet:
 			value = locationCounterUnknown
 		}
@@ -450,7 +511,7 @@ func (g *Game) deserializeLocationCounters(p *Player, r io.Reader, newSession bo
 			rc.valid[k], rc.applied[k] = true, net[k]
 		} else if d := net[k] - rc.applied[k]; d != 0 {
 			rc.applied[k] = net[k]
-			if d > 0 && g.locationCountersSyncEnabled() && p.Team == g.local.Team {
+			if d > 0 && g.locationCounterEnabled(k) && p.Team == g.local.Team {
 				lc := &g.locCounters
 				lc.pending[k] += d
 				name := p.Name()

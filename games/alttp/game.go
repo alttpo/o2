@@ -176,7 +176,9 @@ type Game struct {
 	// synclocationcounters.go:
 	locCounters     locationCountersLocal
 	locCounterSlots [locationCounterCount]locationCounter
-	consumables     consumablesLocal
+	// pots is what was read of the local pot shuffle tables; see syncpots.go:
+	pots        potsLocal
+	consumables consumablesLocal
 
 	// overworld area flags ($7EF280..$7EF33F) last read, to send them as soon as they change:
 	owFlags      [0xC0]uint8
@@ -376,6 +378,7 @@ func (g *Game) FirstFrame() {
 	g.invalidateHearts(false)
 	g.invalidateProgressive(false)
 	g.invalidateLocationCounters(false)
+	g.invalidatePots()
 	g.invalidateConsumables(false)
 	g.owFlagsKnown = [0xC0]bool{}
 	g.resetCrystalSwitch()
@@ -497,6 +500,8 @@ func (g *Game) Reset() {
 		g.players[i] = Player{IndexF: -1, PlayerColor: 0x12ef}
 		g.players[i].SRAM.data = new([0x500]byte)
 		g.players[i].SRAM.fresh = new([0x500]bool)
+		g.players[i].Pots.data = new([potTablesSize]byte)
+		g.players[i].Pots.fresh = new([potTablesSize]bool)
 	}
 
 	// create a temporary Player instance until we get our Index assigned from the server:
@@ -505,6 +510,8 @@ func (g *Game) Reset() {
 	local.WRAM = make(map[uint16]*SyncableWRAM)
 	local.SRAM.data = (*[0x500]byte)(unsafe.Pointer(&g.wram[0xF000]))
 	local.SRAM.fresh = (*[0x500]bool)(unsafe.Pointer(&g.wramFresh[0xF000]))
+	local.Pots.data = (*[potTablesSize]byte)(unsafe.Pointer(&g.wram[potTablesWRAM]))
+	local.Pots.fresh = (*[potTablesSize]bool)(unsafe.Pointer(&g.wramFresh[potTablesWRAM]))
 
 	if g.viewModels != nil {
 		// preserve last-set info:
@@ -550,6 +557,8 @@ func (g *Game) SoftReset() {
 		g.players[i] = Player{IndexF: -1, PlayerColor: 0x12ef}
 		g.players[i].SRAM.data = new([0x500]byte)
 		g.players[i].SRAM.fresh = new([0x500]bool)
+		g.players[i].Pots.data = new([potTablesSize]byte)
+		g.players[i].Pots.fresh = new([potTablesSize]bool)
 	}
 
 	// create a temporary Player instance until we get our Index assigned from the server:
@@ -558,6 +567,8 @@ func (g *Game) SoftReset() {
 	local.WRAM = make(map[uint16]*SyncableWRAM)
 	local.SRAM.data = (*[0x500]byte)(unsafe.Pointer(&g.wram[0xF000]))
 	local.SRAM.fresh = (*[0x500]bool)(unsafe.Pointer(&g.wramFresh[0xF000]))
+	local.Pots.data = (*[potTablesSize]byte)(unsafe.Pointer(&g.wram[potTablesWRAM]))
+	local.Pots.fresh = (*[potTablesSize]bool)(unsafe.Pointer(&g.wramFresh[potTablesWRAM]))
 	local.NameF = backupLocal.NameF
 	local.PlayerColor = backupLocal.PlayerColor
 	local.Team = backupLocal.Team

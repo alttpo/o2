@@ -422,14 +422,16 @@ func (g *Game) DeserializeSRAM(p *Player, r io.Reader) (err error) {
 		return fmt.Errorf("error deserializing sram: %w", err)
 	}
 
-	// only keep what fits in our SRAM shadow:
+	// only keep what fits in our SRAM shadow, and the pot shuffle tables (see syncpots.go):
 	for i, b := range data {
 		j := int(start) + i
-		if j >= len(p.SRAM.data) {
-			break
+		if j < len(p.SRAM.data) {
+			p.SRAM.data[j] = b
+			p.SRAM.fresh[j] = true
+		} else if k := j - int(potTablesSRAMOffs); k >= 0 && k < potTablesSize {
+			p.Pots.data[k] = b
+			p.Pots.fresh[k] = true
 		}
-		p.SRAM.data[j] = b
-		p.SRAM.fresh[j] = true
 	}
 	return
 }
@@ -567,7 +569,7 @@ func (g *Game) SerializeSRAM(p *Player, w io.Writer, start, endExclusive uint16)
 		panic(fmt.Errorf("error serializing sram: %w", err))
 	}
 
-	if _, err = w.Write(p.SRAM.data[start:endExclusive]); err != nil {
+	if _, err = w.Write(p.sramBytes(start, endExclusive)); err != nil {
 		panic(fmt.Errorf("error serializing sram: %w", err))
 	}
 	return
