@@ -81,7 +81,7 @@ Values match alttpo's `GameState::deserialize`.
 | 0x81 | group reset state machine | yes, own packet (`RunTiming.as`) | yes, **own packet** | used |
 | 0x82 | small keys (delta based) | yes (main packet) | yes, own packet | used |
 | 0x83 | hearts (delta based) | yes (main packet) | yes, own packet (after 0x82) | used |
-| 0x26 | progressive item levels (delta based) | yes (VT randomizers) | yes (VT randomizers) | used |
+| 0x26 | progressive item levels and location counters (delta based) | yes (VT randomizers) | yes (VT randomizers) | used |
 | 0x84 | run timing (see [RUN_TIMING.md](RUN_TIMING.md)) | yes, own packet (`RunTiming.as`) | yes, own packet | used; takes precedence over 0x80 |
 
 Message types from `0x80` originated in o2 and are only sent in their own packets (`Game.makeO2BroadcastMessage`),
@@ -315,7 +315,8 @@ protocol v2 message 0x26, and so does alttpo (`Progressive.as`), which applies t
 VT randomizers; alttpo's SMZ3 mapping still does.
 
 - **Message format (0x26).** `session u32`, `count u8` (4), then for sword, shield, mail and gloves: `net i16`, `value
-  u8` (`$FF` if unknown or not synced). Sent to all players when it changes and every 32 sends, in VT randomizers.
+  u8` (`$FF` if unknown or not synced), then the location counters (see below). Sent to all players when it changes
+  and every 32 sends, in VT randomizers. A reader skips what follows the fields it knows by the message's length.
 - **Local changes.** Sampled in modules `$07`/`$09`/`$0B` with submodule 0; a level going down is a new baseline.
 - **Receiving and applying** as for heart pieces (baseline, pending sum from players on the same team, catch up once to
   the highest value), capped at the item's highest level. The routine also raises `$7EF359`/`$7EF35A`/`$7EF35B` to the
@@ -340,8 +341,19 @@ game adds when a crystal it already has is picked up again. alttpo does the same
 The NPC flags `$7EF410`/`$7EF411` (which NPCs and tablets gave their items) are bitfields and are now synced as bits
 by o2, as alttpo does; o2 used to take the highest value, which lost bits.
 
-The Door Randomizer keeps the locations checked per dungeon in words at `$7EF4B0` from version 1.3 on (ALTTPR: bytes
-at `$7EF4C0`); o2 syncs the low bytes there.
+## Location counters (VT randomizers)
+
+z3randomizer counts the locations checked in `TotalItemCounter $7EF423` (a word; the HUD's "24/920", and the "collect
+all items" goal) and per dungeon in `DungeonLocationsChecked`: words at `$7EF4B0` from Door Randomizer 1.3 on, bytes at
+`$7EF4C0` in ALTTPR and earlier Door Randomizers. The total wasn't synced at all (one player at 24/920, the other at
+0/920) and the dungeon counts were synced by their highest value, so two players who each checked different chests
+counted only their own. o2 (`games/alttp/synclocationcounters.go`) and alttpo (`LocationCounters.as`) sync the 15
+counters as deltas like the progressive items, capped at 9999 for the total and 255 per dungeon, and set
+`UpdateHUDFlag $7EBE00` after a write so the HUD redraws them. Neither syncs `$7EF4B0`/`$7EF4C0` by its highest value.
+
+- **Message format.** At the end of message 0x26: `count u8` (15), then for the total and each dungeon from Sewers to
+  Ganon's Tower: `net i16`, `value u16` (`$FFFF` if unknown or not synced). Older o2 versions and alttpo skip it.
+- **Settings.** o2: "Progress". alttpo: "Items" (it sends message 0x26 only with items synced).
 
 A Door Randomizer ROM is told by the `"DR"` its base patch writes at `$A7:8000` (PC `0x138000`, followed by `DRMode`),
 and its version by the string at `$A7:8010` (e.g. `1.5.10-u`, written since March 2023), whatever the title. The
