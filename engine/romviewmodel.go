@@ -2,19 +2,15 @@ package engine
 
 import (
 	"fmt"
-	"io/ioutil"
-	"log"
 	"o2/interfaces"
 	"o2/snes"
-	"o2/util"
-	"os"
-	"path/filepath"
 )
 
+// ROMViewModel shows a session the ROM that all sessions share; Boot uploads it to the session's own SNES.
 type ROMViewModel struct {
 	commands map[string]interfaces.Command
 
-	root *ViewModel
+	s *Session
 
 	// public fields for JSON:
 	IsLoaded bool   `json:"isLoaded"`
@@ -39,88 +35,18 @@ type ROMConfiguration struct {
 	Folder   string `json:"folder"`   // folder to store in fxpakpro
 }
 
-func (v *ROMViewModel) LoadConfiguration(config *ROMConfiguration) {
-	if config == nil {
-		log.Printf("romviewmodel: loadConfiguration: no config\n")
-		return
-	}
-
-	// transfer in fields from config:
-	v.Folder = config.Folder
-	v.Filename = config.Filename
-	if config.Name == "" {
-		log.Printf("romviewmodel: loadConfiguration: no rom name to load\n")
-		return
-	}
-
-	var err error
-	err = v.NameProvided(&ROMNameCommandArgs{Name: config.Name})
-	if err != nil {
-		log.Printf("romviewmodel: loadConfiguration: NameProvided command failed: %v\n", err)
-		return
-	}
-
-	dir, err := util.ConfigDir()
-	if err != nil {
-		log.Printf("romviewmodel: loadConfiguration: could not find configuration directory: %v\n", err)
-		return
-	}
-
-	path := filepath.Join(dir, "roms", config.Name)
-	b, err := ioutil.ReadFile(path)
-	if err != nil {
-		log.Printf("romviewmodel: loadConfiguration: ReadFile('%s') failed: %v\n", path, err)
-		return
-	}
-
-	err = v.DataProvided(b)
-	if err != nil {
-		log.Printf("romviewmodel: loadConfiguration: DataProvided command failed: %v\n", err)
-		return
-	}
-}
-
-func (v *ROMViewModel) SaveConfiguration(config *ROMConfiguration) {
-	if config == nil {
-		log.Printf("romviewmodel: saveConfiguration: no config\n")
-		return
-	}
-
-	config.Folder = v.Folder
-	config.Filename = v.Filename
-	if v.Name == "" {
-		config.Name = ""
-		return
-	}
-
-	dir, err := util.ConfigDir()
-	if err != nil {
-		log.Printf("romviewmodel: saveConfiguration: could not find configuration directory: %v\n", err)
-		return
-	}
-
-	// save the unpatched rom:
-	dir = filepath.Join(dir, "roms")
-	err = os.MkdirAll(dir, 0755)
-	if err != nil {
-		log.Printf("romviewmodel: saveConfiguration: could not make directories along the path '%s': %v\n", dir, err)
-	}
-
-	path := filepath.Join(dir, v.Name)
-	err = ioutil.WriteFile(path, v.root.unpatchedRomContents, 0644)
-	if err != nil {
-		log.Printf("romviewmodel: saveConfiguration: could not write unpatched rom to '%s': %v\n", path, err)
-		return
-	}
-
-	config.Name = v.Name
-}
-
 func (v *ROMViewModel) Update() {
-	rom := v.root.nextRom
-	v.IsLoaded = rom != nil
+	root := v.s.root
+	root.romLock.Lock()
+	rom := root.rom
+	v.Name = root.romName
+	v.Folder = root.romFolder
+	v.Filename = root.romFilename
+	root.romLock.Unlock()
 
+	v.IsLoaded = rom != nil
 	if v.IsLoaded {
+		v.Name = rom.Name
 		v.Title = string(rom.Header.Title[:])
 		v.Region = snes.RegionNames[rom.Header.DestinationCode]
 		v.Version = fmt.Sprintf("1.%d", rom.Header.MaskROMVersion)
@@ -144,9 +70,9 @@ func (v *ROMViewModel) CommandFor(command string) (ce interfaces.Command, err er
 	return
 }
 
-func NewROMViewModel(c *ViewModel) *ROMViewModel {
+func NewROMViewModel(s *Session) *ROMViewModel {
 	v := &ROMViewModel{
-		root: c,
+		s: s,
 	}
 
 	v.commands = map[string]interfaces.Command{
@@ -179,18 +105,18 @@ func (c *ROMsetFieldCmd) Execute(args interfaces.CommandArgs) error {
 		return fmt.Errorf("invalid args type for command")
 	}
 
-	v := c.v
-	vm := v.root
-
+	root := c.v.s.root
+	root.romLock.Lock()
 	if f.Folder != nil {
-		v.Folder = *f.Folder
+		root.romFolder = *f.Folder
 	}
 	if f.Filename != nil {
-		v.Filename = *f.Filename
+		root.romFilename = *f.Filename
 	}
+	root.romLock.Unlock()
 
-	vm.UpdateAndNotifyView()
-	vm.SaveConfiguration()
+	root.UpdateAndNotifyView()
+	root.SaveConfiguration()
 
 	return nil
 }
@@ -203,11 +129,10 @@ type ROMNameCommandArgs struct {
 
 func (ce *ROMNameCommand) CreateArgs() interfaces.CommandArgs { return &ROMNameCommandArgs{} }
 func (ce *ROMNameCommand) Execute(args interfaces.CommandArgs) error {
-	return ce.v.NameProvided(args.(*ROMNameCommandArgs))
-}
-
-func (v *ROMViewModel) NameProvided(args *ROMNameCommandArgs) error {
-	v.Name = args.Name
+	root := ce.v.s.root
+	root.romLock.Lock()
+	root.romName = args.(*ROMNameCommandArgs).Name
+	root.romLock.Unlock()
 	return nil
 }
 
@@ -217,19 +142,11 @@ func (ce *ROMDataCommand) CreateArgs() interfaces.CommandArgs {
 	panic("this is a binary command")
 }
 func (ce *ROMDataCommand) Execute(args interfaces.CommandArgs) error {
-	return ce.v.DataProvided(args.([]byte))
-}
-
-func (v *ROMViewModel) DataProvided(romImage []byte) error {
-	rom, err := snes.NewROM(v.Name, romImage)
-	if err != nil {
+	root := ce.v.s.root
+	if err := root.romDataProvided(args.([]byte)); err != nil {
 		return err
 	}
-	err = v.root.ROMSelected(rom)
-	if err != nil {
-		return err
-	}
-	v.root.SaveConfiguration()
+	root.SaveConfiguration()
 	return nil
 }
 
@@ -238,7 +155,8 @@ type ROMGetDataCommand struct{ v *ROMViewModel }
 
 func (ce *ROMGetDataCommand) CreateArgs() interfaces.CommandArgs { return nil }
 func (ce *ROMGetDataCommand) Execute(args interfaces.CommandArgs) error {
-	if ce.v.root.rom == nil {
+	rom := ce.v.s.root.patchedROM()
+	if rom == nil {
 		return nil
 	}
 
@@ -247,7 +165,7 @@ func (ce *ROMGetDataCommand) Execute(args interfaces.CommandArgs) error {
 		return nil
 	}
 
-	*p = ce.v.root.rom
+	*p = rom
 	return nil
 }
 
@@ -261,22 +179,24 @@ func (ce *ROMGetUnpatchedCommand) Execute(args interfaces.CommandArgs) error {
 	if !ok {
 		return fmt.Errorf("invalid args type for command")
 	}
-	*p = nil
-	if ce.v.root.unpatchedRomContents != nil {
-		*p = append([]byte(nil), ce.v.root.unpatchedRomContents...)
-	}
+	*p = ce.v.s.root.unpatchedROM()
 	return nil
 }
 
+// ROMBootCommand uploads the patched ROM to the session's SNES and boots it.
 type ROMBootCommand struct{ v *ROMViewModel }
 
 func (ce *ROMBootCommand) CreateArgs() interfaces.CommandArgs { return nil }
 func (ce *ROMBootCommand) Execute(_ interfaces.CommandArgs) (err error) {
-	rom := ce.v.root.rom
+	s := ce.v.s
+	root := s.root
+	rom := root.patchedROM()
 	if rom == nil {
 		return fmt.Errorf("rom not loaded")
 	}
-	queue := ce.v.root.dev
+	s.devLock.Lock()
+	queue := s.dev
+	s.devLock.Unlock()
 	if queue == nil {
 		return fmt.Errorf("SNES not connected")
 	}
@@ -286,11 +206,12 @@ func (ce *ROMBootCommand) Execute(_ interfaces.CommandArgs) (err error) {
 		return fmt.Errorf("SNES driver does not support booting ROMs")
 	}
 
-	folder := ce.v.Folder
+	root.romLock.Lock()
+	folder, filename := root.romFolder, root.romFilename
+	root.romLock.Unlock()
 	if folder == "" {
 		folder = "o2"
 	}
-	filename := ce.v.Filename
 	if filename == "" {
 		filename = rom.PatchedFilename()
 	}

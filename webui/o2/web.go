@@ -90,7 +90,7 @@ func NewWebServer(listenAddr string) *WebServer {
 
 	// download the patched ROM:
 	s.mux.Handle("/rom/patched.smc", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		cmd, err := s.commandHandler.CommandFor("rom", "patched")
+		cmd, err := s.commandHandler.CommandFor(sessionView(r, "rom"), "patched")
 		if err != nil {
 			log.Println(err)
 			http.NotFound(w, r)
@@ -152,7 +152,7 @@ func NewWebServer(listenAddr string) *WebServer {
 			http.NotFound(w, r)
 			return
 		}
-		cmd, err := s.commandHandler.CommandFor("game", "debugGfx")
+		cmd, err := s.commandHandler.CommandFor(sessionView(r, "game"), "debugGfx")
 		if err != nil {
 			http.NotFound(w, r)
 			return
@@ -179,6 +179,15 @@ func NewWebServer(listenAddr string) *WebServer {
 	go s.handleBroadcast()
 
 	return s
+}
+
+// sessionView names the view of the local player that the request's "p" query parameter gives, e.g. "p/2/game" for
+// "?p=2"; without one it's the first player's.
+func sessionView(r *http.Request, view string) string {
+	if p := r.URL.Query().Get("p"); p != "" {
+		return "p/" + p + "/" + view
+	}
+	return view
 }
 
 func (s *WebServer) appendSocket(socket *Socket) {
@@ -644,7 +653,7 @@ func (s *WebServer) unpatchedROM(w http.ResponseWriter, r *http.Request) (rom []
 		http.NotFound(w, r)
 		return nil, false
 	}
-	cmd, err := s.commandHandler.CommandFor("rom", "unpatched")
+	cmd, err := s.commandHandler.CommandFor(sessionView(r, "rom"), "unpatched")
 	if err != nil {
 		http.NotFound(w, r)
 		return nil, false

@@ -915,3 +915,73 @@ button.dbg-btn:hover:not(:disabled) {
     align-items: center;
     justify-content: center;
 }
+
+/* local players: a summary row per player, and a tab per player above their page */
+.player-summary {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15em;
+}
+
+.player-summary-row {
+    display: grid;
+    grid-template-columns: minmax(8em, 1fr) repeat(4, max-content);
+    column-gap: 2em;
+    cursor: pointer;
+    padding: 0 0.25em;
+    border-radius: 0.25rem;
+}
+
+.player-summary-row.selected {
+    background: rgba(255, 255, 255, 0.08);
+}
+
+.player-summary-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.player-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25em;
+    margin-top: 0.5em;
+}
+
+.player-tab {
+    cursor: pointer;
+    font-size: 1.2rem;
+    padding: 0.15em 0.6em;
+    border: 0.125rem solid #511;
+    border-bottom: none;
+    border-radius: 0.5rem 0.5rem 0 0;
+    background: linear-gradient(rgba(0, 0, 0, 0.75), rgba(0, 0, 0, 0.75));
+    backdrop-filter: blur(5px);
+    display: flex;
+    align-items: center;
+    gap: 0.5em;
+}
+
+.player-tab.selected {
+    border-color: #151;
+    background: linear-gradient(rgba(1, 1, 1, 0.35), rgba(1, 1, 1, 0.35));
+}
+
+.player-tab-add {
+    opacity: 0.75;
+}
+
+.player-tab-close {
+    font-size: 0.8em;
+    opacity: 0.6;
+}
+
+.player-tab-close:hover {
+    opacity: 1;
+}
+
+.player-tab-remove {
+    font-size: 0.7em;
+    padding: 0 0.4em;
+}

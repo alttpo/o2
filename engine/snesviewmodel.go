@@ -3,18 +3,15 @@ package engine
 import (
 	"encoding/json"
 	"fmt"
-	"log"
 	"o2/interfaces"
 	"o2/snes"
-	"o2/util"
-	"time"
 )
 
 // Must be JSON serializable
 type SNESViewModel struct {
 	commands map[string]interfaces.Command
 
-	c       *ViewModel
+	c       *Session
 	isClean bool
 
 	Drivers     []*DriverViewModel `json:"drivers"`
@@ -33,6 +30,8 @@ type DriverViewModel struct {
 
 	Devices        []snes.DeviceDescriptor `json:"devices"`
 	SelectedDevice string                  `json:"selectedDevice"`
+	// the id of the player using each of Devices that another player is connected to, by device id:
+	DevicesInUse map[string]string `json:"devicesInUse"`
 
 	IsConnected bool `json:"isConnected"`
 }
@@ -44,14 +43,14 @@ type SNESConfiguration struct {
 
 func (v *SNESViewModel) LoadConfiguration(config *SNESConfiguration) {
 	if config == nil {
-		log.Printf("snesviewmodel: loadConfiguration: no config\n")
+		v.c.logf("snesviewmodel: loadConfiguration: no config\n")
 		return
 	}
 
-	// Init() has already been called
+	// the devices have been detected already:
 	dvm := v.FindNamedDriver(config.Driver)
 	if dvm == nil {
-		log.Printf("snesviewmodel: loadConfiguration: driver '%s' not found\n", config.Driver)
+		v.c.logf("snesviewmodel: loadConfiguration: driver '%s' not found\n", config.Driver)
 		return
 	}
 
@@ -66,14 +65,14 @@ func (v *SNESViewModel) LoadConfiguration(config *SNESConfiguration) {
 		// the device may have been saved under an id from a previous driver implementation:
 		for _, dv := range dvm.Devices {
 			if legacy, ok := dv.(snes.LegacyDeviceIds); ok && legacy.MatchesId(config.Device) {
-				log.Printf("snesviewmodel: loadConfiguration: driver '%s' device '%s' matched as '%s'\n", config.Driver, config.Device, dv.GetId())
+				v.c.logf("snesviewmodel: loadConfiguration: driver '%s' device '%s' matched as '%s'\n", config.Driver, config.Device, dv.GetId())
 				device = dv
 				break
 			}
 		}
 	}
 	if device == nil {
-		log.Printf("snesviewmodel: loadConfiguration: driver '%s' device '%s' not found\n", config.Driver, config.Device)
+		v.c.logf("snesviewmodel: loadConfiguration: driver '%s' device '%s' not found\n", config.Driver, config.Device)
 		return
 	}
 
@@ -87,30 +86,18 @@ func (v *SNESViewModel) LoadConfiguration(config *SNESConfiguration) {
 
 func (v *SNESViewModel) SaveConfiguration(config *SNESConfiguration) {
 	if config == nil {
-		log.Printf("snesviewmodel: saveConfiguration: no config\n")
+		v.c.logf("snesviewmodel: saveConfiguration: no config\n")
 		return
 	}
 
-	var drv *DriverViewModel = nil
-	for _, d := range v.Drivers {
-		if d.IsConnected {
-			drv = d
-			break
-		}
-	}
-
-	if drv == nil {
-		config.Driver = ""
-		config.Device = ""
-		return
-	}
-
-	config.Driver = drv.Name
-	config.Device = drv.SelectedDevice
+	// the device the session is connected to, rather than the view model's fields, which other goroutines update:
+	config.Driver, config.Device, _ = v.c.connectedDevice()
 }
 
-func NewSNESViewModel(c *ViewModel) *SNESViewModel {
+func NewSNESViewModel(c *Session) *SNESViewModel {
 	v := &SNESViewModel{c: c}
+	// sessions are created once the devices are detected:
+	v.drivers()
 
 	// supported commands:
 	v.commands = map[string]interfaces.Command{
@@ -134,19 +121,22 @@ func (v *SNESViewModel) MarkDirty() {
 	v.c.NotifyViewOf("snes", v)
 }
 
-func (v *SNESViewModel) Init() {
-	dvs := snes.Drivers()
-	v.Drivers = make([]*DriverViewModel, len(dvs))
-	for i, dv := range dvs {
-		devices, err := dv.Driver.Detect()
-		if err != nil {
-			log.Printf("snesviewmodel: detect[%s]: %v\n", dv.Name, err)
-			devices = make([]snes.DeviceDescriptor, 0)
-		}
+// drivers creates the view model of each driver the first time it's needed, since the session is created after the
+// devices were detected.
+func (v *SNESViewModel) drivers() []*DriverViewModel {
+	if v.Drivers != nil {
+		return v.Drivers
+	}
 
+	dds := v.c.root.devices.Drivers()
+	v.Drivers = make([]*DriverViewModel, len(dds))
+	for i, dd := range dds {
+		dv := dd.namedDriver
 		dvm := &DriverViewModel{
-			namedDriver: dv,
-			devices:     devices,
+			namedDriver:  dv,
+			devices:      dd.devices,
+			Devices:      dd.devices,
+			DevicesInUse: map[string]string{},
 		}
 		v.Drivers[i] = dvm
 
@@ -161,76 +151,36 @@ func (v *SNESViewModel) Init() {
 			dvm.DisplayDescription = dv.Name + " driver"
 		}
 
-		dvm.Devices = make([]snes.DeviceDescriptor, len(devices))
-		for i, dv := range devices {
-			dvm.Devices[i] = snes.MarshalDeviceDescriptor(dv)
-		}
-
 		dvm.SelectedDevice = ""
 		dvm.IsConnected = false
 	}
-
-	// background goroutine to auto-detect new devices every 2 seconds:
-	go func() {
-		defer func() {
-			if r := recover(); r != nil {
-				util.LogPanic(r)
-			}
-		}()
-
-		for range time.NewTicker(time.Second * 2).C {
-			// don't need to auto-detect while already connected:
-			if v.IsConnected {
-				continue
-			}
-
-			needUpdate := false
-
-			for _, dvm := range v.Drivers {
-				devices, err := dvm.namedDriver.Driver.Detect()
-				if err != nil {
-					log.Printf("snesviewmodel: detect[%s]: %v\n", dvm.namedDriver.Name, err)
-					devices = make([]snes.DeviceDescriptor, 0)
-				}
-
-				replace := false
-				if len(dvm.devices) != len(devices) {
-					replace = true
-				} else {
-					// check if all devices are equivalent:
-					for i := 0; i < len(devices); i++ {
-						if devices[i].GetId() != dvm.devices[i].GetId() {
-							replace = true
-							break
-						}
-					}
-				}
-
-				if !replace {
-					continue
-				}
-
-				// swap out the array and recreate the view models:
-				dvm.devices = devices
-				dvm.Devices = make([]snes.DeviceDescriptor, len(devices))
-				for i, dv := range devices {
-					dvm.Devices[i] = snes.MarshalDeviceDescriptor(dv)
-				}
-
-				needUpdate = true
-			}
-
-			if needUpdate {
-				v.Update()
-				v.MarkDirty()
-			}
-		}
-	}()
+	return v.Drivers
 }
 
 func (v *SNESViewModel) Update() {
+	drivers := v.drivers()
+	dds := v.c.root.devices.Drivers()
+	sessions := v.c.root.Sessions()
+
 	v.IsConnected = v.c.IsConnected()
-	for _, dvm := range v.Drivers {
+	for i, dvm := range drivers {
+		if i < len(dds) {
+			dvm.devices = dds[i].devices
+			dvm.Devices = dds[i].devices
+		}
+
+		// the devices other players are connected to:
+		inUse := map[string]string{}
+		for _, o := range sessions {
+			if o == v.c {
+				continue
+			}
+			if d, id, ok := o.connectedDevice(); ok && d == dvm.Name {
+				inUse[id] = o.id
+			}
+		}
+		dvm.DevicesInUse = inUse
+
 		dvm.IsConnected = v.c.IsConnectedToDriver(dvm.namedDriver)
 		if !dvm.IsConnected {
 			dvm.SelectedDevice = ""
@@ -287,15 +237,12 @@ func (v *SNESViewModel) Connect(args *ConnectCommandArgs) error {
 }
 
 func (v *SNESViewModel) FindNamedDriver(driverName string) *DriverViewModel {
-	var dvm *DriverViewModel = nil
-	for _, dvm = range v.Drivers {
-		if driverName != dvm.Name {
-			continue
+	for _, dvm := range v.drivers() {
+		if driverName == dvm.Name {
+			return dvm
 		}
-
-		break
 	}
-	return dvm
+	return nil
 }
 
 type DisconnectCommandExecutor struct{ v *SNESViewModel }

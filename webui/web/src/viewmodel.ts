@@ -6,6 +6,7 @@ export interface ViewModel {
     [k: string]: any;
 
     status?: string;
+    sessions?: SessionsViewModel;
     snes?: SNESViewModel;
     rom?: ROMViewModel;
     server?: ServerViewModel;
@@ -15,6 +16,11 @@ export interface ViewModel {
 export interface TimestampedNotification {
     t: string; // timestamp
     m: string; // message
+}
+
+// the local players, each with their own SNES and their own view models named "p/<id>/...":
+export interface SessionsViewModel {
+    sessions: { id: string }[];
 }
 
 export interface SNESViewModel {
@@ -31,6 +37,8 @@ export interface DriverViewModel {
 
     devices: DeviceViewModel[];
     selectedDevice: string;
+    // the id of the other local player connected to each device they are connected to, by device id:
+    devicesInUse?: { [deviceId: string]: string };
 
     isConnected: boolean;
 }

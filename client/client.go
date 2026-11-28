@@ -18,8 +18,13 @@ type Client struct {
 }
 
 func NewClient() *Client {
+	return NewNamedClient("client")
+}
+
+// NewNamedClient creates a client whose log lines are tagged with name, to tell apart the clients of local players.
+func NewNamedClient(name string) *Client {
 	c := &Client{}
-	udpclient.MakeUDPClient("client", &c.UDPClient)
+	udpclient.MakeUDPClient(name, &c.UDPClient)
 	return c
 }
 

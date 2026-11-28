@@ -12,15 +12,31 @@ const RECONNECT_INTERVAL_MS = 1000;
 // LOST_TIMEOUT_MS is how long the web UI waits for the connection to be established before it disables the page:
 const LOST_TIMEOUT_MS = 10000;
 
+// CommandHandler sends the page's commands to the o2 backend. The commands of a local player's views go to view names
+// prefixed with "p/<id>/" (see forSession); the root's views have plain names.
 export class CommandHandler {
     private ws: WebSocket | null = null;
+
+    // a handler for one local player sends through the page's handler, prefixing the view names:
+    constructor(private readonly parent: CommandHandler | null = null, private readonly prefix: string = "") {
+    }
 
     // setSocket changes the websocket that commands are sent to; the web UI reconnects with a new one:
     setSocket(ws: WebSocket | null) {
         this.ws = ws;
     }
 
+    // forSession returns a handler that sends the commands of the local player with the given id:
+    forSession(id: string): CommandHandler {
+        const root = this.parent ?? this;
+        return new CommandHandler(root, sessionPrefix(id));
+    }
+
     private send(data: string | Uint8Array) {
+        if (this.parent) {
+            this.parent.send(data);
+            return;
+        }
         if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
             console.log("command dropped: not connected to the o2 backend");
             return;
@@ -29,6 +45,7 @@ export class CommandHandler {
     }
 
     command(view: string, command: string, args: object) {
+        view = this.prefix + view;
         console.log(`json command: ${view}.${command}`);
         this.send(JSON.stringify({
             v: view,
@@ -38,6 +55,7 @@ export class CommandHandler {
     }
 
     binaryCommand(view: string, command: string, data: ArrayBuffer) {
+        view = this.prefix + view;
         console.log(`binary command: ${view}.${command}`);
 
         const te = new TextEncoder();
@@ -58,6 +76,38 @@ export class CommandHandler {
     }
 }
 
+// sessionPrefix starts the view names of the local player with the given id:
+export function sessionPrefix(id: string): string {
+    return `p/${id}/`;
+}
+
+// sessionIds lists the ids of the local players, in order; there is always at least one:
+export function sessionIds(vm: ViewModel): string[] {
+    const ids = (vm.sessions?.sessions || []).map(s => s.id);
+    return ids.length > 0 ? ids : ["1"];
+}
+
+// sessionViewModel returns the view models of the local player with the given id under their plain names ("snes",
+// "game", "game/players", ...), along with the root's, so that the views of a single player can read them as before:
+export function sessionViewModel(vm: ViewModel, id: string): ViewModel {
+    const prefix = sessionPrefix(id);
+    const svm: ViewModel = {
+        status: "",
+        snes: {drivers: [], isConnected: false},
+        rom: {isLoaded: false, name: "", title: "", region: "", version: "", folder: "", filename: ""},
+        server: {isConnected: false, hostName: "", groupName: "", password: "", playerName: "", team: 0},
+        game: {isCreated: false, gameName: ""},
+    };
+    for (const k in vm) {
+        if (k.startsWith(prefix)) {
+            svm[k.substring(prefix.length)] = vm[k];
+        } else if (!k.startsWith("p/")) {
+            svm[k] = vm[k];
+        }
+    }
+    return svm;
+}
+
 // useConnection connects to the o2 backend over a websocket, which keeps the view models up to date and sends the
 // page's commands. `lost` is set when the connection could not be established in time, and `mainWrapper` must be
 // the ref of the element holding the page, which is disabled while `lost`:
@@ -66,22 +116,7 @@ export function useConnection() {
     // lost is set when the websocket to the o2 backend could not be (re-)established within LOST_TIMEOUT_MS:
     const [lost, setLost] = useState(false);
     const mainWrapper = useRef<HTMLDivElement>(null);
-    const [viewModel, setViewModel] = useState<ViewModel>({
-        status: "",
-        snes: {
-            drivers: [], isConnected: false
-        },
-        rom: {
-            isLoaded: false, name: "", title: "", region: "", version: "", folder: "", filename: ""
-        },
-        server: {
-            isConnected: false, hostName: "", groupName: "", password: "", playerName: "", team: 0
-        },
-        game: {
-            isCreated: false,
-            gameName: ""
-        }
-    });
+    const [viewModel, setViewModel] = useState<ViewModel>({});
 
     useEffect(() => {
         const {protocol, host} = window.location;

@@ -125,7 +125,7 @@ func main() {
 	// initialize the SNES device drivers before the engine detects devices:
 	snesdevices.Init()
 
-	viewModel := engine.NewViewModel()
+	viewModel := engine.NewRoot()
 	viewModel.SetViewModel("o2", &O2ViewModel{Version: version})
 
 	viewModel.SetConfigName(configName)

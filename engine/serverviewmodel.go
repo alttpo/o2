@@ -2,16 +2,15 @@ package engine
 
 import (
 	"fmt"
-	"log"
-	"net"
 	"o2/interfaces"
 	"o2/util/env"
 )
 
+// ServerViewModel shows a session the server and group that all sessions share, and its own player name and team.
 type ServerViewModel struct {
 	commands map[string]interfaces.Command
 
-	root *ViewModel
+	s *Session
 
 	isDirty bool
 
@@ -23,6 +22,7 @@ type ServerViewModel struct {
 	PlayerName  string `json:"playerName"`
 }
 
+// ServerConfiguration is the version 1 configuration of the server, which a single player had to themselves.
 type ServerConfiguration struct {
 	HostName   string `json:"hostName"`
 	GroupName  string `json:"groupName"`
@@ -31,61 +31,55 @@ type ServerConfiguration struct {
 	PlayerName string `json:"playerName"`
 }
 
-func (v *ServerViewModel) LoadConfiguration(config *ServerConfiguration) {
+func (v *ServerViewModel) LoadConfiguration(config *PlayerServerConfiguration) {
 	if config == nil {
-		log.Printf("serverviewmodel: loadConfiguration: no config\n")
+		v.s.logf("serverviewmodel: loadConfiguration: no config\n")
 		return
 	}
 
 	args := &setFieldArgs{
-		HostName:   new(string),
-		GroupName:  new(string),
-		Password:   new(string),
 		Team:       new(uint8),
 		PlayerName: new(string),
 	}
-	*args.HostName = config.HostName
-	*args.GroupName = config.GroupName
-	*args.Password = config.Password
 	*args.Team = config.Team
 	*args.PlayerName = config.PlayerName
 
 	cmd := setFieldCmd{v}
 	err := cmd.Execute(args)
 	if err != nil {
-		log.Printf("serverviewmodel: loadConfiguration: setField command failed: %v\n", err)
+		v.s.logf("serverviewmodel: loadConfiguration: setField command failed: %v\n", err)
 		return
 	}
 }
 
-func (v *ServerViewModel) SaveConfiguration(config *ServerConfiguration) {
+func (v *ServerViewModel) SaveConfiguration(config *PlayerServerConfiguration) {
 	if config == nil {
-		log.Printf("serverviewmodel: saveConfiguration: no config\n")
+		v.s.logf("serverviewmodel: saveConfiguration: no config\n")
 		return
 	}
 
-	config.HostName = v.HostName
-	config.GroupName = v.GroupName
-	config.Password = v.Password
 	config.PlayerName = v.PlayerName
 	config.Team = v.Team
 }
 
 func (v *ServerViewModel) Update() {
-	game := v.root.game
-	if game != nil {
+	v.HostName, v.GroupName, v.Password = v.s.root.serverSettings()
+	v.IsConnected = v.s.client.IsConnected()
+
+	if game := v.s.getGame(); game != nil {
 		game.Notify("team", v.Team)
 		game.Notify("playerName", v.PlayerName)
 	}
 }
 
-func NewServerViewModel(root *ViewModel) *ServerViewModel {
+func NewServerViewModel(s *Session) *ServerViewModel {
 	v := &ServerViewModel{
-		root:        root,
+		s:           s,
 		IsConnected: false,
-		HostName:    "alttp.online",
-		GroupName:   "group",
+		// a session added while the page is open sends its view model on the next update:
+		isDirty: true,
 	}
+	v.HostName, v.GroupName, v.Password = s.root.serverSettings()
 
 	v.commands = map[string]interfaces.Command{
 		"connect":    &ServerConnectCommand{v},
@@ -119,96 +113,57 @@ func (v *ServerViewModel) CommandFor(command string) (ce interfaces.Command, err
 
 // Commands
 
+// ServerConnectCommand connects every local player to the server.
 type ServerConnectCommand struct{ v *ServerViewModel }
 
 func (ce *ServerConnectCommand) CreateArgs() interfaces.CommandArgs { return nil }
 func (ce *ServerConnectCommand) Execute(_ interfaces.CommandArgs) error {
-	v := ce.v
-	vm := v.root
+	root := ce.v.s.root
 
-	log.Println("serverviewmodel: connect()")
+	ce.v.s.logf("serverviewmodel: connect()\n")
 
 	defer func() {
-		vm.UpdateAndNotifyView()
-		vm.SaveConfiguration()
+		root.UpdateAndNotifyView()
+		root.SaveConfiguration()
 	}()
 
-	if v.IsConnected {
-		return nil
-	}
-
-	host, port, err := net.SplitHostPort(v.HostName)
-	if err != nil {
-		if addrError, ok := err.(*net.AddrError); ok {
-			if addrError.Err == "missing port in address" {
-				host = v.HostName
-				port = defaultServerPort
-			}
-		} else {
-			return err
-		}
-	}
-
-	hostPort := net.JoinHostPort(host, port)
-	addr, err := net.ResolveUDPAddr("udp", hostPort)
-	if err != nil {
-		log.Printf("serverviewmodel: %v\n", err)
-		return err
-	}
-
-	err = vm.client.Connect(addr)
-	v.IsConnected = vm.client.IsConnected()
-	v.MarkDirty()
-	if err != nil {
-		log.Printf("serverviewmodel: %v\n", err)
-		return nil
-	}
-
-	log.Printf("client: set group '%s'\n", v.GroupName)
-	vm.client.SetGroup(v.GroupName)
-	vm.client.SetPassword(v.Password)
-
-	vm.client.SetHostName(v.HostName)
-
-	return nil
+	return root.ConnectServer()
 }
 
 // Disconnected updates the view once the connection to the server closed, which happens on network errors too.
 func (v *ServerViewModel) Disconnected() {
-	vm := v.root
-	if v.IsConnected == vm.client.IsConnected() {
+	if v.IsConnected == v.s.client.IsConnected() {
 		return
 	}
-	log.Println("serverviewmodel: disconnected")
-	v.IsConnected = vm.client.IsConnected()
+	v.s.logf("serverviewmodel: disconnected\n")
 	v.MarkDirty()
-	vm.UpdateAndNotifyView()
+	v.s.UpdateAndNotifyView()
 }
 
+// ServerDisconnectCommand disconnects every local player from the server.
 type ServerDisconnectCommand struct{ v *ServerViewModel }
 
 func (ce *ServerDisconnectCommand) CreateArgs() interfaces.CommandArgs { return nil }
 func (ce *ServerDisconnectCommand) Execute(_ interfaces.CommandArgs) error {
-	v := ce.v
-	vm := v.root
+	root := ce.v.s.root
 
-	log.Println("serverviewmodel: disconnect()")
+	ce.v.s.logf("serverviewmodel: disconnect()\n")
 
-	vm.client.Disconnect()
-	vm.serverViewModel.IsConnected = vm.client.IsConnected()
+	root.DisconnectServer()
 
-	vm.serverViewModel.MarkDirty()
-	vm.UpdateAndNotifyView()
-	vm.SaveConfiguration()
+	root.UpdateAndNotifyView()
+	root.SaveConfiguration()
 
 	return nil
 }
 
 type setFieldCmd struct{ v *ServerViewModel }
 type setFieldArgs struct {
-	HostName   *string `json:"hostName"`
-	GroupName  *string `json:"groupName"`
-	Password   *string `json:"password"`
+	// shared by all local players:
+	HostName  *string `json:"hostName"`
+	GroupName *string `json:"groupName"`
+	Password  *string `json:"password"`
+	// the session's own:
 	Team       *uint8  `json:"team"`
 	PlayerName *string `json:"playerName"`
 }
@@ -221,27 +176,11 @@ func (c *setFieldCmd) Execute(args interfaces.CommandArgs) error {
 		return fmt.Errorf("invalid args type for command")
 	}
 
-	vm := c.v.root
-	game := vm.game
+	s := c.v.s
+	game := s.getGame()
 
-	if f.HostName != nil {
-		c.v.HostName = *f.HostName
-		c.v.MarkDirty()
-	}
-	if f.GroupName != nil {
-		c.v.GroupName = *f.GroupName
-		client := vm.client
-		if client != nil {
-			client.SetGroup(c.v.GroupName)
-		}
-		c.v.MarkDirty()
-	}
-	if f.Password != nil {
-		c.v.Password = *f.Password
-		if client := vm.client; client != nil {
-			client.SetPassword(c.v.Password)
-		}
-		c.v.MarkDirty()
+	if f.HostName != nil || f.GroupName != nil || f.Password != nil {
+		s.root.setServerSettings(f.HostName, f.GroupName, f.Password)
 	}
 	if f.Team != nil {
 		c.v.Team = *f.Team
@@ -258,8 +197,8 @@ func (c *setFieldCmd) Execute(args interfaces.CommandArgs) error {
 		c.v.MarkDirty()
 	}
 
-	vm.UpdateAndNotifyView()
-	vm.SaveConfiguration()
+	s.UpdateAndNotifyView()
+	s.SaveConfiguration()
 
 	return nil
 }

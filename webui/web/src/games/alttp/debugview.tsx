@@ -2,7 +2,7 @@
 // fill up the player, set the progression, kill enemies and warp (see debugsections.tsx), and shows what o2 sends.
 
 import {Fragment, h} from "preact";
-import {ConnectionLost, useConnection} from "../../connection";
+import {ConnectionLost, sessionIds, sessionViewModel, useConnection} from "../../connection";
 import {GameALTTPViewModel} from "../../viewmodel";
 import {Section} from "./debugsections";
 
@@ -61,7 +61,14 @@ function Bandwidth({bw}: { bw?: BandwidthState }) {
 }
 
 export default function DebugApp() {
-    const {ch, lost, mainWrapper, vm} = useConnection();
+    const {ch: rootCh, lost, mainWrapper, vm: rootVm} = useConnection();
+
+    // the local player the page is for, from "?p=<id>", or the first one:
+    const ids = sessionIds(rootVm);
+    const p = new URLSearchParams(window.location.search).get("p") || "";
+    const id = ids.includes(p) ? p : ids[0];
+    const vm = sessionViewModel(rootVm, id);
+    const ch = rootCh.forSession(id);
 
     const created = vm.game?.isCreated || false;
     const alttp = created && vm.game.gameName === "ALTTP";
@@ -93,6 +100,13 @@ export default function DebugApp() {
                             <div style="flex: 6; text-align: center">
                                 {status && <span style="color: #ffb000">{status}</span>}
                             </div>
+                            {ids.length > 1 && (
+                                <div style="flex: 2; text-align: right">
+                                    Player:{ids.map(i => i === id
+                                        ? <b key={i}>&nbsp;{i}</b>
+                                        : <a key={i} href={`/debug?p=${i}`}>&nbsp;{i}</a>)}
+                                </div>
+                            )}
                         </div>
                         <hr/>
 

@@ -39,10 +39,12 @@ class SNESDriverView extends Component<SNESDriverProps, SNESDriverState> {
             return {deviceIndex: props.drv.selectedDevice, selectedDevice: props.drv.selectedDevice};
         }
 
-        // keep the user's choice while it is still detected, otherwise select the first available device:
+        // keep the user's choice while it is still detected and free, otherwise select the first free device:
+        const inUse = props.drv.devicesInUse || {};
+        const free = devices.filter(dv => !inUse[dv.id]);
         let deviceIndex = state.deviceIndex;
-        if (!devices.some(dv => dv.id == deviceIndex)) {
-            deviceIndex = devices.length > 0 ? devices[0].id : "";
+        if (!free.some(dv => dv.id == deviceIndex)) {
+            deviceIndex = free.length > 0 ? free[0].id : "";
         }
         return {deviceIndex, selectedDevice: props.drv.selectedDevice};
     }
@@ -97,10 +99,12 @@ class SNESDriverView extends Component<SNESDriverProps, SNESDriverState> {
                 value={state.deviceIndex}
                 onChange={(e) => this.setState({deviceIndex: (e.currentTarget.value)})}>
                 <option value="">{deviceCountLabel(deviceCount)}</option>
-                {(drv.devices || []).map(dev =>
-                    <option value={dev.id}
-                    >{dev.displayName}</option>
-                )}
+                {(drv.devices || []).map(dev => {
+                    // another local player is connected to it:
+                    const player = drv.devicesInUse?.[dev.id];
+                    return <option value={dev.id} disabled={!!player}
+                    >{dev.displayName}{player ? ` (player ${player})` : ""}</option>;
+                })}
             </select>
             {connectButton(drv)}
         </Fragment>;
