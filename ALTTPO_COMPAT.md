@@ -81,7 +81,7 @@ Values match alttpo's `GameState::deserialize`.
 | 0x81 | group reset state machine | yes, own packet (`RunTiming.as`) | yes, **own packet** | used |
 | 0x82 | small keys (delta based) | yes (main packet) | yes, own packet | used |
 | 0x83 | hearts (delta based) | yes (main packet) | yes, own packet (after 0x82) | used |
-| 0x26 | progressive item levels (delta based) | no | yes (VT randomizers) | used |
+| 0x26 | progressive item levels (delta based) | yes (VT randomizers) | yes (VT randomizers) | used |
 | 0x84 | run timing (see [RUN_TIMING.md](RUN_TIMING.md)) | yes, own packet (`RunTiming.as`) | yes, own packet | used; takes precedence over 0x80 |
 
 Message types from `0x80` originated in o2 and are only sent in their own packets (`Game.makeO2BroadcastMessage`),
@@ -310,8 +310,9 @@ In ALTTPR and the Door Randomizer a progressive sword, shield, mail or glove giv
 has: `HighestSword $7EF417`, `HighestShield $7EF422`, `HighestMail $7EF46E` (with `ArmorEquipment $7EF35B`) and
 `GloveEquipment $7EF354`. Synced by their highest value, two players who each found a progressive sword both stayed at
 the fighter sword. o2 (`games/alttp/syncprogressive.go`) syncs these levels as deltas like heart pieces, in game
-protocol v2 message 0x26. **alttpo doesn't implement 0x26 yet** and still syncs them (and `$7EF354`) by their highest
-value, so in a group with alttpo players only the o2 players add up each other's progressive items.
+protocol v2 message 0x26, and so does alttpo (`Progressive.as`), which applies the levels between frames with
+`bus::write_u8` and redraws through its patch buffer. Neither syncs the levels (nor `$7EF354`) by their highest value in
+VT randomizers; alttpo's SMZ3 mapping still does.
 
 - **Message format (0x26).** `session u32`, `count u8` (4), then for sword, shield, mail and gloves: `net i16`, `value
   u8` (`$FF` if unknown or not synced). Sent to all players when it changes and every 32 sends, in VT randomizers.
@@ -331,7 +332,10 @@ on `CrystalCounter` (`GanonsTowerOpenMode` 1, the default), and it makes Ganon v
 o2 used to sync them by their highest value, so players with different prizes stayed below the number of prizes they
 had once the bits (`$7EF374`, `$7EF37A`) were synced. o2 no longer syncs the counters but keeps each at the number of
 bits set in its field ("Dungeon items" setting), outside of item receipts (`$02E4` = 0). That also undoes the count the
-game adds when a crystal it already has is picked up again. alttpo still syncs the counters by their highest value.
+game adds when a crystal it already has is picked up again. alttpo does the same (`update_prize_counters`, under its
+"Pendants" and "Crystals" settings). The Door Randomizer's custom goal framework (October 2025, `GoalConditionTable` at
+`$B0:8198`) checks these counters for Ganon's Tower, the pedestal and Ganon, and Agahnim 2 by room `$0D`'s boss flag
+(`$7EF01B` bit `$08`), which is synced with the underworld rooms.
 
 The NPC flags `$7EF410`/`$7EF411` (which NPCs and tablets gave their items) are bitfields and are now synced as bits
 by o2, as alttpo does; o2 used to take the highest value, which lost bits.
@@ -344,9 +348,11 @@ and its version by the string at `$A7:8010` (e.g. `1.5.10-u`, written since Marc
 Overworld Randomizer (built on the Door Randomizer, `"OR"` at `$AA:8000` and its version at `$AA:8010`) and
 avianart.games title their ROMs differently, e.g. `ORAVT_1_1_0bxpcyNmN`; o2 took such a ROM for the vanilla game and
 synced none of the randomizer's SRAM. o2 logs which game it takes the ROM for, and warns the player in a notification
-when it recognizes neither the title nor the marks. alttpo's Door Randomizer mapping sends neither
-`DungeonsCompleted $7EF472` nor `CrystalCounter $7EF476`, so for alttpo players a boss whose prize another player
-already got drops it again.
+when it recognizes neither the title nor the marks. alttpo tells them the same way (`detect()` in `ROMMapping.as`) and
+warns about an unrecognized title on screen. alttpo's Door Randomizer mapping used to send neither
+`DungeonsCompleted $7EF472` nor `CrystalCounter $7EF476`, and synced `$7EF472` as one byte by its highest value, so for
+alttpo players a boss whose prize another player already got dropped it again; it now sends `$3C5..$476` and the
+`$7EF4B0` words, and syncs `$7EF472` as a word of bits.
 
 ## Overworld heart pieces
 

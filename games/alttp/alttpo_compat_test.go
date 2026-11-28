@@ -169,6 +169,10 @@ func alttpoParseBody(t uint8, r []byte, parsed *alttpoParsed) (c int, known bool
 		// Consumables.as: session u32, count u8, then net i32, value u16, ts u32 each:
 		skip(4)
 		skip(int(u8()) * 10)
+	case MsgProgressive:
+		// Progressive.as: session u32, count u8, then net i16, value u8 each:
+		skip(4)
+		skip(int(u8()) * 3)
 	case MsgSmallKeysChanges:
 		u8() // base
 		skip(int(u8()) * 8)
@@ -711,6 +715,43 @@ func TestAlttpoCompat_HeartDeltasFromAlttpo(t *testing.T) {
 	send(5, 17)
 	h.frames(8)
 	h.expectHearts("no change", 4<<3, 1)
+}
+
+// TestAlttpoCompat_ProgressiveFromAlttpo: alttpo's message 0x26 (Progressive.as) as it serialized it in a headless
+// run of alttpo (tools/headless/bugreport_ordr.txt): session $0C857051, sword net +1 at the tempered sword.
+func TestAlttpoCompat_ProgressiveFromAlttpo(t *testing.T) {
+	h := newSKScenario(t, 1)
+	g := h.gs[0].g
+	h.onOverworld(0, 0)
+	e := h.gs[0].e
+	e.WRAM[pgSword], e.WRAM[pgHighestSword] = 3, 3
+	h.frames(pgSettleFrames)
+
+	frame := uint8(0)
+	send := func(body []byte) {
+		frame++
+		p := newAlttpoPacket(3, frame)
+		p.location(0x09, 0xFF, uint32(hpAreaB), 0, 0)
+		p.m(MsgProgressive).u8(body...)
+		p.name("alttpo")
+		p.send(t, g)
+	}
+	// the message without its type and length bytes (26 11):
+	send([]byte{0x51, 0x70, 0x85, 0x0c, 0x04, 0x01, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00})
+	h.frames(pgSettleFrames)
+	if name := g.players[3].Name(); name != "alttpo" {
+		t.Fatalf("expected parsing to continue past message 0x26; name = %q", name)
+	}
+	if rp := &g.players[3].Progressive; !rp.valid || rp.net[progressiveSword] != 1 || rp.value[progressiveSword] != 3 {
+		t.Errorf("expected the alttpo player's sword net +1 at level 3; got %+v", *rp)
+	}
+	h.expectAllWRAM("baseline", pgHighestSword, 3)
+
+	// the alttpo player finds another progressive sword:
+	send([]byte{0x51, 0x70, 0x85, 0x0c, 0x04, 0x02, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00})
+	h.frames(pgSettleFrames)
+	h.expectAllWRAM("after the alttpo player's sword", pgHighestSword, 4)
+	h.expectAllWRAM("after the alttpo player's sword", pgSword, 4)
 }
 
 func TestAlttpoCompat_ConsumableDeltasFromAlttpo(t *testing.T) {
