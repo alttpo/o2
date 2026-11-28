@@ -347,13 +347,32 @@ z3randomizer counts the locations checked in `TotalItemCounter $7EF423` (a word;
 all items" goal) and per dungeon in `DungeonLocationsChecked`: words at `$7EF4B0` from Door Randomizer 1.3 on, bytes at
 `$7EF4C0` in ALTTPR and earlier Door Randomizers. The total wasn't synced at all (one player at 24/920, the other at
 0/920) and the dungeon counts were synced by their highest value, so two players who each checked different chests
-counted only their own. o2 (`games/alttp/synclocationcounters.go`) and alttpo (`LocationCounters.as`) sync the 15
-counters as deltas like the progressive items, capped at 9999 for the total and 255 per dungeon, and set
-`UpdateHUDFlag $7EBE00` after a write so the HUD redraws them. Neither syncs `$7EF4B0`/`$7EF4C0` by its highest value.
+counted only their own. The same goes for the triforce pieces (`GoalCounter $7EF418`, a word), the keys found in each
+dungeon's chests (`DungeonCollectedKeys $7EF4E0`, a byte from Sewers to Ganon's Tower) and the Door Randomizer's keys of
+all kinds per dungeon (`DungeonAllCollectedKeys $7EF4F1`, a byte from Hyrule Castle to Ganon's Tower). o2
+(`games/alttp/synclocationcounters.go`) and alttpo (`LocationCounters.as`) sync these 43 counters as deltas like the
+progressive items, capped at 9999 for the words and 255 for the bytes, and set `UpdateHUDFlag $7EBE00` after a write so
+the HUD redraws them. Neither syncs them by their highest value any more in VT randomizers (alttpo's SMZ3 mapping still
+syncs `$7EF418` that way). A triforce piece received from another player doesn't finish a hunt by itself: the game
+checks `GoalCounter` when a piece is picked up or turned in.
 
-- **Message format.** At the end of message 0x26: `count u8` (15), then for the total and each dungeon from Sewers to
-  Ganon's Tower: `net i16`, `value u16` (`$FFFF` if unknown or not synced). Older o2 versions and alttpo skip it.
-- **Settings.** o2: "Progress". alttpo: "Items" (it sends message 0x26 only with items synced).
+- **Message format.** At the end of message 0x26: `count u8` (43), then for the total, the locations checked in each
+  dungeon from Sewers to Ganon's Tower, the triforce pieces, the chest keys of each dungeon from Sewers to Ganon's
+  Tower and the keys of all kinds from Hyrule Castle to Ganon's Tower: `net i16`, `value u16` (`$FFFF` if unknown, not
+  synced or not in the ROM). Older versions skip it by the message's length.
+- **Settings.** o2: "Progress", and "Items" for the triforce pieces. alttpo: "Items" (it sends message 0x26 only with
+  items synced).
+
+## Pot shuffle and enemy drop shuffle (VT randomizers)
+
+z3randomizer keeps which pots' items (`RoomPotData $7F6018`) and which enemies' drops (`SpriteDropData $7F6268`) were
+collected in its expanded SRAM, a word of bits per room each. alttpo sends them as SRAM messages at offsets `$518` and
+`$768` (its SRAM copy puts `$7F6000` at `$500`) and ORs the bits of the players on its team into its own between frames
+(`RandomizerMapping.update_extras`, now for ALTTPR as well as the Door Randomizer; not SMZ3). o2 (`games/alttp/syncpots.go`)
+didn't sync them, so an item an o2 player collected under a pot or from an enemy was still there for the others. It now
+reads the tables in chunks (all of them every 40 frames), sends them at the same offsets where they changed, every 32
+frames, and ORs the missing bits in with a routine that reads, ORs and writes each word within a frame. Settings:
+"Underworld (Global)" in o2, "Underworld" in alttpo.
 
 A Door Randomizer ROM is told by the `"DR"` its base patch writes at `$A7:8000` (PC `0x138000`, followed by `DRMode`),
 and its version by the string at `$A7:8010` (e.g. `1.5.10-u`, written since March 2023), whatever the title. The
