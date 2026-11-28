@@ -243,6 +243,7 @@ func (g *Game) readWRAM() {
 	g.readHearts()
 	g.readConsumables()
 	g.readProgressive()
+	g.readItemCounter()
 	g.readOverworldFlags()
 	g.readCrystalSwitch()
 	g.readStarSwitch()

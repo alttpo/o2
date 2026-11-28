@@ -43,6 +43,7 @@ import (
 //	uint32 session, uint8 count (4), then per item k (sword, shield, mail, gloves):
 //	  int16 net    cumulative levels gained by that player this session
 //	  uint8 value  current level; $FF if unknown or not synced
+//	followed by the item counter (see syncitemcounter.go), which older versions skip by the message's length
 
 const (
 	progressiveSword = iota
@@ -393,7 +394,8 @@ func (g *Game) SerializeProgressive(w io.Writer) (err error) {
 			return
 		}
 	}
-	return
+	// the item counter follows; see syncitemcounter.go:
+	return g.serializeItemCounter(w)
 }
 
 func (g *Game) DeserializeProgressive(p *Player, r io.Reader) (err error) {
@@ -427,12 +429,18 @@ func (g *Game) DeserializeProgressive(p *Player, r io.Reader) (err error) {
 		}
 	}
 
+	rp := &p.Progressive
+	newSession := !rp.valid || rp.session != session
+	// the item counter follows; see syncitemcounter.go:
+	if err = g.deserializeItemCounter(p, r, newSession); err != nil {
+		return
+	}
+
 	if p == g.local {
 		return
 	}
 
-	rp := &p.Progressive
-	if !rp.valid || rp.session != session {
+	if newSession {
 		// first message from this session; only establish a baseline:
 		*rp = progressiveRemote{valid: true, session: session, applied: net}
 		g.log.Printf("alttp: progressive: player '%s' session %08x baseline\n", p.Name(), session)

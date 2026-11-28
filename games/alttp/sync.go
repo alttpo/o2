@@ -64,6 +64,7 @@ func (g *Game) initSync() {
 	g.initHeartsSync()
 	g.initConsumablesSync()
 	g.initProgressiveSync()
+	g.initItemCounterSync()
 	g.resetCrystalSwitch()
 	g.resetStarSwitch()
 	g.resetEnemiesKilled()

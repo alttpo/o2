@@ -156,6 +156,8 @@ type Player struct {
 	Consumables consumablesRemote
 	// Progressive is the player's progressive item levels; see syncprogressive.go:
 	Progressive progressiveRemote
+	// ItemCounter is the player's item counter; see syncitemcounter.go:
+	ItemCounter itemCounterRemote
 	// the features the player's client has and the full messages its changes are relative to (see compact.go):
 	Compact compactRemote
 

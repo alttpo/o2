@@ -173,6 +173,10 @@ func alttpoParseBody(t uint8, r []byte, parsed *alttpoParsed) (c int, known bool
 		// Progressive.as: session u32, count u8, then net i16, value u8 each:
 		skip(4)
 		skip(int(u8()) * 3)
+		// o2's item counter follows (syncitemcounter.go), which alttpo skips by the message's length (c = end):
+		if c < len(r) {
+			skip(int(u8()) * 4)
+		}
 	case MsgSmallKeysChanges:
 		u8() // base
 		skip(int(u8()) * 8)
