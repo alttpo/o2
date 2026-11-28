@@ -155,6 +155,8 @@ type Player struct {
 	Hearts    heartsRemote
 	// Consumables is the player's rupees, bombs and arrows state; see syncconsumables.go:
 	Consumables consumablesRemote
+	// Progressive is the player's progressive item levels; see syncprogressive.go:
+	Progressive progressiveRemote
 	// the features the player's client has and the full messages its changes are relative to (see compact.go):
 	Compact compactRemote
 

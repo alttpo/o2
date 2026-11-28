@@ -81,6 +81,7 @@ Values match alttpo's `GameState::deserialize`.
 | 0x81 | group reset state machine | yes, own packet (`RunTiming.as`) | yes, **own packet** | used |
 | 0x82 | small keys (delta based) | yes (main packet) | yes, own packet | used |
 | 0x83 | hearts (delta based) | yes (main packet) | yes, own packet (after 0x82) | used |
+| 0x26 | progressive item levels (delta based) | no | yes (VT randomizers) | used |
 | 0x84 | run timing (see [RUN_TIMING.md](RUN_TIMING.md)) | yes, own packet (`RunTiming.as`) | yes, own packet | used; takes precedence over 0x80 |
 
 Message types from `0x80` originated in o2 and are only sent in their own packets (`Game.makeO2BroadcastMessage`),
@@ -302,6 +303,43 @@ rupee. Each consumable has its own setting ("Rupees", "Bombs", "Arrows"; off by 
   capacity from `$7EF370`/`$7EF371` (the vanilla tables `10..50` and `30..70` by upgrade level, the value itself in
   randomizers). A write taking the arrows to or from zero sets the bow (`$7EF340`) to 1/3 or 2/4 as `Hud_RefreshIcon`
   does.
+
+## Progressive items (VT randomizers)
+
+In ALTTPR and the Door Randomizer a progressive sword, shield, mail or glove gives the level after the one the player
+has: `HighestSword $7EF417`, `HighestShield $7EF422`, `HighestMail $7EF46E` (with `ArmorEquipment $7EF35B`) and
+`GloveEquipment $7EF354`. Synced by their highest value, two players who each found a progressive sword both stayed at
+the fighter sword. o2 (`games/alttp/syncprogressive.go`) syncs these levels as deltas like heart pieces, in game
+protocol v2 message 0x26. **alttpo doesn't implement 0x26 yet** and still syncs them (and `$7EF354`) by their highest
+value, so in a group with alttpo players only the o2 players add up each other's progressive items.
+
+- **Message format (0x26).** `session u32`, `count u8` (4), then for sword, shield, mail and gloves: `net i16`, `value
+  u8` (`$FF` if unknown or not synced). Sent to all players when it changes and every 32 sends, in VT randomizers.
+- **Local changes.** Sampled in modules `$07`/`$09`/`$0B` with submodule 0; a level going down is a new baseline.
+- **Receiving and applying** as for heart pieces (baseline, pending sum from players on the same team, catch up once to
+  the highest value), capped at the item's highest level. The routine also raises `$7EF359`/`$7EF35A`/`$7EF35B` to the
+  new level where it is below it and redraws the sword and shield graphics and palettes. Those three are still synced
+  by their highest value as well, while `$7EF354` no longer is in VT randomizers (it is the level itself).
+- **Settings.** "Items".
+- **Not handled.** A seed with non-progressive swords: a master sword (+2) and a fighter sword (+1) found by different
+  players make a tempered sword.
+
+## Pendant and crystal counters (VT randomizers)
+
+z3randomizer counts pendants and crystals in `PendantCounter $7EF429` and `CrystalCounter $7EF476`; Ganon's Tower opens
+on `CrystalCounter` (`GanonsTowerOpenMode` 1, the default), and it makes Ganon vulnerable in the crystals goals.
+o2 used to sync them by their highest value, so players with different prizes stayed below the number of prizes they
+had once the bits (`$7EF374`, `$7EF37A`) were synced. o2 no longer syncs the counters but keeps each at the number of
+bits set in its field ("Dungeon items" setting), outside of item receipts (`$02E4` = 0). That also undoes the count the
+game adds when a crystal it already has is picked up again. alttpo still syncs the counters by their highest value.
+
+The NPC flags `$7EF410`/`$7EF411` (which NPCs and tablets gave their items) are bitfields and are now synced as bits
+by o2, as alttpo does; o2 used to take the highest value, which lost bits.
+
+The Door Randomizer (title `DRnnn_`, version 1.3 and later) keeps the locations checked per dungeon in words at
+`$7EF4B0` (ALTTPR: bytes at `$7EF4C0`); o2 syncs the low bytes there. alttpo's Door Randomizer mapping sends neither
+`DungeonsCompleted $7EF472` nor `CrystalCounter $7EF476`, so for alttpo players a boss whose prize another player
+already got drops it again.
 
 ## Overworld heart pieces
 

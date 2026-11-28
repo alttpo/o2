@@ -376,23 +376,23 @@ func TestAsm_VT_Items(t *testing.T) {
 			wantNotification: "got Silver Bow from remote",
 		},
 		{
-			name: "VT blue shield from nothing",
+			name: "VT blue shield level from nothing",
 			sram: []sramTest{
 				{
 					offset:        0x35A,
 					localValue:    0,
 					remoteValue:   0,
-					expectedValue: 1,
+					expectedValue: 0,
 				},
 				{
+					// HighestShield is synced as deltas (see syncprogressive.go), not by its highest value:
 					offset:        0x422,
 					localValue:    0,
 					remoteValue:   1,
-					expectedValue: 1,
+					expectedValue: 0,
 				},
 			},
-			wantUpdated:      true,
-			wantNotification: "got Blue Shield from remote",
+			wantUpdated: false,
 		},
 		{
 			name: "VT blue shield from red shield",
@@ -404,6 +404,7 @@ func TestAsm_VT_Items(t *testing.T) {
 					expectedValue: 2,
 				},
 				{
+					// HighestShield is synced as deltas (see syncprogressive.go), not by its highest value:
 					offset:        0x422,
 					localValue:    2,
 					remoteValue:   1,
@@ -413,42 +414,23 @@ func TestAsm_VT_Items(t *testing.T) {
 			wantUpdated: false,
 		},
 		{
-			name: "VT red shield from nothing",
-			sram: []sramTest{
-				{
-					offset:        0x35A,
-					localValue:    0,
-					remoteValue:   0,
-					expectedValue: 2,
-				},
-				{
-					offset:        0x422,
-					localValue:    0,
-					remoteValue:   2,
-					expectedValue: 2,
-				},
-			},
-			wantUpdated:      true,
-			wantNotification: "got Red Shield from remote",
-		},
-		{
-			name: "VT red shield from blue shield (desync)",
+			name: "VT red shield level from blue shield (desync)",
 			sram: []sramTest{
 				{
 					offset:        0x35A,
 					localValue:    1,
 					remoteValue:   1,
-					expectedValue: 2,
+					expectedValue: 1,
 				},
 				{
+					// HighestShield is synced as deltas (see syncprogressive.go), not by its highest value:
 					offset:        0x422,
 					localValue:    1,
 					remoteValue:   2,
-					expectedValue: 2,
+					expectedValue: 1,
 				},
 			},
-			wantUpdated:      true,
-			wantNotification: "got Red Shield from remote",
+			wantUpdated: false,
 		},
 		{
 			name: "VT red shield from blue shield",
@@ -460,10 +442,11 @@ func TestAsm_VT_Items(t *testing.T) {
 					expectedValue: 2,
 				},
 				{
+					// HighestShield is synced as deltas (see syncprogressive.go), not by its highest value:
 					offset:        0x422,
 					localValue:    1,
 					remoteValue:   2,
-					expectedValue: 2,
+					expectedValue: 1,
 				},
 			},
 			wantUpdated:      true,
@@ -479,10 +462,11 @@ func TestAsm_VT_Items(t *testing.T) {
 					expectedValue: 3,
 				},
 				{
+					// HighestShield is synced as deltas (see syncprogressive.go), not by its highest value:
 					offset:        0x422,
 					localValue:    0,
 					remoteValue:   3,
-					expectedValue: 3,
+					expectedValue: 0,
 				},
 			},
 			wantUpdated:      true,
@@ -498,10 +482,11 @@ func TestAsm_VT_Items(t *testing.T) {
 					expectedValue: 3,
 				},
 				{
+					// HighestShield is synced as deltas (see syncprogressive.go), not by its highest value:
 					offset:        0x422,
 					localValue:    1,
 					remoteValue:   3,
-					expectedValue: 3,
+					expectedValue: 1,
 				},
 			},
 			wantUpdated:      true,
@@ -517,10 +502,11 @@ func TestAsm_VT_Items(t *testing.T) {
 					expectedValue: 3,
 				},
 				{
+					// HighestShield is synced as deltas (see syncprogressive.go), not by its highest value:
 					offset:        0x422,
 					localValue:    2,
 					remoteValue:   3,
-					expectedValue: 3,
+					expectedValue: 2,
 				},
 			},
 			wantUpdated:      true,

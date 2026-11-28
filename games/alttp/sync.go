@@ -63,6 +63,7 @@ func (g *Game) initSync() {
 	g.initSmallKeysSync()
 	g.initHeartsSync()
 	g.initConsumablesSync()
+	g.initProgressiveSync()
 	g.resetCrystalSwitch()
 	g.resetStarSwitch()
 	g.resetEnemiesKilled()
@@ -93,11 +94,14 @@ func (g *Game) initSync() {
 	g.NewSyncableVanillaItemU8(0x351, &g.SyncItems, nil)
 	g.NewSyncableVanillaItemU8(0x352, &g.SyncItems, nil)
 	g.NewSyncableVanillaItemU8(0x353, &g.SyncItems, nil)
-	g.NewSyncableVanillaItemU8(0x354, &g.SyncItems,
-		func(s *games.SyncableMaxU8, a *asm.Emitter, initial, updated uint8) {
-			a.Comment("update armor/gloves palette:")
-			a.JSL(g.romFunctions[fnUpdatePaletteArmorGloves])
-		})
+	if !g.isVTRandomizer() {
+		// gloves are progressive in VT randomizers and synced as deltas there; see syncprogressive.go:
+		g.NewSyncableVanillaItemU8(0x354, &g.SyncItems,
+			func(s *games.SyncableMaxU8, a *asm.Emitter, initial, updated uint8) {
+				a.Comment("update armor/gloves palette:")
+				a.JSL(g.romFunctions[fnUpdatePaletteArmorGloves])
+			})
+	}
 	g.NewSyncableVanillaItemU8(0x355, &g.SyncItems, nil)
 	g.NewSyncableVanillaItemU8(0x356, &g.SyncItems, nil)
 	g.NewSyncableVanillaItemU8(0x357, &g.SyncItems, nil)
@@ -465,66 +469,37 @@ func (g *Game) initSync() {
 	})
 
 	if g.isVTRandomizer() {
-		// NPC flags:
-		g.NewSyncableMaxU8(0x410, &g.SyncProgress, nil, nil)
-		g.NewSyncableMaxU8(0x411, &g.SyncProgress, nil, nil)
+		// NPC flags (which NPCs and tablets gave their items), bitfields:
+		g.NewSyncableBitU8(0x410, &g.SyncProgress, [8]string{}, nil)
+		g.NewSyncableBitU8(0x411, &g.SyncProgress, [8]string{}, nil)
 		// programmable items:
 		// TODO: these should be U16
 		g.NewSyncableMaxU8(0x41A, &g.SyncItems, nil, nil)
 		g.NewSyncableMaxU8(0x41C, &g.SyncItems, nil, nil)
 		g.NewSyncableMaxU8(0x41E, &g.SyncItems, nil, nil)
 
-		// Progressive item counters:
-		// sword:
-		g.NewSyncableMaxU8(0x417, &g.SyncItems, nil, nil)
+		// the progressive sword, shield and mail levels (HighestSword $417, HighestShield $422, HighestMail $46E) are
+		// synced as deltas; see syncprogressive.go
+
 		// goal item counter:
 		g.NewSyncableMaxU8(0x418, &g.SyncItems, nil, nil)
-		// shield:
-		g.NewSyncableMaxU8(0x422, &g.SyncItems, nil, func(s *games.SyncableMaxU8, a *asm.Emitter, initial, updated uint8) {
-			if updated <= initial {
-				return
-			}
 
-			shieldNames := vanillaItemNames[0x35A]
-			shieldName := "progressive shield update"
-			if int(updated)-1 < len(shieldNames) {
-				shieldName = shieldNames[int(updated)-1]
-				a.Comment(fmt.Sprintf("progressive upgrade shield to %s:", shieldName))
-			} else {
-				a.Comment("progressive upgrade shield:")
-			}
-
-			//a.LDA_long(0x7ef422) // redundant to previous sta.l instruction
-			a.STA_long(0x7ef35a)
-
-			// don't decompress gfx twice:
-			if _, ok := g.generated[0xF35A]; ok {
-				return
-			}
-			s.Notification = fmt.Sprintf("got %s from %s", shieldName, s.PlayerWithMaxValue.Name())
-
-			a.Comment("decompress shield gfx:")
-			a.JSL(g.romFunctions[fnDecompGfxShield])
-			a.Comment("update shield palette:")
-			a.JSL(g.romFunctions[fnUpdatePaletteShield])
-		})
-		// mail / armor:
-		g.NewSyncableMaxU8(0x46E, &g.SyncItems, nil, nil)
-
-		// pendants counter:
-		g.NewSyncableMaxU8(0x429, &g.SyncProgress, nil, nil)
-		// crystals counter:
-		g.NewSyncableMaxU8(0x476, &g.SyncProgress, nil, nil)
+		// pendants and crystals counters, kept at the number of pendants and crystals; see syncPrizeCounter:
+		g.NewSyncableCustomU8(0x429, &g.SyncDungeonItems, g.syncPrizeCounter(0x374, 0x07))
+		g.NewSyncableCustomU8(0x476, &g.SyncDungeonItems, g.syncPrizeCounter(0x37A, 0x7F))
 
 		// dungeons completed:
 		g.NewSyncableBitU16(0x472, &g.SyncProgress, [16]string{}, nil)
 
-		// dungeon location checks: 0x4c0..0x4cd
+		// dungeon location checks, one per dungeon from Sewers to Ganon's Tower; words in the Door Randomizer, whose
+		// counts stay below 256:
+		base, stride := dungeonLocationsChecked(g.isDoorRandomizer())
 		for d := 0; d < 0xe; d++ {
-			g.NewSyncableMaxU8(uint16(0x4c0+d), &g.SyncProgress, nil, func(s *games.SyncableMaxU8, asm *asm.Emitter, initial, updated uint8) {
+			d := d
+			g.NewSyncableMaxU8(base+uint16(d)*stride, &g.SyncProgress, nil, func(s *games.SyncableMaxU8, asm *asm.Emitter, initial, updated uint8) {
 				s.Notification = fmt.Sprintf(
 					"synced %s location checks = %d from %s",
-					dungeonNames[s.Offset-0x4c0],
+					dungeonNames[d],
 					updated,
 					s.PlayerWithMaxValue.Name(),
 				)

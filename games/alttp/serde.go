@@ -61,6 +61,8 @@ const (
 	MsgSMSRAM           MessageType = 0x22 // alttpo only
 	MsgSMEnemies        MessageType = 0x23 // alttpo only
 	MsgConsumables      MessageType = 0x24 // rupees, bombs and arrows; see syncconsumables.go and Consumables.as
+	MsgSpriteTiles      MessageType = 0x25 // alttpo only
+	MsgProgressive      MessageType = 0x26 // progressive sword, shield, mail and gloves levels; see syncprogressive.go
 )
 
 // maxMsgLen is the longest message body the 2-byte length can express:
@@ -125,6 +127,7 @@ func (g *Game) initSerde() {
 		MsgSmallKeys:        g.DeserializeSmallKeys,
 		MsgHearts:           g.DeserializeHearts,
 		MsgConsumables:      g.DeserializeConsumables,
+		MsgProgressive:      g.DeserializeProgressive,
 		MsgRunTiming:        g.DeserializeRunTiming,
 		MsgRunRestore:       g.DeserializeRunRestore,
 		MsgRunGap:           g.DeserializeRunGap,

@@ -414,6 +414,23 @@ func (g *Game) generateUpdateAsm(a *asm.Emitter) bool {
 			}
 		}
 
+		if g.progressiveSyncEnabled() {
+			g.adoptProgressive()
+			for k := 0; k < progressiveCount; k++ {
+				if u, ta := g.generateProgressiveUpdate(k, newEmitter, genIndex); u != nil {
+					// don't emit the routine if it pushes us over the code size limit:
+					if ta.Len()+a.Len()+epilogSize <= updateBufSize {
+						genIndex++
+						asmConfirmers = append(asmConfirmers, u)
+						u.begin()
+
+						a.Append(ta)
+						updated = true
+					}
+				}
+			}
+		}
+
 		if g.anyConsumableSyncEnabled() {
 			g.adoptConsumables()
 			for k := 0; k < consumableCount; k++ {

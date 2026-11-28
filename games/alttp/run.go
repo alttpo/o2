@@ -620,6 +620,7 @@ func (g *Game) readMainComplete(rsps []snes.Response) {
 				g.invalidateSmallKeys(true)
 				g.invalidateHearts(true)
 				g.invalidateConsumables(true)
+				g.invalidateProgressive(true)
 			}
 		}
 		g.lastModule = moduleStaging

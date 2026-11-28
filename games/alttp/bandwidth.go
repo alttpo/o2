@@ -89,6 +89,8 @@ var msgTypeNames = []struct {
 	{MsgSmallKeysChanges, "small keys changes"},
 	{MsgHearts, "hearts"},
 	{MsgConsumables, "consumables"},
+	{MsgSpriteTiles, "sprite tiles (alttpo)"},
+	{MsgProgressive, "progressive items"},
 	{MsgReset, "reset"},
 	{MsgRunTiming, "run timing"},
 	{MsgRunRestore, "run restore"},

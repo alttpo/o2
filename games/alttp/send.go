@@ -44,8 +44,8 @@ type sendState struct {
 	frame   uint8
 	frameOK bool
 
-	location, crystal, manip, smallKeys, hearts, consumables changeSender
-	sprites, enemiesKilled                                   changeSender
+	location, crystal, manip, smallKeys, hearts, consumables, progressive changeSender
+	sprites, enemiesKilled                                                changeSender
 	// the room's messages to the sector:
 	torches, star, roomManip, roomState, roomDoors, flyingTiles, roomKills, rupees changeSender
 	// whether the crystal switch was last sent as known:
@@ -164,6 +164,10 @@ func (g *Game) sendPackets() {
 		// rupees, bombs and arrows (delta based; shared with alttpo's Consumables.as):
 		g.addOnChange(all, &st.consumables, smallKeysRefresh, g.SerializeConsumables)
 	}
+	if g.isVTRandomizer() {
+		// progressive sword, shield, mail and gloves levels (delta based; see syncprogressive.go):
+		g.addOnChange(all, &st.progressive, smallKeysRefresh, g.SerializeProgressive)
+	}
 
 	g.sendIfAny(all)
 
@@ -203,8 +207,8 @@ func (g *Game) sendPackets() {
 				{0x340, 0x390 + 16 + 1}, {0x3C5, 0x3C9 + 1},
 				// randomizer specifics:
 				{0x3FF, 0x429 + 1}, {0x46e, 0x476 + 1 + 1},
-				// Door randomizer = VT + these:
-				{0x4C0, 0x4CC + 1},
+				// locations checked per dungeon (see dungeonLocationsChecked):
+				{0x4B0, 0x4CD + 1},
 				//{0x4E0, 0x4ED}, // chest-keys
 			}
 		}
