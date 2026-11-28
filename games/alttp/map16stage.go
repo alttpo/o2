@@ -3,7 +3,6 @@ package alttp
 import (
 	"bytes"
 	"encoding/binary"
-	"log"
 	"time"
 
 	"github.com/alttpo/snes/asm"
@@ -167,11 +166,11 @@ func (g *Game) writeMap16Stage(now time.Time) {
 	if err := g.enqueueUnlocked(func() error {
 		return q.MakeWriteCommands(writes, nil).EnqueueTo(q)
 	}); err != nil {
-		log.Printf("alttp: map16: error enqueuing staged changes write: %v\n", err)
+		g.log.Printf("alttp: map16: error enqueuing staged changes write: %v\n", err)
 		return
 	}
 	if !s.writtenOK || !equalStaged(list, s.written) {
-		log.Printf("alttp: map16: staged %d remote changes for area loads\n", len(list))
+		g.log.Printf("alttp: map16: staged %d remote changes for area loads\n", len(list))
 	}
 	s.written = append(s.written[:0], list...)
 	s.writtenB, s.writtenOK, s.writtenTime = toB, true, now

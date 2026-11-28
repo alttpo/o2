@@ -3,7 +3,6 @@ package alttp
 import (
 	"fmt"
 	"github.com/alttpo/snes/asm"
-	"log"
 	"o2/games"
 )
 
@@ -116,7 +115,7 @@ func (s *SyncableVanillaBow) LocalCheck(wramCurrent, wramPrevious []byte) (notif
 	}
 
 	longAddr := localMemory.BusAddress(s.Offset)
-	log.Printf("alttp: local: u8 [$%06x]: $%02x -> $%02x\n", longAddr, prev, curr)
+	gameLogger(s.SyncableGame).Printf("alttp: local: u8 [$%06x]: $%02x -> $%02x\n", longAddr, prev, curr)
 
 	valueNames := vanillaItemNames[uint16(s.Offset)]
 	if valueNames == nil {

@@ -4,7 +4,6 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
-	"log"
 	"time"
 
 	"github.com/alttpo/snes/asm"
@@ -199,7 +198,7 @@ func (g *Game) readEnemiesKilled() {
 			return
 		}
 		if same && (mask&^ek.mask != 0 || extra&^ek.extra != 0) {
-			log.Printf("alttp: enemies killed: local: room $%03x: $%04x -> $%04x (key drops $%04x)\n", room, ek.mask, mask, extra)
+			g.log.Printf("alttp: enemies killed: local: room $%03x: $%04x -> $%04x (key drops $%04x)\n", room, ek.mask, mask, extra)
 		}
 		ek.valid, ek.kind, ek.id, ek.mask, ek.extra = true, enemiesKilledUW, uint32(room), mask, extra
 
@@ -240,7 +239,7 @@ func (g *Game) readEnemiesKilled() {
 		for i := range cand {
 			killed := cand[i] & ek.cand[i]
 			if killed&^ek.killed[i] != 0 {
-				log.Printf("alttp: enemies killed: local: area $%02x: blks $%03x mask $%02x\n", owLocationArea(loc), i<<3, killed&^ek.killed[i])
+				g.log.Printf("alttp: enemies killed: local: area $%02x: blks $%03x mask $%02x\n", owLocationArea(loc), i<<3, killed&^ek.killed[i])
 			}
 			ek.killed[i] = killed
 		}
@@ -330,7 +329,7 @@ func (u *enemiesKilledUpdate) ConfirmAsmExecuted(index uint32, value uint8) {
 	}
 	ek.inflight = nil
 	if value == crystalSwitchWritten {
-		log.Printf("alttp: enemies killed: update: from player '%s'\n", u.from.Name())
+		u.g.log.Printf("alttp: enemies killed: update: from player '%s'\n", u.from.Name())
 	}
 }
 

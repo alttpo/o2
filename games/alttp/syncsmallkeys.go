@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"github.com/alttpo/snes/asm"
 	"io"
-	"log"
 	"math/rand"
 	"time"
 )
@@ -299,7 +298,7 @@ func (g *Game) recordLocalSmallKeyChange(k int, delta int, ts uint32) {
 	}
 	sk.ts[k] = ts
 	sk.caughtUp[k] = true
-	log.Printf("alttp: smallkeys: local: %s %+d (net %+d)\n", smallKeyName(k), delta, sk.net[k])
+	g.log.Printf("alttp: smallkeys: local: %s %+d (net %+d)\n", smallKeyName(k), delta, sk.net[k])
 }
 
 // adoptSmallKeys makes a player with no small key history catch up to the group's current small key counts. This only
@@ -351,7 +350,7 @@ func (g *Game) adoptSmallKeys() {
 		// replace any pending changes since the adopted value already includes them:
 		sk.pending[k] = int16(value) - int16(sk.observed[k])
 		if sk.pending[k] != 0 {
-			log.Printf("alttp: smallkeys: catch up %s = %d from player '%s'\n", smallKeyName(k), value, winner.Name())
+			g.log.Printf("alttp: smallkeys: catch up %s = %d from player '%s'\n", smallKeyName(k), value, winner.Name())
 		}
 	}
 }
@@ -392,10 +391,10 @@ func (u *smallKeyUpdate) ConfirmAsmExecuted(index uint32, value uint8) {
 	sk.ts[k] = nowTs
 	sk.caughtUp[k] = true
 
-	log.Printf("alttp: smallkeys: update: %s %d %+d -> %d\n", name, before, u.delta, after)
+	u.g.log.Printf("alttp: smallkeys: update: %s %d %+d -> %d\n", name, before, u.delta, after)
 	if underflow {
 		notification := fmt.Sprintf("%s small key double-spend detected", name)
-		log.Printf("alttp: smallkeys: %s\n", notification)
+		u.g.log.Printf("alttp: smallkeys: %s\n", notification)
 		g.PushNotification(notification)
 	}
 	g.PushNotification(fmt.Sprintf("update %s small keys to %d", name, after))
@@ -412,7 +411,7 @@ func (u *smallKeyUpdate) AbortAsm() {
 
 	// we cannot know whether the routine executed or not so re-read the key count without attributing any change
 	// to the local player and re-adopt the group's key count:
-	log.Printf("alttp: smallkeys: update for %s aborted; re-syncing\n", smallKeyName(u.k))
+	u.g.log.Printf("alttp: smallkeys: update for %s aborted; re-syncing\n", smallKeyName(u.k))
 	sk.valid[u.k] = false
 	sk.ts[u.k] = 0
 	sk.pending[u.k] = 0
@@ -506,7 +505,7 @@ func (u *smallKeyUpdate) begin() {
 	sk := &u.g.smallKeys
 	sk.inflight[u.k] = u
 	sk.pending[u.k] -= u.delta
-	log.Printf("alttp: smallkeys: update: %s %+d\n", smallKeyName(u.k), u.delta)
+	u.g.log.Printf("alttp: smallkeys: update: %s %+d\n", smallKeyName(u.k), u.delta)
 }
 
 func (g *Game) SerializeSmallKeys(w io.Writer) (err error) {
@@ -592,7 +591,7 @@ func (g *Game) applySmallKeys(p *Player, session uint32, net [smallKeyCount]int1
 	if !rk.valid || rk.session != session {
 		// first message from this session; only establish a baseline:
 		*rk = smallKeysRemote{valid: true, session: session, applied: net}
-		log.Printf("alttp: smallkeys: player '%s' session %08x baseline\n", p.Name(), session)
+		g.log.Printf("alttp: smallkeys: player '%s' session %08x baseline\n", p.Name(), session)
 	} else {
 		sk := &g.smallKeys
 		for k := 0; k < smallKeyCount; k++ {
@@ -605,7 +604,7 @@ func (g *Game) applySmallKeys(p *Player, session uint32, net [smallKeyCount]int1
 				continue
 			}
 			sk.pending[k] += d
-			log.Printf("alttp: smallkeys: remote: player '%s' %s %+d\n", p.Name(), smallKeyName(k), d)
+			g.log.Printf("alttp: smallkeys: remote: player '%s' %s %+d\n", p.Name(), smallKeyName(k), d)
 		}
 	}
 

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"github.com/alttpo/snes/asm"
 	"io"
-	"log"
 	"o2/games"
 	"o2/snes"
 )
@@ -220,7 +219,7 @@ func (g *Game) readRoomBlock(room uint16) {
 			rb.pushed, rb.transition, rb.cleared = true, false, false
 		} else if rb.transition {
 			rb.transition, rb.cleared = false, true
-			log.Printf("alttp: room: local: intra-room transition cleared the pushed block\n")
+			g.log.Printf("alttp: room: local: intra-room transition cleared the pushed block\n")
 		}
 	case 0x01:
 		rb.transition = rb.pushed
@@ -412,7 +411,7 @@ func (g *Game) readRoomState() {
 			rs.pulled = true
 			rs.pulledTs = g.nowTs()
 			rs.pulledQuad = roomQuadrant(local)
-			log.Printf("alttp: room: local: pulled switch\n")
+			g.log.Printf("alttp: room: local: pulled switch\n")
 		}
 	}
 
@@ -424,17 +423,17 @@ func (g *Game) readRoomState() {
 	}
 
 	if flags&^rs.flags != 0 {
-		log.Printf("alttp: room: local: flags $%02x -> $%02x\n", rs.flags, flags)
+		g.log.Printf("alttp: room: local: flags $%02x -> $%02x\n", rs.flags, flags)
 	}
 	rs.flags = flags
 	if doors := g.wram[roomDoorsOffs]; doors != rs.doors {
-		log.Printf("alttp: room: local: doors $%02x -> $%02x\n", rs.doors, doors)
+		g.log.Printf("alttp: room: local: doors $%02x -> $%02x\n", rs.doors, doors)
 		rs.doors = doors
 	}
 	g.readRoomKills(tags, rs.door, door)
 	if switchesFresh {
 		if hold := g.localHolds(tags, door); hold != rs.hold {
-			log.Printf("alttp: room: local: hold switch pressed = %v\n", hold)
+			g.log.Printf("alttp: room: local: hold switch pressed = %v\n", hold)
 			rs.hold = hold
 		}
 	}
@@ -443,7 +442,7 @@ func (g *Game) readRoomState() {
 	}
 	rs.door = door
 	rs.doorTs = g.nowTs()
-	log.Printf("alttp: room: local: trap doors $%02x\n", door)
+	g.log.Printf("alttp: room: local: trap doors $%02x\n", door)
 }
 
 // localHolds reports whether the local player holds the doors of a hold switch room open by itself.
@@ -569,7 +568,7 @@ func (u *roomStateUpdate) ConfirmAsmExecuted(index uint32, value uint8) {
 
 	if value == crystalSwitchSkipped {
 		// conditions were not right; try again later:
-		log.Printf("alttp: room: update skipped\n")
+		u.g.log.Printf("alttp: room: update skipped\n")
 		return
 	}
 	if !rs.valid || rs.room != u.room {
@@ -578,7 +577,7 @@ func (u *roomStateUpdate) ConfirmAsmExecuted(index uint32, value uint8) {
 
 	if u.flags != 0 {
 		rs.flags |= u.flags
-		log.Printf("alttp: room: update: flags |= $%02x from player '%s'\n", u.flags, u.flagsFrom.Name())
+		u.g.log.Printf("alttp: room: update: flags |= $%02x from player '%s'\n", u.flags, u.flagsFrom.Name())
 		if u.flags&(roomFlagKey0|roomFlagKey1) != 0 {
 			g.PushNotification(fmt.Sprintf("took keys or heart pieces in this room from %s", u.flagsFrom.Name()))
 		}
@@ -591,7 +590,7 @@ func (u *roomStateUpdate) ConfirmAsmExecuted(index uint32, value uint8) {
 	}
 	if u.keyDoorBit != 0 {
 		rs.doorsTried |= u.keyDoorBit
-		log.Printf("alttp: room: update: unlocked door $%02x from player '%s'\n", u.keyDoorBit, u.keyDoorFrom.Name())
+		u.g.log.Printf("alttp: room: update: unlocked door $%02x from player '%s'\n", u.keyDoorBit, u.keyDoorFrom.Name())
 		if u.keyDoorCracked {
 			g.PushNotification(fmt.Sprintf("opened cracked wall from %s", u.keyDoorFrom.Name()))
 		} else {
@@ -602,22 +601,22 @@ func (u *roomStateUpdate) ConfirmAsmExecuted(index uint32, value uint8) {
 		rs.pulled = true
 		rs.pulledTs = u.pullTs
 		rs.pulledQuad = u.pullFrom.Doors.pulledQuad
-		log.Printf("alttp: room: update: pulled switch from player '%s'\n", u.pullFrom.Name())
+		u.g.log.Printf("alttp: room: update: pulled switch from player '%s'\n", u.pullFrom.Name())
 		g.PushNotification(fmt.Sprintf("pulled switch from %s", u.pullFrom.Name()))
 	}
 	if u.blockRestore {
 		rs.block.cleared = false
-		log.Printf("alttp: room: update: restored the pushed block after an intra-room transition\n")
+		u.g.log.Printf("alttp: room: update: restored the pushed block after an intra-room transition\n")
 	}
 	if u.blockDoor {
-		log.Printf("alttp: room: update: opened push block door\n")
+		u.g.log.Printf("alttp: room: update: opened push block door\n")
 	}
 	if u.hold {
 		rs.holdWritten = true
-		log.Printf("alttp: room: update: hold switch pressed by player '%s'\n", u.holdFrom.Name())
+		u.g.log.Printf("alttp: room: update: hold switch pressed by player '%s'\n", u.holdFrom.Name())
 	}
 	if u.holdOff {
-		log.Printf("alttp: room: update: hold switch released\n")
+		u.g.log.Printf("alttp: room: update: hold switch released\n")
 	}
 	if u.killFrom != nil {
 		g.confirmRoomKill(u, value)
@@ -625,7 +624,7 @@ func (u *roomStateUpdate) ConfirmAsmExecuted(index uint32, value uint8) {
 	if u.setDoor {
 		rs.door = u.door
 		rs.doorTs = u.ts
-		log.Printf("alttp: room: update: trap doors $%02x from player '%s'\n", u.door, u.doorFrom.Name())
+		u.g.log.Printf("alttp: room: update: trap doors $%02x from player '%s'\n", u.door, u.doorFrom.Name())
 		if u.door == 0 {
 			g.PushNotification(fmt.Sprintf("opened trap doors from %s", u.doorFrom.Name()))
 		} else {

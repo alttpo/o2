@@ -3,7 +3,6 @@ package alttp
 import (
 	"fmt"
 	"io"
-	"log"
 	"time"
 
 	"github.com/alttpo/snes/asm"
@@ -224,7 +223,7 @@ func (g *Game) DeserializeOwEvents(p *Player, r io.Reader) (err error) {
 	}
 	re := &p.OwEvents
 	if re.valid && (re.loc != loc || re.entrance != b[0] || re.flags != b[1]) || !re.valid && (b[0] != 0 || b[1] != 0) {
-		log.Printf("alttp: owevents: from '%s': location $%06x entrance %d flags $%02x\n", p.Name(), loc, b[0], b[1])
+		g.log.Printf("alttp: owevents: from '%s': location $%06x entrance %d flags $%02x\n", p.Name(), loc, b[0], b[1])
 	}
 	*re = owEventsRemote{valid: true, loc: loc, entrance: b[0], flags: b[1], at: time.Now()}
 	return nil
@@ -262,7 +261,7 @@ func (u *owEventsUpdate) ConfirmAsmExecuted(index uint32, value uint8) {
 	}
 	if value == owEventsWritten {
 		// the area flags sync notifies about opened entrances:
-		log.Printf("alttp: owevents: location $%06x: entrance %d flags $%02x from player '%s'\n", u.loc, u.entrance, u.flags, u.from.Name())
+		u.g.log.Printf("alttp: owevents: location $%06x: entrance %d flags $%02x from player '%s'\n", u.loc, u.entrance, u.flags, u.from.Name())
 	}
 }
 

@@ -4,7 +4,6 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
-	"log"
 	"math/rand"
 	"sort"
 	"strings"
@@ -172,7 +171,7 @@ func (g *Game) recordLocalHeartsChange(delta int) {
 	}
 	h := &g.hearts
 	h.net += int16(delta)
-	log.Printf("alttp: hearts: local: %+d heart pieces (net %+d)\n", delta, h.net)
+	g.log.Printf("alttp: hearts: local: %+d heart pieces (net %+d)\n", delta, h.net)
 }
 
 // adoptHearts makes a player with no heart history catch up to the group's heart count. This only happens once per
@@ -210,7 +209,7 @@ func (g *Game) adoptHearts() {
 	// replace any pending changes since the adopted value already includes them:
 	h.pending = int16(value) - int16(h.observed)
 	h.pendingFrom = []string{highest.Name()}
-	log.Printf("alttp: hearts: catch up to %d heart pieces from player '%s'\n", value, highest.Name())
+	g.log.Printf("alttp: hearts: catch up to %d heart pieces from player '%s'\n", value, highest.Name())
 }
 
 // heartsUpdate is a generated update routine adding heart pieces, awaiting execution confirmation.
@@ -248,7 +247,7 @@ func (u *heartsUpdate) ConfirmAsmExecuted(index uint32, value uint8) {
 	h.valid = true
 	h.observed = uint8(after)
 
-	log.Printf("alttp: hearts: update: %d %+d -> %d\n", before, u.delta, after)
+	u.g.log.Printf("alttp: hearts: update: %d %+d -> %d\n", before, u.delta, after)
 	if len(u.from) > 0 {
 		g.PushNotification(fmt.Sprintf("got %s from %s", describeHeartPieces(int(u.delta)), strings.Join(u.from, ", ")))
 	}
@@ -265,7 +264,7 @@ func (u *heartsUpdate) AbortAsm() {
 
 	// we cannot know whether the routine executed or not so re-read the heart count without attributing any change
 	// to the local player and re-adopt the group's heart count:
-	log.Printf("alttp: hearts: update aborted; re-syncing\n")
+	u.g.log.Printf("alttp: hearts: update aborted; re-syncing\n")
 	h.valid = false
 	h.pending = 0
 	h.pendingFrom = nil
@@ -330,7 +329,7 @@ func (u *heartsUpdate) begin() {
 	h.inflight = u
 	h.pending -= u.delta
 	h.pendingFrom = nil
-	log.Printf("alttp: hearts: update: %+d heart pieces\n", u.delta)
+	u.g.log.Printf("alttp: hearts: update: %+d heart pieces\n", u.delta)
 }
 
 func (g *Game) SerializeHearts(w io.Writer) (err error) {
@@ -377,7 +376,7 @@ func (g *Game) DeserializeHearts(p *Player, r io.Reader) (err error) {
 	if !rh.valid || rh.session != session {
 		// first message from this session; only establish a baseline:
 		*rh = heartsRemote{valid: true, session: session, applied: net}
-		log.Printf("alttp: hearts: player '%s' session %08x baseline\n", p.Name(), session)
+		g.log.Printf("alttp: hearts: player '%s' session %08x baseline\n", p.Name(), session)
 	} else if d := net - rh.applied; d != 0 {
 		rh.applied = net
 		if d > 0 && g.SyncHearts && p.Team == g.local.Team {
@@ -390,7 +389,7 @@ func (g *Game) DeserializeHearts(p *Player, r io.Reader) (err error) {
 				copy(h.pendingFrom[i+1:], h.pendingFrom[i:])
 				h.pendingFrom[i] = name
 			}
-			log.Printf("alttp: hearts: remote: player '%s' %+d heart pieces\n", name, d)
+			g.log.Printf("alttp: hearts: remote: player '%s' %+d heart pieces\n", name, d)
 		}
 	}
 

@@ -3,7 +3,6 @@ package alttp
 import (
 	"encoding/binary"
 	"fmt"
-	"log"
 	"o2/games"
 	"strings"
 
@@ -226,7 +225,7 @@ func (s *syncableBottle) LocalCheck(wramCurrent, wramPrevious []byte) (notificat
 	}
 
 	longAddr := localMemory.BusAddress(s.offset)
-	log.Printf("alttp: local: u8 [$%06x]: $%02x -> $%02x\n", longAddr, prev, curr)
+	gameLogger(s.g).Printf("alttp: local: u8 [$%06x]: $%02x -> $%02x\n", longAddr, prev, curr)
 
 	if s.names == nil {
 		return
@@ -453,7 +452,7 @@ func (s *syncableUnderworld) LocalCheck(wramCurrent, wramPrevious []byte) (notif
 	}
 
 	longAddr := localMemory.BusAddress(s.Offset)
-	log.Printf("alttp: local: u16[$%06x]: %s -> %s ; %s\n", longAddr, bin16_4(prev), bin16_4(curr), underworldNames[s.Room])
+	gameLogger(s.SyncableGame).Printf("alttp: local: u16[$%06x]: %s -> %s ; %s\n", longAddr, bin16_4(prev), bin16_4(curr), underworldNames[s.Room])
 
 	k := uint16(1)
 	for i := 0; i < len(s.BitNames); i++ {
@@ -679,7 +678,7 @@ func (s *syncableOverworld) LocalCheck(wramCurrent, wramPrevious []byte) (notifi
 	}
 
 	longAddr := localMemory.BusAddress(s.Offset)
-	log.Printf("alttp: local: u8 [$%06x]: %s -> %s ; %s\n", longAddr, bin8_4(prev), bin8_4(curr), overworldNames[s.Area])
+	gameLogger(s.SyncableGame).Printf("alttp: local: u8 [$%06x]: %s -> %s ; %s\n", longAddr, bin8_4(prev), bin8_4(curr), overworldNames[s.Area])
 
 	k := uint8(1)
 	for i := 0; i < len(s.BitNames); i++ {

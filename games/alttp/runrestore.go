@@ -5,7 +5,6 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
-	"log"
 	"strings"
 	"time"
 )
@@ -147,13 +146,13 @@ func (g *Game) announceGaps(now time.Time) {
 		pg := &pending[i]
 		if !pg.announced {
 			g.PushNotification(describeGap(g.LocalPlayer(), pg.runGap))
-			log.Printf("alttp: %s\n", describeGap(g.LocalPlayer(), pg.runGap))
+			g.log.Printf("alttp: %s\n", describeGap(g.LocalPlayer(), pg.runGap))
 			pg.announced = true
 			pg.until = now.Add(runGapRepeat)
 		}
 		o := g.makeBroadcastMessage()
 		if err := o.add(func(w io.Writer) error { return SerializeRunGap(w, pg.runGap) }); err != nil {
-			log.Printf("alttp: serialize run gap: %v\n", err)
+			g.log.Printf("alttp: serialize run gap: %v\n", err)
 			continue
 		}
 		g.send(o)
@@ -282,11 +281,11 @@ func (g *Game) requestRunRestore(p *Player, m *runTimingRemote, startAt, finishA
 	if err := o.add(func(w io.Writer) error {
 		return SerializeRunRestore(w, p, g.reset.lastCompleted, m, startAt, finishAt)
 	}); err != nil {
-		log.Printf("alttp: serialize run restore: %v\n", err)
+		g.log.Printf("alttp: serialize run restore: %v\n", err)
 		return
 	}
 	g.send(o)
-	log.Printf("alttp: run timing: %s reports no start; sending it back (start %s)\n", playerLabel(p), FormatTime(startAt))
+	g.log.Printf("alttp: run timing: %s reports no start; sending it back (start %s)\n", playerLabel(p), FormatTime(startAt))
 }
 
 // SerializeRunRestore writes message 0x85: the run of the player p, for p to take back.
@@ -369,7 +368,7 @@ func (g *Game) adoptRestoredRun(from *Player, m *runTimingRemote) {
 	}
 	now := g.gapNow()
 	if m.StartAt.After(now.Add(rtJumpTolerance)) || (!m.FinishAt.IsZero() && m.FinishAt.Before(m.StartAt)) {
-		log.Printf("alttp: run timing: ignoring the run %s sent back: start %s finish %s\n", playerLabel(from), FormatTime(m.StartAt), FormatTime(m.FinishAt))
+		g.log.Printf("alttp: run timing: ignoring the run %s sent back: start %s finish %s\n", playerLabel(from), FormatTime(m.StartAt), FormatTime(m.FinishAt))
 		return
 	}
 
@@ -396,7 +395,7 @@ func (g *Game) adoptRestoredRun(from *Player, m *runTimingRemote) {
 	g.shouldUpdatePlayersList = true
 	g.sendRunTiming()
 	g.PushNotification(fmt.Sprintf("run timing restored from %s: started at %s", playerLabel(from), FormatTime(m.StartAt)))
-	log.Printf("alttp: run timing: restored from %s: start %s finish %s lag %d\n", playerLabel(from), FormatTime(m.StartAt), FormatTime(m.FinishAt), m.LagFrames)
+	g.log.Printf("alttp: run timing: restored from %s: start %s finish %s lag %d\n", playerLabel(from), FormatTime(m.StartAt), FormatTime(m.FinishAt), m.LagFrames)
 }
 
 // awaitRunRestore reports whether to wait a little before clearing a start that is in the SNES but that this client
@@ -408,7 +407,7 @@ func (g *Game) awaitRunRestore(at time.Time) bool {
 	}
 	if r.restoreWaitSince.IsZero() {
 		r.restoreWaitSince = at
-		log.Printf("alttp: run timing: found a start in the SNES that wasn't followed; waiting for the others to give the run back\n")
+		g.log.Printf("alttp: run timing: found a start in the SNES that wasn't followed; waiting for the others to give the run back\n")
 	}
 	if at.Sub(r.restoreWaitSince) < runRestoreGrace {
 		return true

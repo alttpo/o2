@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"hash/crc32"
-	"log"
 	"sync"
 	"time"
 
@@ -274,7 +273,7 @@ func (g *Game) checkPatchSignature(rsp snes.Response) {
 		return
 	}
 	if g.failROMCheck(status) {
-		log.Printf("alttp: rom: signature % x != expected % x\n", s[:], expected[:])
+		g.log.Printf("alttp: rom: signature % x != expected % x\n", s[:], expected[:])
 	}
 }
 
@@ -291,7 +290,7 @@ func (g *Game) setROMStatus(verified bool, status string) (changed bool) {
 	if g.ROMVerified == verified && g.ROMStatus == status {
 		return false
 	}
-	log.Printf("alttp: rom: %s\n", status)
+	g.log.Printf("alttp: rom: %s\n", status)
 	g.ROMVerified = verified
 	g.ROMStatus = status
 	g.clean = false

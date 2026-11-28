@@ -3,7 +3,6 @@ package alttp
 import (
 	"fmt"
 	"io"
-	"log"
 
 	"github.com/alttpo/snes/asm"
 )
@@ -155,10 +154,10 @@ func (g *Game) readTorches() {
 		timer := g.wram[uint32(torchTimers)+uint32(t)]
 		if lit && !tl.lit[t] {
 			tl.owner[t] = local
-			log.Printf("alttp: torches: room $%03x: torch %d lit\n", room, t)
+			g.log.Printf("alttp: torches: room $%03x: torch %d lit\n", room, t)
 		} else if !lit && tl.lit[t] {
 			tl.owner[t] = nil
-			log.Printf("alttp: torches: room $%03x: torch %d went out\n", room, t)
+			g.log.Printf("alttp: torches: room $%03x: torch %d went out\n", room, t)
 		}
 		tl.lit[t] = lit
 		tl.timer[t] = timer
@@ -222,7 +221,7 @@ func (u *torchesUpdate) ConfirmAsmExecuted(index uint32, value uint8) {
 	u.commit()
 	if u.light >= 0 {
 		p := u.owner[u.light]
-		log.Printf("alttp: torches: room $%03x: torch %d lit from player '%s'\n", u.room, u.light, p.Name())
+		u.g.log.Printf("alttp: torches: room $%03x: torch %d lit from player '%s'\n", u.room, u.light, p.Name())
 	}
 }
 

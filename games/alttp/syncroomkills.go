@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"github.com/alttpo/snes/asm"
 	"io"
-	"log"
 )
 
 // Kill triggers: room tags that act once the enemies of a quadrant or of the whole room are dead
@@ -99,7 +98,7 @@ func (g *Game) readRoomKills(tags [2]uint8, prevDoor, door uint8) {
 		}
 		// a chest reveal or kill room block tag fired:
 		rs.fired |= bit
-		log.Printf("alttp: room: local: kill trigger $%02x fired\n", prev)
+		g.log.Printf("alttp: room: local: kill trigger $%02x fired\n", prev)
 	}
 	rs.tags = tags
 	if prevDoor == 0 || door != 0 {
@@ -111,7 +110,7 @@ func (g *Game) readRoomKills(tags [2]uint8, prevDoor, door uint8) {
 			continue
 		}
 		rs.fired |= bit
-		log.Printf("alttp: room: local: kill trigger $%02x opened the trap doors\n", tag)
+		g.log.Printf("alttp: room: local: kill trigger $%02x opened the trap doors\n", tag)
 	}
 }
 
@@ -138,10 +137,10 @@ func (g *Game) confirmRoomKill(u *roomStateUpdate, value uint8) {
 	rs := &g.roomState
 	rs.fired |= 1 << u.killSlot
 	if value == roomKillNone {
-		log.Printf("alttp: room: update: kill trigger $%02x already fired here\n", u.killTag)
+		g.log.Printf("alttp: room: update: kill trigger $%02x already fired here\n", u.killTag)
 		return
 	}
-	log.Printf("alttp: room: update: kill trigger $%02x from player '%s'\n", u.killTag, u.killFrom.Name())
+	g.log.Printf("alttp: room: update: kill trigger $%02x from player '%s'\n", u.killTag, u.killFrom.Name())
 	switch {
 	case roomKillTagIsDoor(u.killTag):
 		// not a local change of the trap doors:

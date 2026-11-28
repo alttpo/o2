@@ -2,6 +2,7 @@ package games
 
 import (
 	"encoding/json"
+	"log"
 	"o2/interfaces"
 	"o2/snes"
 )
@@ -32,6 +33,12 @@ type Game interface {
 	Reset()
 	Start()
 	Stop()
+}
+
+// LoggerUser is a Game that logs to a logger the engine provides right after creating the game, which tags the lines
+// with the local player the game is for.
+type LoggerUser interface {
+	ProvideLogger(logger *log.Logger)
 }
 
 // UnpatchedROMUser is a Game that wants the contents of the ROM it was created with as they were before it was

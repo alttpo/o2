@@ -1354,7 +1354,7 @@ func (g *Game) writeRemoteSprites(now time.Time) {
 	if err := g.enqueueUnlocked(func() error {
 		return q.MakeWriteCommands(writes, nil).EnqueueTo(q)
 	}); err != nil {
-		log.Printf("alttp: remote sprites: error enqueuing snes write: %v\n", err)
+		g.log.Printf("alttp: remote sprites: error enqueuing snes write: %v\n", err)
 		return
 	}
 	s.written, s.writtenOK, s.writtenTime = t, true, now

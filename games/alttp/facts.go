@@ -2,7 +2,6 @@ package alttp
 
 import (
 	"crypto/sha256"
-	"log"
 	"o2/client/protocol05"
 	"time"
 )
@@ -79,12 +78,12 @@ func (g *Game) buildLocalFacts() {
 	}
 	f.built = true
 	if fact, err := g.buildLinkFact(); err != nil {
-		log.Printf("alttp: facts: no Link graphics fact: %v\n", err)
+		g.log.Printf("alttp: facts: no Link graphics fact: %v\n", err)
 	} else {
 		f.local[factLinkGraphics] = &localFact{data: fact}
 	}
 	if fact, err := g.buildFollowerFact(); err != nil {
-		log.Printf("alttp: facts: no follower graphics fact: %v\n", err)
+		g.log.Printf("alttp: facts: no follower graphics fact: %v\n", err)
 	} else {
 		f.local[factFollowerGraphics] = &localFact{data: fact}
 	}
@@ -185,12 +184,12 @@ func (g *Game) factStatus(m *protocol05.Message) {
 	switch m.FactState {
 	case protocol05.FactComplete:
 		if !lf.complete {
-			log.Printf("alttp: facts: fact %d uploaded\n", m.FactNum)
+			g.log.Printf("alttp: facts: fact %d uploaded\n", m.FactNum)
 		}
 		lf.complete, lf.received = true, protocol05.AllChunks(len(lf.data))
 	case protocol05.FactRejected:
 		if !lf.rejected {
-			log.Printf("alttp: facts: server rejected fact %d\n", m.FactNum)
+			g.log.Printf("alttp: facts: server rejected fact %d\n", m.FactNum)
 		}
 		lf.rejected = true
 	default:
@@ -238,11 +237,11 @@ func (g *Game) factChunk(m *protocol05.Message) {
 	delete(f.downloads, k)
 	sum := sha256.Sum256(d.data)
 	if protocol05.Hash(sum[:protocol05.HashSize]) != d.entry.Hash {
-		log.Printf("alttp: facts: player[%02x] fact %d doesn't match its hash; dropped\n", uint8(k.index), k.factNum)
+		g.log.Printf("alttp: facts: player[%02x] fact %d doesn't match its hash; dropped\n", uint8(k.index), k.factNum)
 		return
 	}
 	f.store[d.entry.Hash] = d.data
-	log.Printf("alttp: facts: player[%02x] fact %d downloaded, %d bytes\n", uint8(k.index), k.factNum, d.entry.Size)
+	g.log.Printf("alttp: facts: player[%02x] fact %d downloaded, %d bytes\n", uint8(k.index), k.factNum, d.entry.Size)
 }
 
 // factData returns a remote player's fact if it is here (downloaded, or the same as one we have), else starts

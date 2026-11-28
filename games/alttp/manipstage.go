@@ -2,7 +2,6 @@ package alttp
 
 import (
 	"encoding/binary"
-	"log"
 	"time"
 
 	"github.com/alttpo/snes/asm"
@@ -171,7 +170,7 @@ func (g *Game) writeStagedTable(s *stagedTable, selAddr, aAddr, bAddr uint32, da
 	if err := g.enqueueUnlocked(func() error {
 		return q.MakeWriteCommands(writes, nil).EnqueueTo(q)
 	}); err != nil {
-		log.Printf("alttp: error enqueuing staged table write: %v\n", err)
+		g.log.Printf("alttp: error enqueuing staged table write: %v\n", err)
 		return false
 	}
 	s.written = append(s.written[:0], data...)
@@ -201,7 +200,7 @@ func (g *Game) writeManipStage(now time.Time) {
 	data = binary.LittleEndian.AppendUint16(data, manipStageRoomEnd)
 	changed := !g.manipStage.writtenOK || string(data) != string(g.manipStage.written)
 	if g.writeStagedTable(&g.manipStage, manipStageSelAddr, manipStageAAddr, manipStageBAddr, data, now, map16StageRefresh) && changed {
-		log.Printf("alttp: manip: staged %d remote objects for room loads\n", len(list))
+		g.log.Printf("alttp: manip: staged %d remote objects for room loads\n", len(list))
 	}
 }
 

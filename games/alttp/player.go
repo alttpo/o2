@@ -3,7 +3,6 @@ package alttp
 import (
 	"encoding/binary"
 	"fmt"
-	"log"
 	"o2/games"
 	"time"
 )
@@ -42,14 +41,14 @@ type SyncableWRAM struct {
 func (s *SyncableWRAM) ConfirmAsmExecuted(index uint32, value uint8) {
 	s.IsWriting = false
 	if value != 1 {
-		log.Printf("alttp: wram[%04x] %s update failed (check = %02x, expected 01)", s.Offset, s.Name, value)
+		s.g.log.Printf("alttp: wram[%04x] %s update failed (check = %02x, expected 01)", s.Offset, s.Name, value)
 		return
 	}
 
 	s.PreviousValue = s.Value
 	s.PreviousTimestamp = s.Timestamp
 
-	log.Printf("alttp: wram[%04x] %s update successful from ts=%08x,val=%04x to ts=%08x,val=%04x", s.Offset, s.Name, s.Timestamp, s.Value, s.PendingTimestamp, s.ValueExpected)
+	s.g.log.Printf("alttp: wram[%04x] %s update successful from ts=%08x,val=%04x to ts=%08x,val=%04x", s.Offset, s.Name, s.Timestamp, s.Value, s.PendingTimestamp, s.ValueExpected)
 
 	notification := fmt.Sprintf("update %s to %d from %s", s.Name, s.ValueExpected, s.UpdatedFromPlayer.Name())
 	s.g.PushNotification(notification)
@@ -255,7 +254,7 @@ func (g *Game) PlayerLeft(p *Player) {
 	p.Ttl = 0
 	p.showJoinMessage = false
 
-	log.Printf("alttp: player[%02x]: %s left\n", uint8(p.IndexF), p.NameF)
+	g.log.Printf("alttp: player[%02x]: %s left\n", uint8(p.IndexF), p.NameF)
 	g.PushNotification(fmt.Sprintf("%s left", p.NameF))
 
 	// refresh the ActivePlayers():

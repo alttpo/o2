@@ -4,7 +4,6 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
-	"log"
 	"math/rand"
 
 	"github.com/alttpo/snes/asm"
@@ -297,7 +296,7 @@ func (g *Game) recordLocalConsumableChange(k int, delta int, ts uint32) {
 	}
 	c.ts[k] = ts
 	c.caughtUp[k] = true
-	log.Printf("alttp: consumables: local: %s %+d (net %+d)\n", consumableNames[k], delta, c.net[k])
+	g.log.Printf("alttp: consumables: local: %s %+d (net %+d)\n", consumableNames[k], delta, c.net[k])
 }
 
 // adoptConsumables makes a player with no history catch up to the group's current counts. This only happens once per
@@ -349,7 +348,7 @@ func (g *Game) adoptConsumables() {
 		// replace any pending changes since the adopted value already includes them:
 		c.pending[k] = int32(value) - int32(c.observed[k])
 		if c.pending[k] != 0 {
-			log.Printf("alttp: consumables: catch up %s = %d from player '%s'\n", consumableNames[k], value, winner.Name())
+			g.log.Printf("alttp: consumables: catch up %s = %d from player '%s'\n", consumableNames[k], value, winner.Name())
 		}
 	}
 }
@@ -405,7 +404,7 @@ func (u *consumableUpdate) ConfirmAsmExecuted(index uint32, value uint8) {
 		if k == consumableArrows && value == consumableSkipped {
 			// the archery game is active; apply the change later:
 			c.pending[k] += u.delta
-			log.Printf("alttp: consumables: update: %s %+d skipped in the archery game\n", name, u.delta)
+			u.g.log.Printf("alttp: consumables: update: %s %+d skipped in the archery game\n", name, u.delta)
 			return
 		}
 		before = uint16(value)
@@ -428,9 +427,9 @@ func (u *consumableUpdate) ConfirmAsmExecuted(index uint32, value uint8) {
 	c.ts[k] = nowTs
 	c.caughtUp[k] = true
 
-	log.Printf("alttp: consumables: update: %s %d %+d -> %d\n", name, before, u.delta, after)
+	u.g.log.Printf("alttp: consumables: update: %s %d %+d -> %d\n", name, before, u.delta, after)
 	if underflow {
-		log.Printf("alttp: consumables: %s spent more than we had\n", name)
+		u.g.log.Printf("alttp: consumables: %s spent more than we had\n", name)
 	}
 }
 
@@ -445,7 +444,7 @@ func (u *consumableUpdate) AbortAsm() {
 
 	// we cannot know whether the routine executed or not so re-read the count without attributing any change to the
 	// local player and re-adopt the group's count:
-	log.Printf("alttp: consumables: update for %s aborted; re-syncing\n", consumableNames[u.k])
+	u.g.log.Printf("alttp: consumables: update for %s aborted; re-syncing\n", consumableNames[u.k])
 	c.valid[u.k] = false
 	c.ts[u.k] = 0
 	c.pending[u.k] = 0
@@ -581,7 +580,7 @@ func (u *consumableUpdate) begin() {
 	c := &u.g.consumables
 	c.inflight[u.k] = u
 	c.pending[u.k] -= u.delta
-	log.Printf("alttp: consumables: update: %s %+d\n", consumableNames[u.k], u.delta)
+	u.g.log.Printf("alttp: consumables: update: %s %+d\n", consumableNames[u.k], u.delta)
 }
 
 func (g *Game) SerializeConsumables(w io.Writer) (err error) {
@@ -658,7 +657,7 @@ func (g *Game) DeserializeConsumables(p *Player, r io.Reader) (err error) {
 	if !rc.valid || rc.session != session {
 		// first message from this session; only establish a baseline:
 		*rc = consumablesRemote{valid: true, session: session, applied: net}
-		log.Printf("alttp: consumables: player '%s' session %08x baseline\n", p.Name(), session)
+		g.log.Printf("alttp: consumables: player '%s' session %08x baseline\n", p.Name(), session)
 	} else {
 		c := &g.consumables
 		for k := 0; k < consumableCount; k++ {
@@ -671,7 +670,7 @@ func (g *Game) DeserializeConsumables(p *Player, r io.Reader) (err error) {
 				continue
 			}
 			c.pending[k] += d
-			log.Printf("alttp: consumables: remote: player '%s' %s %+d\n", p.Name(), consumableNames[k], d)
+			g.log.Printf("alttp: consumables: remote: player '%s' %s %+d\n", p.Name(), consumableNames[k], d)
 		}
 	}
 

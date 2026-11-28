@@ -10,6 +10,7 @@ import (
 	"o2/util"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unsafe"
 )
@@ -77,7 +78,11 @@ type Game struct {
 	// the offset of the server's clock from ours, from echo round trips; see clock.go:
 	clock serverClock
 
-	running bool
+	// log is where the game logs, tagged with the local player it is for:
+	log gameLog
+
+	// set while the game loop runs; Stop clears it from another goroutine:
+	running atomic.Bool
 	stopped chan struct{}
 
 	readResponseLock sync.Mutex
@@ -277,7 +282,6 @@ func NewGame(rom *snes.ROM) (g *Game) {
 
 	g = &Game{
 		rom:                   rom,
-		running:               false,
 		stopped:               make(chan struct{}),
 		readComplete:          make(chan []snes.Response, 8),
 		resetRequests:         make(chan struct{}, 1),
@@ -338,7 +342,7 @@ func (g *Game) LoadConfiguration(config json.RawMessage) {
 	// kind of dirty to just unmarshal the public `json` tagged fields, but it works:
 	err := json.Unmarshal(config, g)
 	if err != nil {
-		log.Printf("alttp: loadConfiguration: %v\n", err)
+		g.log.Printf("alttp: loadConfiguration: %v\n", err)
 		return
 	}
 	g.IsCreated = true
@@ -411,6 +415,36 @@ func (g *Game) ProvideQueue(queue snes.Queue) {
 
 	g.FirstFrame()
 }
+
+// ProvideLogger makes the game log to logger, which tags the lines with the local player the game is for.
+func (g *Game) ProvideLogger(logger *log.Logger) {
+	g.log = gameLog{logger}
+}
+
+// gameLog logs to its logger, or to the standard logger until one is provided.
+type gameLog struct {
+	l *log.Logger
+}
+
+func (gl gameLog) logger() *log.Logger {
+	if gl.l == nil {
+		return log.Default()
+	}
+	return gl.l
+}
+
+func (gl gameLog) Printf(format string, v ...any) { gl.logger().Printf(format, v...) }
+func (gl gameLog) Println(v ...any)               { gl.logger().Println(v...) }
+func (gl gameLog) Print(v ...any)                 { gl.logger().Print(v...) }
+
+// gameLogger is the log of the game sg, if it's a Game, or the standard logger.
+func gameLogger(sg games.SyncableGame) gameLog {
+	if g, ok := sg.(*Game); ok {
+		return g.log
+	}
+	return gameLog{}
+}
+
 func (g *Game) ProvideClient(client games.Client) {
 	g.client = client
 }
@@ -440,7 +474,7 @@ func (g *Game) Notify(key string, value interface{}) {
 }
 
 func (g *Game) IsRunning() bool {
-	return g.running
+	return g.running.Load()
 }
 
 func (g *Game) Reset() {
@@ -527,15 +561,14 @@ func (g *Game) SoftReset() {
 }
 
 func (g *Game) Start() {
-	if g.running {
+	if !g.running.CompareAndSwap(false, true) {
 		return
 	}
-	g.running = true
 
 	description, _ := describeROM(g.rom)
-	log.Printf("alttp: ROM %q is %s\n", g.rom.Header.Title[:], description)
+	g.log.Printf("alttp: ROM %q is %s\n", g.rom.Header.Title[:], description)
 	if w := unrecognizedROMWarning(g.rom); w != "" {
-		log.Println("alttp: " + w)
+		g.log.Println("alttp: " + w)
 		g.PushNotification(w)
 	}
 
@@ -564,7 +597,7 @@ func (g *Game) Stopped() <-chan struct{} {
 
 func (g *Game) Stop() {
 	// signal to stop the game:
-	g.running = false
+	g.running.Store(false)
 
 	// wait until stopped:
 	<-g.stopped

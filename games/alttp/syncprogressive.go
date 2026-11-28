@@ -4,7 +4,6 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
-	"log"
 	"math/rand"
 	"sort"
 	"strings"
@@ -188,7 +187,7 @@ func (g *Game) recordLocalProgressiveChange(k int, delta int) {
 	}
 	ps := &g.progressive
 	ps.net[k] += int16(delta)
-	log.Printf("alttp: progressive: local: %s %+d (net %+d)\n", progressiveItems[k].name, delta, ps.net[k])
+	g.log.Printf("alttp: progressive: local: %s %+d (net %+d)\n", progressiveItems[k].name, delta, ps.net[k])
 }
 
 // adoptProgressive makes a player with no history catch up to the group's levels. This only happens once per session
@@ -227,7 +226,7 @@ func (g *Game) adoptProgressive() {
 		// replace any pending changes since the adopted value already includes them:
 		ps.pending[k] = int16(value) - int16(ps.observed[k])
 		ps.pendingFrom[k] = []string{highest.Name()}
-		log.Printf("alttp: progressive: catch up to %s %d from player '%s'\n", progressiveItems[k].name, value, highest.Name())
+		g.log.Printf("alttp: progressive: catch up to %s %d from player '%s'\n", progressiveItems[k].name, value, highest.Name())
 	}
 }
 
@@ -265,7 +264,7 @@ func (u *progressiveUpdate) ConfirmAsmExecuted(index uint32, value uint8) {
 	ps.valid[k] = true
 	ps.observed[k] = uint8(after)
 
-	log.Printf("alttp: progressive: update: %s %d %+d -> %d\n", it.name, before, u.delta, after)
+	u.g.log.Printf("alttp: progressive: update: %s %d %+d -> %d\n", it.name, before, u.delta, after)
 	if after > int(before) && len(u.from) > 0 {
 		name := fmt.Sprintf("progressive %s", it.name)
 		if after-1 < len(it.names) && it.names[after-1] != "" {
@@ -287,7 +286,7 @@ func (u *progressiveUpdate) AbortAsm() {
 
 	// we cannot know whether the routine executed or not so re-read the level without attributing any change to the
 	// local player and re-adopt the group's level:
-	log.Printf("alttp: progressive: %s update aborted; re-syncing\n", progressiveItems[k].name)
+	u.g.log.Printf("alttp: progressive: %s update aborted; re-syncing\n", progressiveItems[k].name)
 	ps.valid[k] = false
 	ps.pending[k] = 0
 	ps.pendingFrom[k] = nil
@@ -367,7 +366,7 @@ func (u *progressiveUpdate) begin() {
 		ps.pending[u.k] = 0
 	}
 	ps.pendingFrom[u.k] = nil
-	log.Printf("alttp: progressive: update: %s %+d\n", progressiveItems[u.k].name, u.delta)
+	u.g.log.Printf("alttp: progressive: update: %s %+d\n", progressiveItems[u.k].name, u.delta)
 }
 
 func (g *Game) SerializeProgressive(w io.Writer) (err error) {
@@ -436,7 +435,7 @@ func (g *Game) DeserializeProgressive(p *Player, r io.Reader) (err error) {
 	if !rp.valid || rp.session != session {
 		// first message from this session; only establish a baseline:
 		*rp = progressiveRemote{valid: true, session: session, applied: net}
-		log.Printf("alttp: progressive: player '%s' session %08x baseline\n", p.Name(), session)
+		g.log.Printf("alttp: progressive: player '%s' session %08x baseline\n", p.Name(), session)
 	} else {
 		for k := 0; k < progressiveCount; k++ {
 			d := net[k] - rp.applied[k]
@@ -458,7 +457,7 @@ func (g *Game) DeserializeProgressive(p *Player, r io.Reader) (err error) {
 				from[i] = name
 			}
 			ps.pendingFrom[k] = from
-			log.Printf("alttp: progressive: remote: player '%s' %s %+d\n", name, progressiveItems[k].name, d)
+			g.log.Printf("alttp: progressive: remote: player '%s' %s %+d\n", name, progressiveItems[k].name, d)
 		}
 	}
 

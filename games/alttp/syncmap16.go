@@ -4,7 +4,6 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
-	"log"
 
 	"github.com/alttpo/snes/asm"
 	"o2/snes"
@@ -361,7 +360,7 @@ func (g *Game) readMap16() {
 		m.entries[i] = e
 		m.known[e.Pos] = e.Tile
 		m.count = i + 1
-		log.Printf("alttp: map16: local: [$%02x] $%04x <- $%04x\n", i, e.Pos, e.Tile)
+		g.log.Printf("alttp: map16: local: [$%02x] $%04x <- $%04x\n", i, e.Pos, e.Tile)
 	}
 }
 
@@ -437,7 +436,7 @@ func (g *Game) DeserializeMap16(p *Player, r io.Reader) (err error) {
 	if hdr != rm.lastHdr {
 		// diagnostics: log only when the header changes, so the periodic whole-log resends don't spam:
 		rm.lastHdr = hdr
-		log.Printf("alttp: map16: from '%s': location $%06x count %d start %d len %d\n", p.Name(), hdr.Loc, hdr.Count, hdr.Start, hdr.Len)
+		g.log.Printf("alttp: map16: from '%s': location $%06x count %d start %d len %d\n", p.Name(), hdr.Loc, hdr.Count, hdr.Start, hdr.Len)
 	}
 	if rm.loc != hdr.Loc || count < rm.count {
 		// another area, or the sender's area was reloaded:
@@ -488,7 +487,7 @@ func (u *map16Update) ConfirmAsmExecuted(index uint32, value uint8) {
 	m.inflight = nil
 
 	if value == map16AsmSkipped {
-		log.Printf("alttp: map16: update skipped\n")
+		u.g.log.Printf("alttp: map16: update skipped\n")
 		return
 	}
 	// the routine revealed the secrets under these, if any; never again:
@@ -511,7 +510,7 @@ func (u *map16Update) ConfirmAsmExecuted(index uint32, value uint8) {
 	for _, e := range u.entries[:n] {
 		m.known[e.Pos] = e.Tile
 	}
-	log.Printf("alttp: map16: update: applied %d of %d changes\n", n, len(u.entries))
+	u.g.log.Printf("alttp: map16: update: applied %d of %d changes\n", n, len(u.entries))
 	if n < len(u.entries) {
 		// out of room for the VRAM stripes; the rest are applied by a later update (applying again is harmless):
 		return
@@ -562,7 +561,7 @@ func (g *Game) generateMap16Update(newEmitter func() *asm.Emitter, index uint32)
 					have++
 				}
 			}
-			log.Printf(
+			g.log.Printf(
 				"alttp: map16: location $%06x: remote '%s' team %d module $%02x location $%06x log location $%06x count %d have %d applied %d\n",
 				m.loc, p.Name(), p.Team, uint8(p.Module), p.Location, rm.loc, rm.count, have, rm.applied,
 			)
@@ -670,9 +669,9 @@ func (g *Game) generateMap16Update(newEmitter func() *asm.Emitter, index uint32)
 	}
 
 	u = &map16Update{g: g, loc: m.loc, entries: entries, ends: ends, live: live}
-	log.Printf("alttp: map16: generating update for %d of %d pending changes\n", len(entries), len(list))
+	g.log.Printf("alttp: map16: generating update for %d of %d pending changes\n", len(entries), len(list))
 	if len(reveals) > 0 {
-		log.Printf("alttp: map16: revealing secrets at %d positions\n", len(reveals))
+		g.log.Printf("alttp: map16: revealing secrets at %d positions\n", len(reveals))
 	}
 
 	a = newEmitter()

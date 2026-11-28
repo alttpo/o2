@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"github.com/alttpo/snes/asm"
 	"io"
-	"log"
 )
 
 // Crystal switch synchronization
@@ -91,7 +90,7 @@ func (g *Game) readCrystalSwitch() {
 	if cs.ts == 0 {
 		cs.ts = 1
 	}
-	log.Printf("alttp: crystal: local: $%02x\n", v)
+	g.log.Printf("alttp: crystal: local: $%02x\n", v)
 }
 
 // crystalSwitchWinner returns the remote player whose crystal switch state we should take, if any.
@@ -150,7 +149,7 @@ func (u *crystalSwitchUpdate) ConfirmAsmExecuted(index uint32, value uint8) {
 
 	if value == crystalSwitchSkipped {
 		// conditions were not right; try again later:
-		log.Printf("alttp: crystal: update to $%02x skipped\n", u.value)
+		u.g.log.Printf("alttp: crystal: update to $%02x skipped\n", u.value)
 		return
 	}
 	if !cs.valid || cs.dungeon != u.dungeon {
@@ -160,7 +159,7 @@ func (u *crystalSwitchUpdate) ConfirmAsmExecuted(index uint32, value uint8) {
 	cs.value = u.value
 	cs.ts = u.ts
 	if value == crystalSwitchWritten {
-		log.Printf("alttp: crystal: update: $%02x from player '%s'\n", u.value, u.from.Name())
+		u.g.log.Printf("alttp: crystal: update: $%02x from player '%s'\n", u.value, u.from.Name())
 		g.PushNotification(fmt.Sprintf("toggled crystal switches from %s", u.from.Name()))
 	}
 }

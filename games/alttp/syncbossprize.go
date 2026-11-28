@@ -2,7 +2,6 @@ package alttp
 
 import (
 	"fmt"
-	"log"
 
 	"github.com/alttpo/snes/asm"
 )
@@ -103,7 +102,7 @@ func (g *Game) readBossPrize() {
 			continue
 		}
 		*bp = bossPrizeLocal{armed: true, room: room, dungeon: dungeon, slot: k}
-		log.Printf("alttp: boss prize: room $%03x: armed\n", room)
+		g.log.Printf("alttp: boss prize: room $%03x: armed\n", room)
 		return
 	}
 }
@@ -132,7 +131,7 @@ func (u *bossPrizeUpdate) ConfirmAsmExecuted(index uint32, value uint8) {
 	}
 	bp.done = true
 	if value == crystalSwitchWritten {
-		log.Printf("alttp: boss prize: room $%03x: spawned the prize that was already collected\n", u.room)
+		u.g.log.Printf("alttp: boss prize: room $%03x: spawned the prize that was already collected\n", u.room)
 		g.PushNotification("dropped the dungeon prize again to leave the dungeon")
 	}
 }

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 )
 
 // SerializationVersion is the game ("script") protocol version shared with the alttpo emulator script project
@@ -180,7 +179,7 @@ func (g *Game) Deserialize(r io.Reader, p *Player) (err error) {
 		lastFrame -= 256
 	}
 	if nextFrame < lastFrame {
-		log.Printf("alttp: discard stale frame data (%d < %d)\n", nextFrame, lastFrame)
+		g.log.Printf("alttp: discard stale frame data (%d < %d)\n", nextFrame, lastFrame)
 		return
 	}
 	p.Frame = frame
@@ -205,7 +204,7 @@ func (g *Game) Deserialize(r io.Reader, p *Player) (err error) {
 					g.unknownMsgLogged = make(map[uint32]struct{})
 				}
 				g.unknownMsgLogged[key] = struct{}{}
-				log.Printf("alttp: player[%02x]: skipping message type %#02x\n", uint8(p.Index()), uint8(msgType))
+				g.log.Printf("alttp: player[%02x]: skipping message type %#02x\n", uint8(p.Index()), uint8(msgType))
 			}
 			continue
 		}
@@ -217,7 +216,7 @@ func (g *Game) Deserialize(r io.Reader, p *Player) (err error) {
 
 		// a message that fails to deserialize doesn't take the rest of the packet with it:
 		if merr := g.deserializeOne(deser, p, msgType, body); merr != nil {
-			log.Printf("alttp: player[%02x]: message %#02x: %v\n", uint8(p.Index()), uint8(msgType), merr)
+			g.log.Printf("alttp: player[%02x]: message %#02x: %v\n", uint8(p.Index()), uint8(msgType), merr)
 			if err == nil {
 				err = merr
 			}
@@ -284,9 +283,9 @@ func (g *Game) DeserializeLocation(p *Player, r io.Reader) (err error) {
 	if p.Location != lastLocation {
 		g.shouldUpdatePlayersList = true
 		if p.Location&(1<<16) != 0 {
-			log.Printf("alttp: player '%s': entered room $%03x\n", p.Name(), p.DungeonRoom)
+			g.log.Printf("alttp: player '%s': entered room $%03x\n", p.Name(), p.DungeonRoom)
 		} else {
-			log.Printf("alttp: player '%s': entered area $%02x\n", p.Name(), p.OverworldArea)
+			g.log.Printf("alttp: player '%s': entered area $%02x\n", p.Name(), p.OverworldArea)
 		}
 		// room and area specific state received so far belongs to the previous location:
 		p.Star.valid = false
@@ -317,7 +316,7 @@ func (g *Game) DeserializeLocation(p *Player, r io.Reader) (err error) {
 	}
 	if p.Dungeon != lastDungeon {
 		g.shouldUpdatePlayersList = true
-		log.Printf("alttp: player '%s': entered %s\n", p.Name(), describeDungeon(p.Dungeon, p.DungeonEntrance))
+		g.log.Printf("alttp: player '%s': entered %s\n", p.Name(), describeDungeon(p.Dungeon, p.DungeonEntrance))
 	}
 
 	if err = binary.Read(r, binary.LittleEndian, &p.LastOverworldX); err != nil {

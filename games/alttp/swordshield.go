@@ -3,7 +3,6 @@ package alttp
 import (
 	"fmt"
 	"github.com/alttpo/snes/mapping/lorom"
-	"log"
 	"o2/snes"
 )
 
@@ -104,7 +103,7 @@ func (g *Game) initSwordShieldGfx() {
 	s.shieldOffsets, ok[4] = operand(addrs.shieldOffsetADC, 0x79)
 	for _, b := range ok {
 		if !b {
-			log.Printf("alttp: sprites: sword/shield graphics routines not found in ROM; not sending sword/shield sprites\n")
+			g.log.Printf("alttp: sprites: sword/shield graphics routines not found in ROM; not sending sword/shield sprites\n")
 			return
 		}
 	}
@@ -261,12 +260,12 @@ func (g *Game) updateSwordShieldGfx(swordLevel, shieldLevel uint8) (changed []ui
 	// emulate the WRAM buffers used by the game:
 	bank7F := make([]byte, 0x10000)
 	if err := g.decompressSpriteSheet(spriteSheetSwordShieldHigh, bank7F, 0x4600); err != nil {
-		log.Printf("alttp: sprites: %v\n", err)
+		g.log.Printf("alttp: sprites: %v\n", err)
 		s.ok = false
 		return
 	}
 	if err := g.decompressSpriteSheet(spriteSheetSwordShieldLow, bank7F, 0x4000); err != nil {
-		log.Printf("alttp: sprites: %v\n", err)
+		g.log.Printf("alttp: sprites: %v\n", err)
 		s.ok = false
 		return
 	}

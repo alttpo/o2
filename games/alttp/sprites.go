@@ -3,7 +3,6 @@ package alttp
 import (
 	"encoding/binary"
 	"io"
-	"log"
 	"o2/snes"
 	"sort"
 
@@ -131,11 +130,11 @@ func (g *Game) initSpriteSync() {
 		if g.rom.Contents[pak] == 0xA9 {
 			s.tileBank = g.rom.Contents[pak+1]
 		} else {
-			log.Printf("alttp: sprites: unexpected NMI code at $008A01; assuming LinkGraphics is in bank $10\n")
+			g.log.Printf("alttp: sprites: unexpected NMI code at $008A01; assuming LinkGraphics is in bank $10\n")
 		}
 	}
 	if _, ok := g.linkTile(0); !ok {
-		log.Printf("alttp: sprites: LinkGraphics bank $%02x not in ROM; disabling sprite sync\n", s.tileBank)
+		g.log.Printf("alttp: sprites: LinkGraphics bank $%02x not in ROM; disabling sprite sync\n", s.tileBank)
 		s.tileBankOK = false
 	}
 }

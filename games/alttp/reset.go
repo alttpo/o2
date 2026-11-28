@@ -4,7 +4,6 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
-	"log"
 	"time"
 )
 
@@ -117,7 +116,7 @@ func (g *Game) IsResetting() bool {
 
 // RequestReset asks the game loop to initiate a group-wide reset. Safe to call from any goroutine.
 func (g *Game) RequestReset() {
-	if !g.running {
+	if !g.running.Load() {
 		// no game loop to drive the state machine; just clear local state:
 		g.resetClearState()
 		g.NotifyView()
@@ -146,7 +145,7 @@ func (g *Game) initiateReset(now time.Time) {
 	if localIndex < 0 || g.client == nil || !g.client.IsConnected() {
 		// not connected to a group; there is nobody to coordinate with, so just clear our own state, dropping any
 		// group reset that the disconnect left unfinished:
-		log.Println("alttp: reset: not connected; resetting local state only")
+		g.log.Println("alttp: reset: not connected; resetting local state only")
 		r.phase = resetPhaseIdle
 		r.key = resetKey{}
 		r.isInitiator = false
@@ -160,7 +159,7 @@ func (g *Game) initiateReset(now time.Time) {
 	}
 
 	if r.phase != resetPhaseIdle {
-		log.Printf("alttp: reset: already in progress (phase=%s); ignoring request\n", r.phase)
+		g.log.Printf("alttp: reset: already in progress (phase=%s); ignoring request\n", r.phase)
 		return
 	}
 
@@ -178,7 +177,7 @@ func (g *Game) initiateReset(now time.Time) {
 	g.enterReset(key, true, now)
 	r.acks = acks
 
-	log.Printf("alttp: reset: initiated %016x by [%02x]; waiting on %d participants\n", key.id, key.initiator, len(acks))
+	g.log.Printf("alttp: reset: initiated %016x by [%02x]; waiting on %d participants\n", key.id, key.initiator, len(acks))
 	g.sendResetMessage(resetPhaseInitiate, key)
 
 	g.clearForReset()
@@ -214,7 +213,7 @@ func (g *Game) clearForReset() {
 // finishReset exits the state machine and resumes normal syncing.
 func (g *Game) finishReset(now time.Time, notification string) {
 	r := &g.reset
-	log.Printf("alttp: reset: %016x by [%02x] finished: %s\n", r.key.id, r.key.initiator, notification)
+	g.log.Printf("alttp: reset: %016x by [%02x] finished: %s\n", r.key.id, r.key.initiator, notification)
 
 	r.lastCompleted = r.key
 	if r.isInitiator {
@@ -300,7 +299,7 @@ func (g *Game) handleResetMessage(m resetMessage, now time.Time) {
 				return
 			}
 			// a concurrent reset that wins over ours; abandon ours and adopt it:
-			log.Printf(
+			g.log.Printf(
 				"alttp: reset: abandoning %016x by [%02x] in favor of %016x by [%02x]\n",
 				r.key.id, r.key.initiator, m.key.id, m.key.initiator,
 			)
@@ -310,7 +309,7 @@ func (g *Game) handleResetMessage(m resetMessage, now time.Time) {
 		if name == "" {
 			name = fmt.Sprintf("player #%02x", m.from)
 		}
-		log.Printf("alttp: reset: joining %016x initiated by [%02x] %s\n", m.key.id, m.key.initiator, name)
+		g.log.Printf("alttp: reset: joining %016x initiated by [%02x] %s\n", m.key.id, m.key.initiator, name)
 
 		g.enterReset(m.key, false, now)
 		g.clearForReset()
@@ -322,7 +321,7 @@ func (g *Game) handleResetMessage(m resetMessage, now time.Time) {
 			return
 		}
 		if acked, ok := r.acks[m.from]; !ok || !acked {
-			log.Printf("alttp: reset: [%02x] acknowledged\n", m.from)
+			g.log.Printf("alttp: reset: [%02x] acknowledged\n", m.from)
 			r.acks[m.from] = true
 			r.lastAckAt = now
 		}
@@ -382,7 +381,7 @@ func (g *Game) tickReset(now time.Time) {
 
 	if (allAcked && now.Sub(quietSince) >= resetQuietPeriod) || elapsed >= resetAckTimeout {
 		if !allAcked {
-			log.Printf("alttp: reset: timed out waiting for acknowledgements; finalizing anyway\n")
+			g.log.Printf("alttp: reset: timed out waiting for acknowledgements; finalizing anyway\n")
 		}
 		g.sendResetMessage(resetPhaseFinalize, r.key)
 		g.finishReset(now, "reset complete")
@@ -401,7 +400,7 @@ func (g *Game) sendResetMessage(phase resetPhase, key resetKey) {
 	// alttpo takes part in the reset too (RunTiming.as):
 	m := g.makeBroadcastMessage()
 	if err := m.add(func(w io.Writer) error { return SerializeReset(w, phase, key) }); err != nil {
-		log.Printf("alttp: reset: serialize: %v\n", err)
+		g.log.Printf("alttp: reset: serialize: %v\n", err)
 		return
 	}
 	g.send(m)

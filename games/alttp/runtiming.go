@@ -454,7 +454,7 @@ func (g *Game) readRunTimingResponse(rsp snes.Response, at time.Time) {
 	d := rsp.Data
 	r.gates, r.gatesOK = d[rtmGates], true
 	if r.inRun() && r.gates != r.gatesAtStart && !r.gatesChanged {
-		log.Printf("alttp: run timing: gates changed from $%02x to $%02x during the run\n", r.gatesAtStart, r.gates)
+		g.log.Printf("alttp: run timing: gates changed from $%02x to $%02x during the run\n", r.gatesAtStart, r.gates)
 		r.gatesChanged = true
 	}
 	if at.IsZero() {
@@ -487,7 +487,7 @@ func (g *Game) readRunTimingResponse(rsp snes.Response, at time.Time) {
 		if latches&rtmLatchFinish != 0 {
 			// a finish latched along with a start o2 never saw on its own: SRAM from before the run (fresh SRAM reads
 			// $FF everywhere, so both latch bits look set and both frames are $FFFFFF); start over:
-			log.Printf("alttp: run timing: start and finish latched together (latches $%02x, start $%06x, finish $%06x) before o2 saw the start; clearing\n", latches, startFrame, finishFrame)
+			g.log.Printf("alttp: run timing: start and finish latched together (latches $%02x, start $%06x, finish $%06x) before o2 saw the start; clearing\n", latches, startFrame, finishFrame)
 			r.clearLatches = true
 			return
 		}
@@ -498,7 +498,7 @@ func (g *Game) readRunTimingResponse(rsp snes.Response, at time.Time) {
 				return
 			}
 			// latched before o2 saw the counter run (e.g. before o2 connected or across a jump); start over:
-			log.Printf("alttp: run timing: start latched at NMI frame $%06x before the counter was followed; clearing\n", startFrame)
+			g.log.Printf("alttp: run timing: start latched at NMI frame $%06x before the counter was followed; clearing\n", startFrame)
 			r.clearLatches = true
 			return
 		}
@@ -510,7 +510,7 @@ func (g *Game) readRunTimingResponse(rsp snes.Response, at time.Time) {
 		g.shouldUpdatePlayersList = true
 		g.sendRunTiming()
 		g.PushNotification("game started")
-		log.Printf("alttp: run timing: started at NMI frame $%06x, %s\n", startFrame, FormatTime(startAt))
+		g.log.Printf("alttp: run timing: started at NMI frame $%06x, %s\n", startFrame, FormatTime(startAt))
 	}
 	if r.inRun() {
 		r.lagFrames = (r.lagAcc + s.nmi - s.loop - r.lagBase) & 0xFFFFFF
@@ -519,7 +519,7 @@ func (g *Game) readRunTimingResponse(rsp snes.Response, at time.Time) {
 			// the SRAM doesn't hold this run's start (the SRAM replaced, or a savestate from before the start or of
 			// another run): put it back, so that the patch latches the finish, and a finish latched against another
 			// start, or in the start's own frame, isn't taken for this run's:
-			log.Printf("alttp: run timing: SRAM lost the run's start (latches $%02x, start $%06x); restoring it\n", latches, startFrame)
+			g.log.Printf("alttp: run timing: SRAM lost the run's start (latches $%02x, start $%06x); restoring it\n", latches, startFrame)
 			r.restoreStart = true
 			return
 		}
@@ -537,7 +537,7 @@ func (g *Game) readRunTimingResponse(rsp snes.Response, at time.Time) {
 		g.shouldUpdatePlayersList = true
 		g.sendRunTiming()
 		g.PushNotification(fmt.Sprintf("game finished in %s", local.FormatTimer(finishAt)))
-		log.Printf("alttp: run timing: finished at NMI frame $%06x, %s\n", finishFrame, FormatTime(finishAt))
+		g.log.Printf("alttp: run timing: finished at NMI frame $%06x, %s\n", finishFrame, FormatTime(finishAt))
 	}
 }
 
@@ -623,7 +623,7 @@ func (g *Game) writeRunTiming(now time.Time) {
 	if err := g.enqueueUnlocked(func() error {
 		return q.MakeWriteCommands(writes, done).EnqueueTo(q)
 	}); err != nil {
-		log.Printf("alttp: run timing: error enqueuing snes write: %v\n", err)
+		g.log.Printf("alttp: run timing: error enqueuing snes write: %v\n", err)
 		r.clearPending.Store(false)
 		return
 	}
@@ -857,7 +857,7 @@ func (g *Game) sendRunTiming() {
 	o := g.makeBroadcastMessage()
 	m := g.localRunTiming()
 	if err := o.add(func(w io.Writer) error { return SerializeRunTiming(w, m) }); err != nil {
-		log.Printf("alttp: serialize run timing: %v\n", err)
+		g.log.Printf("alttp: serialize run timing: %v\n", err)
 		return
 	}
 	g.send(o)

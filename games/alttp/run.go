@@ -4,7 +4,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"log"
 	"o2/snes"
 	"o2/util"
 	"strings"
@@ -74,10 +73,10 @@ func (g *Game) readSubmit(readQueue []snes.Read) {
 	//log.Printf("alttp: readSubmit: enqueue start %d reads\n", len(readQueue))
 	err := sequence.EnqueueTo(q)
 	if err != nil {
-		log.Printf("alttp: readSubmit: enqueue: %s\n", err)
+		g.log.Printf("alttp: readSubmit: enqueue: %s\n", err)
 		var termErr *snes.TerminalError
 		if errors.As(err, &termErr) {
-			log.Println("alttp: readSubmit: terminal error encountered; disconnecting from queue")
+			g.log.Println("alttp: readSubmit: terminal error encountered; disconnecting from queue")
 			_ = termErr
 			g.clearQueue(q)
 		}
@@ -99,7 +98,7 @@ func (g *Game) readFinished(err error) {
 
 	if err == nil {
 		if g.readErr != "" {
-			log.Printf("alttp: readSubmit: reads recovered after %d repeated errors\n", g.readErrRepeats)
+			g.log.Printf("alttp: readSubmit: reads recovered after %d repeated errors\n", g.readErrRepeats)
 		}
 		g.readErr = ""
 		g.readErrRepeats = 0
@@ -114,9 +113,9 @@ func (g *Game) readFinished(err error) {
 		return
 	}
 	if g.readErrRepeats > 0 {
-		log.Printf("alttp: readSubmit: previous error repeated %d times\n", g.readErrRepeats)
+		g.log.Printf("alttp: readSubmit: previous error repeated %d times\n", g.readErrRepeats)
 	}
-	log.Printf("alttp: readSubmit: complete: %s (retrying every %s)\n", msg, readBackoff)
+	g.log.Printf("alttp: readSubmit: complete: %s (retrying every %s)\n", msg, readBackoff)
 	g.readErr = msg
 	g.readErrRepeats = 0
 }
@@ -194,10 +193,10 @@ func (g *Game) run() {
 	defer func() {
 		fastbeat.Stop()
 		slowbeat.Stop()
-		log.Println("alttp: run loop exited")
+		g.log.Println("alttp: run loop exited")
 	}()
 
-	for g.running {
+	for g.running.Load() {
 		select {
 		// wait for reads to complete:
 		case rsps := <-g.readComplete:
@@ -271,7 +270,7 @@ func (g *Game) run() {
 					timeSinceRead := now.Sub(g.lastReadCompleted)
 					if timeSinceRead > time.Millisecond*250 && !g.inReadBackoff(now) {
 						g.priorityReadsMu.Lock()
-						log.Printf("alttp: fastbeat: enqueue main reads; %d msec since last read\n", timeSinceRead.Milliseconds())
+						g.log.Printf("alttp: fastbeat: enqueue main reads; %d msec since last read\n", timeSinceRead.Milliseconds())
 						q := make([]snes.Read, 0, 12)
 						q = g.queueReads(q)
 						q = g.enqueueMainRead(q)
@@ -524,7 +523,7 @@ func (g *Game) readMainComplete(rsps []snes.Response) {
 		if g.updateStage > 0 {
 			// escape mechanism for long-running updates:
 			if now.Sub(g.lastUpdateTime) > timing.Frame*600 {
-				log.Printf("alttp: update: wait time elapsed with no confirmation of asm execution; aborting\n")
+				g.log.Printf("alttp: update: wait time elapsed with no confirmation of asm execution; aborting\n")
 				g.abortUpdateGenerators()
 				g.updateStage = 0
 				g.nextUpdateA = !g.nextUpdateA
@@ -535,14 +534,14 @@ func (g *Game) readMainComplete(rsps []snes.Response) {
 				// check the "update" read:
 				ins0 := rsp.Data[0]
 				updateFrameCounter := rsp.Data[1]
-				log.Printf("alttp: update: check: $%06x [$%02x,$%02x] ?= [$60,$%02x]\n", rsp.Address, ins0, updateFrameCounter, g.lastUpdateFrame)
+				g.log.Printf("alttp: update: check: $%06x [$%02x,$%02x] ?= [$60,$%02x]\n", rsp.Address, ins0, updateFrameCounter, g.lastUpdateFrame)
 				// when executed, the routine replaces its first instruction with RTS ($60):
 				if ins0 == 0x60 && updateFrameCounter == g.lastUpdateFrame {
 					// allow next update:
-					log.Printf("alttp: update: complete: $%06x [$%02x,$%02x] == [$60,$%02x]\n", rsp.Address, ins0, updateFrameCounter, g.lastUpdateFrame)
+					g.log.Printf("alttp: update: complete: $%06x [$%02x,$%02x] == [$60,$%02x]\n", rsp.Address, ins0, updateFrameCounter, g.lastUpdateFrame)
 					if g.updateStage == 2 {
 						// confirm ASM execution:
-						log.Printf("alttp: update: states = %v\n", rsp.Data[2:2+len(g.updateGenerators)])
+						g.log.Printf("alttp: update: states = %v\n", rsp.Data[2:2+len(g.updateGenerators)])
 						for i, generator := range g.updateGenerators {
 							generator.ConfirmAsmExecuted(uint32(i), rsp.Data[i+2])
 						}
@@ -613,7 +612,7 @@ func (g *Game) readMainComplete(rsps []snes.Response) {
 
 		// log module changes regardless of syncing:
 		if g.lastModule != moduleStaging || g.lastSubModule != submoduleStaging {
-			log.Printf("alttp: local: module [$%02x,$%02x]\n", moduleStaging, submoduleStaging)
+			g.log.Printf("alttp: local: module [$%02x,$%02x]\n", moduleStaging, submoduleStaging)
 			if moduleStaging <= 0x05 && g.lastModule > 0x05 {
 				// back at the title, file select or loading screens; a different game may be loaded so re-read small
 				// key counts without attributing any changes to the local player and re-adopt the group's counts:
@@ -630,7 +629,7 @@ func (g *Game) readMainComplete(rsps []snes.Response) {
 		// reflect when the local player is in a menu (e.g. file select) rather than the last in-game module:
 		newModule, newSubModule, newSubSubModule := Module(g.wram[0x10]), g.wram[0x11], g.wram[0xB0]
 		if local.Module != newModule || local.SubModule != newSubModule {
-			log.Printf(
+			g.log.Printf(
 				"alttp: local: module [$%02x,$%02x] -> [$%02x,$%02x]\n",
 				local.Module,
 				local.SubModule,
@@ -655,14 +654,14 @@ func (g *Game) readMainComplete(rsps []snes.Response) {
 
 		if !doSync {
 			if g.syncing {
-				log.Printf("alttp: DISABLED syncing [$%02x,$%02x]", moduleStaging, submoduleStaging)
+				g.log.Printf("alttp: DISABLED syncing [$%02x,$%02x]", moduleStaging, submoduleStaging)
 			}
 			g.syncing = false
 			return
 		}
 
 		if !g.syncing {
-			log.Printf("alttp:  ENABLED syncing [$%02x,$%02x]", moduleStaging, submoduleStaging)
+			g.log.Printf("alttp:  ENABLED syncing [$%02x,$%02x]", moduleStaging, submoduleStaging)
 			g.syncing = true
 		}
 
@@ -673,7 +672,7 @@ func (g *Game) readMainComplete(rsps []snes.Response) {
 			overworldArea := g.wramU16(0x8A)
 			dungeonRoom := g.wramU16(0xA0)
 			if local.OverworldArea != overworldArea {
-				log.Printf(
+				g.log.Printf(
 					"alttp: local: entered area $%02x (was $%02x) ; %s\n",
 					overworldArea,
 					local.OverworldArea,
@@ -681,7 +680,7 @@ func (g *Game) readMainComplete(rsps []snes.Response) {
 				)
 			}
 			if local.DungeonRoom != dungeonRoom {
-				log.Printf(
+				g.log.Printf(
 					"alttp: local: entered room $%03x (was $%03x) ; %s\n",
 					dungeonRoom,
 					local.DungeonRoom,
@@ -698,7 +697,7 @@ func (g *Game) readMainComplete(rsps []snes.Response) {
 
 			dungeon := g.wramU16(0x040C)
 			if local.Dungeon != dungeon {
-				log.Printf(
+				g.log.Printf(
 					"alttp: local: entered %s (was $%04x)\n",
 					describeDungeon(dungeon, g.wramU16(0x010E)),
 					local.Dungeon,
@@ -804,11 +803,11 @@ func (g *Game) readMainComplete(rsps []snes.Response) {
 				return q.MakeWriteCommands(
 					writes,
 					func(cmd snes.Command, err error) {
-						log.Println("alttp: update: write completed")
+						g.log.Println("alttp: update: write completed")
 
 						g.updateLock.Lock()
 						if g.updateStage != 1 {
-							log.Printf("alttp: update: write complete but updateStage = %d (should be 1)\n", g.updateStage)
+							g.log.Printf("alttp: update: write complete but updateStage = %d (should be 1)\n", g.updateStage)
 							g.abortUpdateGenerators()
 							g.updateStage = 0
 							g.updateLock.Unlock()
@@ -833,14 +832,14 @@ func (g *Game) readMainComplete(rsps []snes.Response) {
 					},
 				).EnqueueTo(q)
 			}); err != nil {
-				log.Println(fmt.Errorf("alttp: update: error enqueuing snes write for update routine: %w", err))
+				g.log.Println(fmt.Errorf("alttp: update: error enqueuing snes write for update routine: %w", err))
 				g.updateLock.Lock()
 				g.abortUpdateGenerators()
 				g.updateStage = 0
 				g.updateLock.Unlock()
 				var termErr *snes.TerminalError
 				if errors.As(err, &termErr) {
-					log.Println("alttp: update: terminal error encountered; disconnecting from queue")
+					g.log.Println("alttp: update: terminal error encountered; disconnecting from queue")
 					_ = termErr
 					g.clearQueue(q)
 				}

@@ -4,7 +4,6 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
-	"log"
 
 	"github.com/alttpo/snes/asm"
 	"o2/snes"
@@ -173,14 +172,14 @@ func (g *Game) readFlyingTiles() {
 			ft.onScreen = false
 			ft.count = flyingTilesCount
 			ft.timer = 0
-			log.Printf("alttp: tiles: local: room $%03x done\n", room)
+			g.log.Printf("alttp: tiles: local: room $%03x done\n", room)
 		}
 		return
 	}
 
 	k := uint16(slot)
 	if !ft.valid || ft.slot != uint8(slot) {
-		log.Printf("alttp: tiles: local: room $%03x has a tile room overlord in slot %d\n", room, slot)
+		g.log.Printf("alttp: tiles: local: room $%03x has a tile room overlord in slot %d\n", room, slot)
 	}
 	ft.valid = true
 	ft.active = true
@@ -240,7 +239,7 @@ func (u *flyingTilesUpdate) ConfirmAsmExecuted(index uint32, value uint8) {
 	ft.inflight = nil
 
 	if value == crystalSwitchSkipped {
-		log.Printf("alttp: tiles: update to %d tiles, timer $%02x skipped\n", u.count, u.timer)
+		u.g.log.Printf("alttp: tiles: update to %d tiles, timer $%02x skipped\n", u.count, u.timer)
 		return
 	}
 	if ft.room != u.room {
@@ -251,7 +250,7 @@ func (u *flyingTilesUpdate) ConfirmAsmExecuted(index uint32, value uint8) {
 		ft.active = false
 		ft.onScreen = false
 	}
-	log.Printf("alttp: tiles: update: %d tiles, timer $%02x from player '%s'\n", u.count, u.timer, u.from.Name())
+	u.g.log.Printf("alttp: tiles: update: %d tiles, timer $%02x from player '%s'\n", u.count, u.timer, u.from.Name())
 }
 
 // AbortAsm is called when the update routine could not be confirmed to have executed.

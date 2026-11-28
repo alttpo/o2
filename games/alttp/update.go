@@ -51,7 +51,7 @@ func (g *Game) updateWRAM(q snes.Queue) (writes []snes.Write, ok bool) {
 	defer func() { g.updData = nil }()
 	updated, err = g.generateSRAMRoutine(a, targetSNES)
 	if err != nil {
-		log.Printf("alttp: error generating asm update routine: %v\n", err)
+		g.log.Printf("alttp: error generating asm update routine: %v\n", err)
 		return
 	}
 	if !updated {
@@ -60,7 +60,7 @@ func (g *Game) updateWRAM(q snes.Queue) (writes []snes.Write, ok bool) {
 
 	// prevent more updates until the upcoming write completes:
 	g.updateStage = 1
-	log.Println("alttp: update: write started")
+	g.log.Println("alttp: update: write started")
 
 	// calculate target address in FX Pak Pro address space:
 	// SRAM starts at $E00000
@@ -173,7 +173,7 @@ func (g *Game) generateSRAMRoutine(a *asm.Emitter, targetSNES uint32) (updated b
 	// the routine's worst case, for its time check:
 	cycles := estimateUpdateCycles(a.Bytes(), g.updCallee) + g.updData.cycles()
 	late := setUpdateLateLine(a.Bytes(), cycles)
-	log.Printf("alttp: update: at most %d cycles; late from line %d\n", cycles, late)
+	g.log.Printf("alttp: update: at most %d cycles; late from line %d\n", cycles, late)
 
 	// dump asm:
 	logAsm(a)
@@ -205,7 +205,7 @@ func (g *Game) abortUpdateGenerators() {
 }
 
 func (g *Game) enqueueUpdateCheckRead(q []snes.Read) []snes.Read {
-	log.Println("alttp: update: enqueueUpdateCheckRead")
+	g.log.Println("alttp: update: enqueueUpdateCheckRead")
 	// read the first instruction of the last update routine to check if it completed (if it's a RTS):
 	addr := g.lastUpdateTarget
 	if addr != 0xFFFFFF {
@@ -540,7 +540,7 @@ func (g *Game) generateUpdateAsm(a *asm.Emitter) bool {
 			mark := g.updData.mark()
 			if u, ta := g.generateMap16Update(newEmitter, gen16Index); u != nil {
 				if n := ta.Len() + a16.Len() + a.Len() + epilogSize; n > updateBufSize {
-					log.Printf("alttp: map16: update routine too big: %d + %d + %d + %d = %d > %d\n", ta.Len(), a16.Len(), a.Len(), epilogSize, n, updateBufSize)
+					g.log.Printf("alttp: map16: update routine too big: %d + %d + %d + %d = %d > %d\n", ta.Len(), a16.Len(), a.Len(), epilogSize, n, updateBufSize)
 				}
 				if ta.Len()+a16.Len()+a.Len()+epilogSize <= updateBufSize {
 					gen16Index++
@@ -622,7 +622,7 @@ func (g *Game) generateUpdateAsm(a *asm.Emitter) bool {
 				a.Append(a16)
 				updated = true
 			} else {
-				log.Printf("alttp: update: 16-bit section too big: %d + %d + %d > %d; dropped\n", a.Len(), a16.Len(), epilogSize, updateBufSize)
+				g.log.Printf("alttp: update: 16-bit section too big: %d + %d + %d > %d; dropped\n", a.Len(), a16.Len(), epilogSize, updateBufSize)
 				g.updData.reset(mark16)
 			}
 		} else {

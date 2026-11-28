@@ -4,7 +4,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"log"
 	"o2/games/alttp/underworldmap"
 	"o2/interfaces"
 	"slices"
@@ -176,7 +175,7 @@ func (c *debugCmd) Execute(args interfaces.CommandArgs) error {
 
 	g := c.g
 	if !g.DebugMode {
-		log.Printf("alttp: debug: debug mode is off; dropped %d operations\n", len(f.Ops))
+		c.g.log.Printf("alttp: debug: debug mode is off; dropped %d operations\n", len(f.Ops))
 		return nil
 	}
 	d := &g.debug
@@ -186,24 +185,24 @@ func (c *debugCmd) Execute(args interfaces.CommandArgs) error {
 	defer d.lock.Unlock()
 	for _, op := range f.Ops {
 		if err := op.validate(); err != nil {
-			log.Printf("alttp: debug: %v\n", err)
+			c.g.log.Printf("alttp: debug: %v\n", err)
 			continue
 		}
 		opDue := due
 		if op.T == debugOpWarp && op.W == "room" {
 			if err := g.prepareRoomWarp(&op); err != nil {
-				log.Printf("alttp: debug: %v\n", err)
+				c.g.log.Printf("alttp: debug: %v\n", err)
 				continue
 			}
-			log.Printf("alttp: debug: warp to room $%03x at ($%03x, $%03x) layer %d through entrance $%02x\n", op.R, op.X, op.Y, op.L, op.room.entrance)
+			c.g.log.Printf("alttp: debug: warp to room $%03x at ($%03x, $%03x) layer %d through entrance $%02x\n", op.R, op.X, op.Y, op.L, op.room.entrance)
 			opDue = time.Now().Add(debugRoomWarpTTL)
 		}
 		if op.T == debugOpWarp && op.W == "area" {
 			if err := g.prepareAreaWarp(&op); err != nil {
-				log.Printf("alttp: debug: %v\n", err)
+				c.g.log.Printf("alttp: debug: %v\n", err)
 				continue
 			}
-			log.Printf("alttp: debug: warp to area $%02x at ($%03x, $%03x)\n", op.R, op.X, op.Y)
+			c.g.log.Printf("alttp: debug: warp to area $%02x at ($%03x, $%03x)\n", op.R, op.X, op.Y)
 			opDue = time.Now().Add(debugRoomWarpTTL)
 		}
 		if op.isMapWarp() {
@@ -211,7 +210,7 @@ func (c *debugCmd) Execute(args interfaces.CommandArgs) error {
 			kept := d.queue[:0]
 			for _, q := range d.queue {
 				if q.op.isMapWarp() {
-					log.Printf("alttp: debug: warp to %s $%03x replaced\n", q.op.W, q.op.R)
+					c.g.log.Printf("alttp: debug: warp to %s $%03x replaced\n", q.op.W, q.op.R)
 					continue
 				}
 				kept = append(kept, q)
@@ -219,7 +218,7 @@ func (c *debugCmd) Execute(args interfaces.CommandArgs) error {
 			d.queue = kept
 		}
 		if len(d.queue) >= debugMaxOps {
-			log.Printf("alttp: debug: too many operations queued; dropped %s\n", op.T)
+			c.g.log.Printf("alttp: debug: too many operations queued; dropped %s\n", op.T)
 			continue
 		}
 		d.queue = append(d.queue, debugQueued{op: op, due: opDue})
@@ -308,7 +307,7 @@ func (g *Game) generateDebugAsm(a *asm.Emitter, newEmitter func() *asm.Emitter) 
 	for n < len(d.queue) {
 		q := d.queue[n]
 		if now.After(q.due) {
-			log.Printf("alttp: debug: %s expired\n", q.op.T)
+			g.log.Printf("alttp: debug: %s expired\n", q.op.T)
 			n++
 			continue
 		}
@@ -322,12 +321,12 @@ func (g *Game) generateDebugAsm(a *asm.Emitter, newEmitter func() *asm.Emitter) 
 				break
 			}
 			if q.op.W == "room" && g.debugRoomWarpDone(&q.op) {
-				log.Printf("alttp: debug: warped to room $%03x\n", q.op.R)
+				g.log.Printf("alttp: debug: warped to room $%03x\n", q.op.R)
 				n++
 				continue
 			}
 			if q.op.W == "area" && g.debugAreaWarpDone(&q.op) {
-				log.Printf("alttp: debug: warped to area $%02x\n", q.op.R)
+				g.log.Printf("alttp: debug: warped to area $%02x\n", q.op.R)
 				n++
 				continue
 			}
@@ -343,7 +342,7 @@ func (g *Game) generateDebugAsm(a *asm.Emitter, newEmitter func() *asm.Emitter) 
 		}
 		if a.Len()+ta.Len()+epilogSize+reserve > updateBufSize {
 			if !updated {
-				log.Printf("alttp: debug: %s too big; dropped\n", q.op.T)
+				g.log.Printf("alttp: debug: %s too big; dropped\n", q.op.T)
 				n++
 				continue
 			}

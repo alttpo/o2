@@ -277,7 +277,7 @@ func (g *Game) readManip() {
 			s.present = true
 		} else if s.present {
 			s.revealed = true
-			log.Printf("alttp: manip: local: room $%03x slot %d type $%04x at $%04x revealed\n", room, i, s.Type, s.Pos)
+			g.log.Printf("alttp: manip: local: room $%03x slot %d type $%04x at $%04x revealed\n", room, i, s.Type, s.Pos)
 		}
 	}
 }
@@ -410,7 +410,7 @@ func (u *manipUpdate) ConfirmAsmExecuted(index uint32, value uint8) {
 	m.inflight = nil
 
 	if value == manipAsmSkipped {
-		log.Printf("alttp: manip: update skipped\n")
+		u.g.log.Printf("alttp: manip: update skipped\n")
 		return
 	}
 	if !m.valid || m.room != u.room {
@@ -426,10 +426,10 @@ func (u *manipUpdate) ConfirmAsmExecuted(index uint32, value uint8) {
 			// the next read tells the actual state:
 			s.Pos = it.to
 			s.Type = 0x0000
-			log.Printf("alttp: manip: update: room $%03x slot %d moved to $%04x from player '%s'\n", u.room, it.slot, it.to, it.player)
+			u.g.log.Printf("alttp: manip: update: room $%03x slot %d moved to $%04x from player '%s'\n", u.room, it.slot, it.to, it.player)
 		} else {
 			s.revealed = true
-			log.Printf("alttp: manip: update: room $%03x slot %d revealed from player '%s' (item: %v)\n", u.room, it.slot, it.player, it.reveal)
+			u.g.log.Printf("alttp: manip: update: room $%03x slot %d revealed from player '%s' (item: %v)\n", u.room, it.slot, it.player, it.reveal)
 		}
 	}
 }

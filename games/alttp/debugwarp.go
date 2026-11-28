@@ -2,7 +2,6 @@ package alttp
 
 import (
 	"fmt"
-	"log"
 	"o2/games/alttp/underworldmap"
 	"o2/snes"
 	"time"
@@ -64,11 +63,11 @@ func (g *Game) debugCanWarp() bool {
 func (g *Game) emitDebugWarp(a *asm.Emitter, op *debugOp, lbl func(string) string) {
 	room, area, ok := g.debugExit(op.V)
 	if !ok {
-		log.Printf("alttp: debug: warp: exit $%02x is not in the ROM\n", op.V)
+		g.log.Printf("alttp: debug: warp: exit $%02x is not in the ROM\n", op.V)
 		return
 	}
 	if op.W == "exit" && !exitUsesTable(room) {
-		log.Printf("alttp: debug: warp: exit $%02x of room $%03x is not in the exit table\n", op.V, room)
+		g.log.Printf("alttp: debug: warp: exit $%02x of room $%03x is not in the exit table\n", op.V, room)
 		return
 	}
 	world := uint8(0)

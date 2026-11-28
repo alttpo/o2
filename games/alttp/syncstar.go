@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"github.com/alttpo/snes/asm"
 	"io"
-	"log"
 )
 
 // Star switch synchronization
@@ -125,7 +124,7 @@ func (g *Game) readStarSwitch() {
 	if ss.ts == 0 {
 		ss.ts = 1
 	}
-	log.Printf("alttp: star: local: $%02x (overlay $%02x)\n", v, overlay)
+	g.log.Printf("alttp: star: local: $%02x (overlay $%02x)\n", v, overlay)
 }
 
 // starSwitchWinner returns the remote player whose star switch state we should take, if any.
@@ -179,7 +178,7 @@ func (u *starSwitchUpdate) ConfirmAsmExecuted(index uint32, value uint8) {
 
 	if value == crystalSwitchSkipped {
 		// conditions were not right; try again later:
-		log.Printf("alttp: star: update to $%02x skipped\n", u.value)
+		u.g.log.Printf("alttp: star: update to $%02x skipped\n", u.value)
 		return
 	}
 	if !ss.valid || ss.room != u.room {
@@ -190,7 +189,7 @@ func (u *starSwitchUpdate) ConfirmAsmExecuted(index uint32, value uint8) {
 	ss.overlay = u.overlay
 	ss.ts = u.ts
 	if value == crystalSwitchWritten {
-		log.Printf("alttp: star: update: $%02x (overlay $%02x) from player '%s'\n", u.value, u.overlay, u.from.Name())
+		u.g.log.Printf("alttp: star: update: $%02x (overlay $%02x) from player '%s'\n", u.value, u.overlay, u.from.Name())
 		g.PushNotification(fmt.Sprintf("toggled star tiles from %s", u.from.Name()))
 	}
 }

@@ -5,7 +5,6 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
-	"log"
 	"sort"
 
 	"github.com/alttpo/snes/asm"
@@ -214,7 +213,7 @@ func (g *Game) readRupeesResponse(rsp snes.Response) {
 	sort.Slice(pos, func(i, j int) bool { return pos[i] < pos[j] })
 	pos = compactU16(pos)
 	if len(pos) != len(r.pos) {
-		log.Printf("alttp: rupees: local: room $%03x: %d rupees deleted\n", room, len(pos))
+		g.log.Printf("alttp: rupees: local: room $%03x: %d rupees deleted\n", room, len(pos))
 	}
 	r.pos = pos
 }
@@ -321,7 +320,7 @@ func (u *rupeesUpdate) ConfirmAsmExecuted(index uint32, value uint8) {
 	for _, p := range u.pos {
 		r.done[p] = true
 	}
-	log.Printf("alttp: rupees: update: room $%03x: deleted rupees % 04x of player '%s'\n", u.room, u.pos, u.from.Name())
+	u.g.log.Printf("alttp: rupees: update: room $%03x: deleted rupees % 04x of player '%s'\n", u.room, u.pos, u.from.Name())
 }
 
 // AbortAsm is called when the update routine could not be confirmed to have executed.

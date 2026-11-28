@@ -1,7 +1,6 @@
 package alttp
 
 import (
-	"log"
 	"time"
 
 	"github.com/alttpo/snes/asm"
@@ -110,7 +109,7 @@ func (g *Game) writeMusicSetting(now time.Time) {
 	if err := g.enqueueUnlocked(func() error {
 		return q.MakeWriteCommands([]snes.Write{{Address: musicOffPak, Size: 1, Data: []byte{b}}}, nil).EnqueueTo(q)
 	}); err != nil {
-		log.Printf("alttp: music: error enqueuing snes write: %v\n", err)
+		g.log.Printf("alttp: music: error enqueuing snes write: %v\n", err)
 		return
 	}
 	m.written, m.value, m.writtenAt = true, g.DisableBgMusic, now

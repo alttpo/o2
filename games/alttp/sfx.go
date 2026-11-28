@@ -2,7 +2,6 @@ package alttp
 
 import (
 	"io"
-	"log"
 	"time"
 
 	"github.com/alttpo/snes/asm"
@@ -193,7 +192,7 @@ func (g *Game) writeRemoteSfx(now time.Time) {
 		if err := g.enqueueUnlocked(func() error {
 			return q.MakeWriteCommands([]snes.Write{{Address: sfxRemotePak + sfxRemoteQueued, Size: 1, Data: []byte{played}}}, nil).EnqueueTo(q)
 		}); err != nil {
-			log.Printf("alttp: sfx: error enqueuing snes write: %v\n", err)
+			g.log.Printf("alttp: sfx: error enqueuing snes write: %v\n", err)
 			return
 		}
 		s.queuedOK = true
@@ -235,7 +234,7 @@ func (g *Game) writeRemoteSfx(now time.Time) {
 	if err := g.enqueueUnlocked(func() error {
 		return q.MakeWriteCommands(writes, nil).EnqueueTo(q)
 	}); err != nil {
-		log.Printf("alttp: sfx: error enqueuing snes write: %v\n", err)
+		g.log.Printf("alttp: sfx: error enqueuing snes write: %v\n", err)
 	}
 }
 

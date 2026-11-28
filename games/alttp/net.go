@@ -6,7 +6,6 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
-	"log"
 	"o2/client/protocol05"
 	"o2/games"
 	"time"
@@ -161,7 +160,7 @@ func (g *Game) tickNet(now time.Time) {
 			Auth:      protocol05.AuthToken(password),
 		})
 		if err != nil {
-			log.Printf("alttp: join: %v\n", err)
+			g.log.Printf("alttp: join: %v\n", err)
 			return
 		}
 		g.sendRaw("join", pkt)
@@ -184,7 +183,7 @@ func (g *Game) netJoinRefused(m *protocol05.Message) {
 	default:
 		return
 	}
-	log.Printf("alttp: server: %s\n", msg)
+	g.log.Printf("alttp: server: %s\n", msg)
 	// tickNet tells the player, and again every authNotifyEvery while the join stays refused:
 	g.net.authMsg, g.net.authNotified = msg, time.Time{}
 	g.net.authBlocked = true
@@ -469,7 +468,7 @@ func (g *Game) handleNetMessage(msg []byte) (err error) {
 	defer func() {
 		if rec := recover(); rec != nil {
 			err = fmt.Errorf("alttp: net: %v", rec)
-			log.Println(err)
+			g.log.Println(err)
 		}
 	}()
 
@@ -487,7 +486,7 @@ func (g *Game) handleNetMessage(msg []byte) (err error) {
 			return
 		}
 		if int(m.PlayerIndex) >= MaxPlayers {
-			log.Printf("alttp: server gave us index %d; this o2 version holds %d players\n", m.PlayerIndex, MaxPlayers)
+			g.log.Printf("alttp: server gave us index %d; this o2 version holds %d players\n", m.PlayerIndex, MaxPlayers)
 			g.PushNotification(fmt.Sprintf("group too large for this o2 version (index %d)", m.PlayerIndex))
 			return
 		}
@@ -509,11 +508,11 @@ func (g *Game) handleNetMessage(msg []byte) (err error) {
 			return
 		}
 		if m.Reason == protocol05.NakGroupFull {
-			log.Println("alttp: server: group full")
+			g.log.Println("alttp: server: group full")
 		}
 		if ns.joinAcked {
 			// the server lost us (it restarted, or we were away too long); join again:
-			log.Println("alttp: server: not in a group; joining again")
+			g.log.Println("alttp: server: not in a group; joining again")
 			g.noteServerLost(true)
 			ns.joinAcked, ns.joinSent = false, time.Time{}
 		}
@@ -563,7 +562,7 @@ func (g *Game) handleNetMessage(msg []byte) (err error) {
 		p.lastServerStamp = stamp
 		g.lastServerTime, g.lastServerRecvTime = stamp, now
 		if err = g.Deserialize(bytes.NewReader(m.Data), p); err != nil {
-			log.Printf("alttp: net: deserialize: %v\n", err)
+			g.log.Printf("alttp: net: deserialize: %v\n", err)
 		}
 		// reset player Ttl:
 		g.SetTTL(p, 255)
@@ -600,7 +599,7 @@ func (g *Game) playerInfo(e protocol05.PlayerInfoEntry, now time.Time) {
 	pi := &ns.info[index]
 	compatible := len(e.Info) >= 1 && e.Info[0] == SerializationVersion
 	if compatible != pi.compatible && !compatible {
-		log.Printf("alttp: player[%02x]: %s runs an incompatible version\n", uint8(index), e.Name)
+		g.log.Printf("alttp: player[%02x]: %s runs an incompatible version\n", uint8(index), e.Name)
 		g.PushNotification(fmt.Sprintf("%s runs an incompatible version", e.Name))
 	}
 	if !compatible && (!pi.known || pi.compatible || pi.name != e.Name) {
@@ -637,7 +636,7 @@ func (g *Game) applyPlayerInfo(p *Player, pi *netPlayerInfo) {
 // announceJoined announces a player once its name is known.
 func (g *Game) announceJoined(p *Player) {
 	if p.showJoinMessage && p.Name() != "" && p.Ttl > 0 {
-		log.Printf("alttp: player[%02x]: %s joined\n", uint8(p.Index()), p.Name())
+		g.log.Printf("alttp: player[%02x]: %s joined\n", uint8(p.Index()), p.Name())
 		g.PushNotification(fmt.Sprintf("%s joined", p.Name()))
 		p.showJoinMessage = false
 		g.activePlayersClean = false

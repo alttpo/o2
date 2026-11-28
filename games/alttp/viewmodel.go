@@ -2,7 +2,6 @@ package alttp
 
 import (
 	"fmt"
-	"log"
 	"o2/interfaces"
 	"o2/util"
 	"slices"
@@ -382,7 +381,7 @@ type resetCmd struct{ g *Game }
 func (r *resetCmd) CreateArgs() interfaces.CommandArgs { return nil }
 
 func (r *resetCmd) Execute(_ interfaces.CommandArgs) error {
-	log.Println("alttp: reset game requested")
+	r.g.log.Println("alttp: reset game requested")
 	// initiate the group-wide reset state machine on the game loop:
 	r.g.RequestReset()
 	return nil
@@ -393,7 +392,7 @@ type fixSmallKeysCmd struct{ g *Game }
 func (r *fixSmallKeysCmd) CreateArgs() interfaces.CommandArgs { return nil }
 
 func (r *fixSmallKeysCmd) Execute(_ interfaces.CommandArgs) error {
-	log.Println("alttp: fix small keys")
+	r.g.log.Println("alttp: fix small keys")
 	r.g.FixSmallKeys()
 
 	// notify view of new values:
