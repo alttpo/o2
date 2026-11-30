@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"o2/client/protocol05"
+	"slices"
 	"testing"
 	"time"
 )
@@ -74,7 +75,8 @@ func alttpoParseBody(t uint8, r []byte, parsed *alttpoParsed) (c int, known bool
 	known = true
 	switch MessageType(t) {
 	case MsgLocation:
-		skip(3 + 3 + 2*9 + 1)
+		// then BG1's and BG3's scroll offsets:
+		skip(3 + 3 + 2*9 + 1 + 2*4)
 	case MsgSfx:
 		skip(2)
 	case MsgSprites:
@@ -183,10 +185,16 @@ func alttpoParseBody(t uint8, r []byte, parsed *alttpoParsed) (c int, known bool
 	case MsgLocationChanges:
 		u8() // base
 		m := u8()
-		for i := 0; i < 4; i++ {
+		for i := 0; i < 8; i++ {
 			if m&(1<<i) != 0 {
 				skip(2)
 			}
+		}
+	case MsgSpriteTiles:
+		skip(int(u8()) * 5)
+		for rows := int(u8()); rows > 0; rows-- {
+			u8()
+			skip(int(u8()) * 32)
 		}
 	default:
 		known = false
@@ -811,5 +819,86 @@ func TestAlttpoCompat_UnknownMessageTypeKeepsPacket(t *testing.T) {
 	}
 	if n := len(g.unknownMsgLogged); n != 1 {
 		t.Errorf("expected the unknown message type to be logged once; got %d entries", n)
+	}
+}
+
+// TestAlttpoCompat_TransitionSeenByBothRooms has g2 scroll from g1's room into g3's: during the transition g2 reports
+// the room being left and is in the sector of the one being entered, and sends its sprites to both, so g1 and g3 both
+// draw it on every frame of the transition. A server with multi-sector gets one broadcast-sectors for the sprites, an
+// older one a broadcast-sector to each room. alttpo does the same (LocalGameState.as, send_sprites).
+func TestAlttpoCompat_TransitionSeenByBothRooms(t *testing.T) {
+	for _, legacy := range []bool{false, true} {
+		t.Run(fmt.Sprintf("legacy=%v", legacy), func(t *testing.T) {
+			h := newRSScenarioN(t, 3)
+			if legacy {
+				// a server without set-sectors and broadcast-sectors:
+				h.s.hub.Legacy = true
+				for _, gs := range h.gs {
+					gs.g.net.multiSector = false
+					gs.g.net.sectorSet = false
+				}
+			}
+			h.inRoom(2, rsOtherRoom)
+			h.frames(8)
+			drawn := func(i int) bool {
+				_, draw, _ := h.gs[i].g.buildRemoteSpritesTable(time.Now())
+				return draw
+			}
+			if !drawn(0) || drawn(2) {
+				t.Fatalf("before: g1 draws g2 %v, g3 draws g2 %v", drawn(0), drawn(2))
+			}
+
+			// sprite packets g2 sends, by the sectors they go to:
+			var sent [][]uint32
+			h.s.onRequest = func(from int, pkt []byte) {
+				if from != 1 {
+					return
+				}
+				q, err := protocol05.DecodeRequest(pkt)
+				if err != nil || (q.Kind != protocol05.BroadcastSector && q.Kind != protocol05.BroadcastSectors) {
+					return
+				}
+				if types, _ := alttpoParse(q.Data); slices.Contains(types, uint8(MsgSprites)) {
+					sent = append(sent, q.Sectors)
+				}
+			}
+
+			// g2 scrolls into the next room: the game switches $A0 at once, the location stays until it's done:
+			e := h.gs[1].e
+			e.WRAM[0x10], e.WRAM[0x11] = 0x07, 0x02
+			e.WRAM[0xA0], e.WRAM[0xA1] = uint8(rsOtherRoom), uint8(rsOtherRoom>>8)
+			for f := 0; f < 12; f++ {
+				h.frame()
+				if !drawn(0) || !drawn(2) {
+					t.Fatalf("transition frame %d: g1 draws g2 %v, g3 draws g2 %v", f, drawn(0), drawn(2))
+				}
+			}
+			old, next := broadcastSector(0x010000|uint32(rsRoom)), broadcastSector(0x010000|uint32(rsOtherRoom))
+			var both, oldOnly, nextOnly int
+			for _, s := range sent {
+				switch {
+				case len(s) == 2 && s[0] == old && s[1] == next:
+					both++
+				case len(s) == 1 && s[0] == old:
+					oldOnly++
+				case len(s) == 1 && s[0] == next:
+					nextOnly++
+				}
+			}
+			if legacy {
+				if both != 0 || oldOnly == 0 || oldOnly != nextOnly {
+					t.Errorf("legacy: sprites sent to both %d, old room %d, new room %d", both, oldOnly, nextOnly)
+				}
+			} else if both == 0 || oldOnly != 0 || nextOnly != 0 {
+				t.Errorf("sprites sent to both %d, old room %d, new room %d", both, oldOnly, nextOnly)
+			}
+
+			// once the transition ends g2 is in g3's room only:
+			e.WRAM[0x11] = 0x00
+			h.frames(20)
+			if drawn(0) || !drawn(2) {
+				t.Errorf("after: g1 draws g2 %v, g3 draws g2 %v", drawn(0), drawn(2))
+			}
+		})
 	}
 }

@@ -27,6 +27,8 @@ type ServerViewModel struct {
 	Password    string `json:"password"`
 	Team        uint8  `json:"team"`
 	PlayerName  string `json:"playerName"`
+	// Spectator joins the group hidden and receive-only, to watch the players (see games/alttp/spectate.go):
+	Spectator bool `json:"spectator"`
 }
 
 // ServerConfiguration is a session's server settings; in version 1, the one player's.
@@ -36,6 +38,7 @@ type ServerConfiguration struct {
 	Password   string `json:"password"`
 	Team       uint8  `json:"team"`
 	PlayerName string `json:"playerName"`
+	Spectator  bool   `json:"spectator"`
 }
 
 func (v *ServerViewModel) LoadConfiguration(config *ServerConfiguration) {
@@ -47,6 +50,7 @@ func (v *ServerViewModel) LoadConfiguration(config *ServerConfiguration) {
 	args := &setFieldArgs{
 		Team:       &config.Team,
 		PlayerName: &config.PlayerName,
+		Spectator:  &config.Spectator,
 	}
 	if config.HostName != "" {
 		args.HostName = &config.HostName
@@ -71,6 +75,7 @@ func (v *ServerViewModel) SaveConfiguration(config *ServerConfiguration) {
 	config.HostName, config.GroupName, config.Password = v.settings()
 	config.PlayerName = v.PlayerName
 	config.Team = v.Team
+	config.Spectator = v.Spectator
 }
 
 // settings returns the server, group and password the session connects with.
@@ -186,6 +191,7 @@ type setFieldArgs struct {
 	Password   *string `json:"password"`
 	Team       *uint8  `json:"team"`
 	PlayerName *string `json:"playerName"`
+	Spectator  *bool   `json:"spectator"`
 }
 
 func (c *setFieldCmd) CreateArgs() interfaces.CommandArgs { return &setFieldArgs{} }
@@ -217,6 +223,15 @@ func (c *setFieldCmd) Execute(args interfaces.CommandArgs) error {
 		c.v.Team = *f.Team
 		if game != nil {
 			game.Notify("team", c.v.Team)
+		}
+		c.v.MarkDirty()
+	}
+	if f.Spectator != nil {
+		c.v.Spectator = *f.Spectator
+		// the game rejoins as a spectator or a player:
+		s.client.SetSpectator(c.v.Spectator)
+		if game != nil {
+			game.Notify("spectator", c.v.Spectator)
 		}
 		c.v.MarkDirty()
 	}

@@ -56,6 +56,8 @@ const (
 	// gateSprites enables copying Link's OAM entries, capturing the local player's effects, drawing remote players
 	// and uploading their tiles in NMI (see remotesprites.go):
 	gateSprites = uint8(0x01)
+	// gateFullOAM enables copying the whole OAM table, while the local player is watched (see fulloam.go):
+	gateFullOAM = uint8(0x02)
 
 	// nmiCountHookAddr is in the NMI handler right after it switched to 16-bit registers, where it pushes them:
 	nmiCountHookAddr = uint32(0x0080CC)
@@ -592,6 +594,9 @@ func (g *Game) writeRunTiming(now time.Time) {
 	want := uint8(0)
 	if g.SyncSprites {
 		want |= gateSprites
+	}
+	if g.fullOAMWanted() {
+		want |= gateFullOAM
 	}
 	if r.gatesOK && r.gates != want && (r.gatesWritten != want || now.Sub(r.gatesWrittenTime) >= rtGatesRewrite) {
 		if want&^r.gates&gateSprites != 0 {

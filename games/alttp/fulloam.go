@@ -1,0 +1,337 @@
+package alttp
+
+import (
+	"encoding/binary"
+	"fmt"
+	"hash/fnv"
+	"io"
+	"o2/client/protocol05"
+	"o2/snes"
+	"time"
+
+	"github.com/alttpo/snes/asm"
+	"github.com/alttpo/snes/mapping/lorom"
+)
+
+// The whole OAM table, for the Spectate views
+//
+// Players send Link's sprites to the players in their room (sprites.go), which is all a player's game draws of them.
+// A Spectate view of a player shows their screen, though: their enemies, NPCs, items on the floor and everything else
+// the game drew too. That is the game's whole OAM table, which only the views want, so it costs nothing unless someone
+// watches:
+//
+//   - Watching: o2 tells the server which players its views show (set-watching, net.go's tickWatch), and the server
+//     tells each player how many clients watch it (watched, and in its echo-replies; see o2-server's p5watch.go).
+//   - The patch copies the OAM buffer ($0800-$09FF, and the extended attributes $0A20-$0A9F, one byte per entry) to
+//     SRAM (fullOAMAddr) every frame after the module drew it and before o2 draws the remote players into it, only
+//     while o2 sets gateFullOAM: while the local player is watched, or a view of its own shows it. o2 reads the copy
+//     only then (3 reads of fullOAMReadSize bytes).
+//   - MsgOAM: the scroll offsets the entries were drawn with (BG2's less the shake, as Link's sprites are sent with),
+//     the 4 sprite sheets in OBJ name table 1 ($7EC2FC-$7EC2FF: which sheets InitializeTilesets loads depends on the
+//     areas before, since a sprite set keeps the last sheet where it has none), then the entries on screen (Y not $F0,
+//     which ClearOAMBuffer leaves), 5 bytes each as in MsgSprites: x, y, chr, attributes, (size << 1) | x bit 8. It goes with the sprite palettes its entries use, when they changed, in one
+//     packet to the watchers alone (broadcast-watchers, relayed as relay-all), when it changes and every
+//     fullOAMRefresh frames. alttpo never watches, so never receives it.
+//   - A view of the local player decodes the packet into spectateSelf without sending it (see spectate.go): watching
+//     oneself costs no bandwidth.
+//
+// Views draw a watched player's OAM table in place of their Link sprites while it's fresh (spectate's
+// drawPlayersOver): Link's and the follower's chrs by the player's chr bindings, $40-$FF from the common sprite chrs,
+// and name table 1 from the sheets the message names, decompressed from the ROM (Hub.SetSpriteSheets).
+
+const (
+	// fullOAMAddr is where the patch copies the OAM table to, in the free SRAM after the SRAM stub:
+	fullOAMAddr = uint32(0x707C20)
+	// layout of the copy: the OAM buffer's 128 entries of x, y, chr, attributes, then the extended attributes, one
+	// byte per entry (size << 1 | x bit 8), then the scroll offsets they were drawn with (x, y), the sprite sheets of
+	// name table 1 (sprite_gfx_subset_0..3), then a count of the copies:
+	fullOAMEntries = 0
+	fullOAMExt     = fullOAMEntries + 0x200
+	fullOAMScroll  = fullOAMExt + 0x80
+	fullOAMSheets  = fullOAMScroll + 4
+	fullOAMCount   = fullOAMSheets + 4
+	fullOAMSize    = fullOAMCount + 1
+	// spriteSheetsWRAM is sprite_gfx_subset_0..3, the sheets InitializeTilesets loaded into name table 1:
+	spriteSheetsWRAM = 0x7EC2FC
+	// o2 reads it in reads of at most fullOAMReadSize bytes:
+	fullOAMReadSize = 0xFF
+	// fullOAMRefresh is how often an unchanged OAM table is sent again, in frames: views draw it for
+	// remoteSpritesStale (250 ms):
+	fullOAMRefresh = 8
+	// fullOAMPaletteRefresh is how often the palettes it uses are sent again:
+	fullOAMPaletteRefresh = 64
+	// fullOAMCopyCycles is the time check's budget for the copy (lagcheck.go), in cycles of 8 master clocks: the DMA
+	// of 640 bytes takes 640 of them (8 master clocks a byte), which the test emulator doesn't count, and the rest 196
+	// (lagcheck_test.go):
+	fullOAMCopyCycles = 900
+)
+
+// the copy is between the SRAM stub and the patch signature:
+const _ = fullOAMAddr - sramStubEnd
+const _ = patchSignatureAddr - (fullOAMAddr + fullOAMSize)
+
+// fullOAMPak is the FX Pak Pro address of the copy:
+var fullOAMPak = func() uint32 {
+	pak, err := lorom.BusAddressToPak(fullOAMAddr)
+	if err != nil {
+		panic(err)
+	}
+	return pak
+}()
+
+// emitFullOAMCopy copies the OAM buffer to fullOAMAddr with DMA channel 5 from the WRAM port, as emitLinkOAMCopy does,
+// with the scroll offsets and the sprite sheets, and counts the copy. Called with A and X 8-bit; leaves them so. About
+// 840 cycles with its time check (see fullOAMCopyCycles); 12 for the gate test while the gate is off (cycles_test.go).
+func emitFullOAMCopy(a *asm.Emitter) {
+	a.Comment("copy the OAM buffer and its extended attributes to SRAM for the players watching (see fulloam.go):")
+	a.PHP()
+	a.PHB()
+	a.Comment("DB = this bank: the IO registers, WRAM $0000..$1FFF:")
+	a.PHK()
+	a.PLB()
+	a.REP(0x20)
+	a.SEP(0x10)
+	a.Comment("the scroll offsets the entries were drawn with, BG2's less the shake:")
+	a.LDA_abs(0x00E2)
+	a.SEC()
+	a.SBC_abs(0x011A)
+	a.STA_long(fullOAMAddr + fullOAMScroll)
+	a.LDA_abs(0x00E8)
+	a.SEC()
+	a.SBC_abs(0x011C)
+	a.STA_long(fullOAMAddr + fullOAMScroll + 2)
+	a.Comment("the sprite sheets of name table 1:")
+	a.LDA_long(spriteSheetsWRAM)
+	a.STA_long(fullOAMAddr + fullOAMSheets)
+	a.LDA_long(spriteSheetsWRAM + 2)
+	a.STA_long(fullOAMAddr + fullOAMSheets + 2)
+	a.Comment("B bus $2180 (WMDATA) to the A bus, the entries then the extended attributes, contiguous in SRAM:")
+	a.LDA_imm16_w(0x8080)
+	a.STA_abs(0x4350)
+	a.LDA_imm16_w(uint16((fullOAMAddr + fullOAMEntries) & 0xFFFF))
+	a.STA_abs(0x4352)
+	a.LDX_imm8_b(uint8(fullOAMAddr >> 16))
+	a.STX_abs(0x4354)
+	a.LDX_imm8_b(0x00)
+	a.STX_abs(0x2183)
+	a.LDA_imm16_w(0x0800)
+	a.STA_abs(0x2181)
+	a.LDA_imm16_w(0x0200)
+	a.STA_abs(0x4355)
+	a.LDX_imm8_b(0x20)
+	a.STX_abs(0x420B)
+	a.LDA_imm16_w(0x0A20)
+	a.STA_abs(0x2181)
+	a.LDA_imm16_w(0x0080)
+	a.STA_abs(0x4355)
+	a.STX_abs(0x420B)
+	a.SEP(0x20)
+	a.LDA_long(fullOAMAddr + fullOAMCount)
+	a.INC()
+	a.STA_long(fullOAMAddr + fullOAMCount)
+	a.PLB()
+	a.PLP()
+}
+
+// fullOAMState is the local player's OAM table as last read, and what was last sent of it.
+type fullOAMState struct {
+	buf [fullOAMSize]byte
+	// fresh is set when the last part of a read arrived, and count is the copy's count the last one sent had:
+	fresh   bool
+	count   uint8
+	countOK bool
+
+	sent changeSender
+	// audience is who it last went to: the watchers' count, and +1 for a view of the local player's own:
+	audience int
+	// the palettes last sent with it, and frames since they were all sent:
+	palettes      [8][32]byte
+	paletteSent   [8]bool
+	paletteFrames int
+}
+
+// fullOAMWanted reports whether the patch should copy the OAM table: while other clients watch the local player, or a
+// view of its own shows it.
+func (g *Game) fullOAMWanted() bool {
+	return g.watchedRemotely() || g.spectatesSelf()
+}
+
+// enqueueFullOAMReads adds the reads of the OAM table's copy while the patch makes it.
+func (g *Game) enqueueFullOAMReads(q []snes.Read) []snes.Read {
+	r := &g.runTiming
+	if !r.gatesOK || r.gates&gateFullOAM == 0 || !g.fullOAMWanted() {
+		return q
+	}
+	for o := 0; o < fullOAMSize; o += fullOAMReadSize {
+		n := min(fullOAMReadSize, fullOAMSize-o)
+		q = g.readEnqueue(q, fullOAMPak+uint32(o), uint8(n), nil)
+	}
+	return q
+}
+
+// readFullOAMResponse keeps a part of the OAM table's copy from an SRAM read response; the table is fresh once its
+// last part arrived.
+func (g *Game) readFullOAMResponse(rsp snes.Response) {
+	o := int(rsp.Address) - int(fullOAMPak)
+	if o < 0 || o >= fullOAMSize || o%fullOAMReadSize != 0 || o+len(rsp.Data) > fullOAMSize {
+		return
+	}
+	s := &g.fullOAM
+	copy(s.buf[o:], rsp.Data)
+	if o+len(rsp.Data) == fullOAMSize {
+		s.fresh = true
+	}
+}
+
+// fullOAMEntry is an OAM entry as MsgOAM sends it: x, y, chr, attributes, (size << 1) | x bit 8.
+type fullOAMEntry [5]uint8
+
+// fullOAMEntries returns the entries of the copy in buf that are on screen.
+func fullOAMEntriesOf(buf []byte) (entries []fullOAMEntry) {
+	for i := 0; i < 0x80; i++ {
+		e := buf[fullOAMEntries+i*4:]
+		if e[1] == 0xF0 {
+			continue
+		}
+		entries = append(entries, fullOAMEntry{e[0], e[1], e[2], e[3], buf[fullOAMExt+i] & 0x03})
+	}
+	return
+}
+
+// SerializeOAM writes MsgOAM: the scroll offsets, the sprite sheets of name table 1, then the entries on screen.
+func SerializeOAM(w io.Writer, xoffs, yoffs int16, sheets [4]uint8, entries []fullOAMEntry) error {
+	if len(entries) > 0x80 {
+		return fmt.Errorf("alttp: %d OAM entries", len(entries))
+	}
+	b := []byte{byte(MsgOAM)}
+	b = binary.LittleEndian.AppendUint16(b, uint16(xoffs))
+	b = binary.LittleEndian.AppendUint16(b, uint16(yoffs))
+	b = append(b, sheets[:]...)
+	b = append(b, uint8(len(entries)))
+	for _, e := range entries {
+		b = append(b, e[:]...)
+	}
+	_, err := w.Write(b)
+	return err
+}
+
+// oamRemote is a player's OAM table as their last MsgOAM had it.
+type oamRemote struct {
+	entries      []fullOAMEntry
+	xoffs, yoffs int16
+	sheets       [4]uint8
+	received     time.Time
+}
+
+// DeserializeOAM reads MsgOAM into p.OAM.
+func (g *Game) DeserializeOAM(p *Player, r io.Reader) (err error) {
+	var hdr [9]byte
+	if _, err = io.ReadFull(r, hdr[:]); err != nil {
+		return fmt.Errorf("error deserializing oam: %w", err)
+	}
+	n := int(hdr[8])
+	if n > 0x80 {
+		return fmt.Errorf("error deserializing oam: %d entries", n)
+	}
+	m := oamRemote{
+		entries:  make([]fullOAMEntry, n),
+		xoffs:    int16(binary.LittleEndian.Uint16(hdr[0:])),
+		yoffs:    int16(binary.LittleEndian.Uint16(hdr[2:])),
+		sheets:   [4]uint8(hdr[4:8]),
+		received: time.Now(),
+	}
+	for i := range m.entries {
+		if _, err = io.ReadFull(r, m.entries[i][:]); err != nil {
+			return fmt.Errorf("error deserializing oam: %w", err)
+		}
+	}
+	p.OAM = m
+	return nil
+}
+
+// sendFullOAM sends the OAM table last read, with the sprite palettes its entries use where they changed, to the
+// clients watching the local player when it changed or is due for a refresh, and gives it to a view of the local
+// player's own without sending it. Called from sendPackets once per frame.
+func (g *Game) sendFullOAM() {
+	s := &g.fullOAM
+	if !s.fresh {
+		return
+	}
+	s.fresh = false
+	remote, self := g.watchedRemotely(), g.spectatesSelf()
+	if !remote && !self {
+		return
+	}
+	count := s.buf[fullOAMCount]
+	if s.countOK && count == s.count {
+		// the patch hasn't copied a new frame since:
+		return
+	}
+	s.count, s.countOK = count, true
+	// someone new watching gets the table and its palettes at once:
+	audience := g.net.watchers
+	if self {
+		audience++
+	}
+	if audience > s.audience {
+		s.sent, s.paletteSent = changeSender{}, [8]bool{}
+	}
+	s.audience = audience
+
+	entries := fullOAMEntriesOf(s.buf[:])
+	xoffs := int16(binary.LittleEndian.Uint16(s.buf[fullOAMScroll:]))
+	yoffs := int16(binary.LittleEndian.Uint16(s.buf[fullOAMScroll+2:]))
+	sheets := [4]uint8(s.buf[fullOAMSheets : fullOAMSheets+4])
+	h := fnv.New64a()
+	_, _ = h.Write(s.buf[fullOAMScroll : fullOAMSheets+4])
+	var used [8]bool
+	for _, e := range entries {
+		_, _ = h.Write(e[:])
+		used[e[3]>>1&7] = true
+	}
+	ls := &g.linkSprites
+	for k := range used {
+		if used[k] {
+			_, _ = h.Write(ls.palettes[k][:])
+		}
+	}
+	if !g.changeDue(&s.sent, h.Sum64(), fullOAMRefresh) {
+		return
+	}
+
+	s.paletteFrames++
+	refresh := s.paletteFrames >= fullOAMPaletteRefresh
+	if refresh {
+		s.paletteFrames = 0
+	}
+	var send [8]bool
+	for k := range used {
+		if used[k] && (refresh || !s.paletteSent[k] || s.palettes[k] != ls.palettes[k]) {
+			send[k] = true
+			s.palettes[k], s.paletteSent[k] = ls.palettes[k], true
+		}
+	}
+	m := g.makeBroadcastMessage()
+	_ = m.add(func(w io.Writer) error { return g.SerializeSpritePalettes(w, send) })
+	if err := m.add(func(w io.Writer) error { return SerializeOAM(w, xoffs, yoffs, sheets, entries) }); err != nil {
+		g.log.Printf("alttp: oam: %v\n", err)
+		return
+	}
+	if remote {
+		g.sendWatchers(m.Bytes(), m.segs)
+	}
+	if self {
+		g.spectateSelfSent(nil, m.Bytes())
+	}
+}
+
+// sendWatchers sends a game packet to the clients watching the local player (broadcast-watchers).
+func (g *Game) sendWatchers(data []byte, segs []int) {
+	c := g.client
+	if c == nil || !c.IsConnected() || g.spectating() || g.local.Index() < 0 {
+		return
+	}
+	pkt := protocol05.MakeBroadcastWatchers(data)
+	g.recordSent("watchers", false, data, segs, len(pkt)+udpIPv4Overhead)
+	c.Write() <- pkt
+}

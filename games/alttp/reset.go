@@ -107,6 +107,8 @@ type resetState struct {
 
 	// inbox holds received reset messages to be processed outside of deserialization:
 	inbox []resetMessage
+	// spectatorSeen is the last reset a spectator cleared its state for:
+	spectatorSeen resetKey
 }
 
 // IsResetting returns true while the group reset state machine is active; no game state is sent or received.
@@ -279,6 +281,16 @@ func (g *Game) processResetMessages(now time.Time) {
 func (g *Game) handleResetMessage(m resetMessage, now time.Time) {
 	r := &g.reset
 
+	if g.net.spectator {
+		// a spectator doesn't take part in a group reset; it forgets what it kept of the players, once per reset:
+		if m.phase == resetPhaseInitiate && m.key != r.spectatorSeen {
+			r.spectatorSeen = m.key
+			g.log.Printf("alttp: reset: %016x by [%02x]; spectator clears its state\n", m.key.id, m.key.initiator)
+			g.resetClearState()
+		}
+		return
+	}
+
 	// ignore re-sent messages for resets that already completed (or older ones):
 	if !r.lastCompleted.isZero() && !r.lastCompleted.less(m.key) {
 		return
@@ -339,6 +351,9 @@ func (g *Game) handleResetMessage(m resetMessage, now time.Time) {
 // tickReset drives timeouts and periodic re-sends of the state machine. Called periodically on the game loop goroutine.
 func (g *Game) tickReset(now time.Time) {
 	r := &g.reset
+	if g.spectating() {
+		return
+	}
 
 	if r.phase == resetPhaseIdle {
 		// keep re-sending Finalize for a short while to make sure all participants see it:

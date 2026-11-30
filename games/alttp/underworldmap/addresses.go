@@ -52,6 +52,15 @@ type romAddresses struct {
 	// InitializeSaveFile and CopySaveToWRAM (JSL): a new save file in slot 1 for the room flags:
 	initializeSaveFile uint32
 	copySaveToWRAM     uint32
+	// LoadAuxiliaryWRAMGraphics (JSR in bank $00; zelda3's LoadItemGFX_Auxiliary): the crystal pegs' tiles ($7EB340,
+	// which the game copies to VRAM word $3D00 by the crystal switches' state) and others the game builds in WRAM when
+	// it starts:
+	loadAuxiliaryWRAMGraphics uint32
+	// HandleAllSprites (JSL; zelda3's Sprite_Main): runs and draws the sprites, ancillae and overlords for a frame:
+	handleAllSprites uint32
+	// OperateShutterDoors (JSL): moves the room's shutters a step towards the state $0468 says (0 open, 1 closed),
+	// drawing them into the tilemaps at the 4th and 8th step ($0690):
+	operateShutterDoors uint32
 
 	// PullBlocksTorchesFromROM's PHB, from which it resets the blocks, torches and pots of the dungeon and returns
 	// (JSR in bank $02, with the data bank to restore pushed by the caller):
@@ -90,6 +99,9 @@ var (
 		introInitializeDefaultGFXTail: 0x0C_C237,
 		initializeSaveFile:            0x0C_DB3E,
 		copySaveToWRAM:                0x0C_CEB2,
+		loadAuxiliaryWRAMGraphics:     0x00_D406,
+		handleAllSprites:              0x06_8328,
+		operateShutterDoors:           0x01_D38D,
 		pullBlocksTorchesPHB:          0x02_D854,
 		module06AfterLoadEntrance:     0x02_8157,
 		roomsWithPitDamage:            0x00_990C,
@@ -119,6 +131,9 @@ var (
 		introInitializeDefaultGFXTail: 0x0C_C228,
 		initializeSaveFile:            0x0C_DBDC,
 		copySaveToWRAM:                0x0C_CFBB,
+		loadAuxiliaryWRAMGraphics:     0x00_D3C6,
+		handleAllSprites:              0x06_8328,
+		operateShutterDoors:           0x01_D38F,
 		pullBlocksTorchesPHB:          0x02_DAF0,
 		module06AfterLoadEntrance:     0x02_824D,
 		roomsWithPitDamage:            0x00_990C,

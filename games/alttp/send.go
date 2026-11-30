@@ -1,6 +1,7 @@
 package alttp
 
 import (
+	"fmt"
 	"hash/fnv"
 	"io"
 	"time"
@@ -40,6 +41,8 @@ const (
 
 // sendState is what was last sent of the messages that are only sent when they change.
 type sendState struct {
+	// the sectors the sprites last went to (see spriteSectorLocations), as text:
+	spriteTargets string
 	// the game frame last sent, since sendPackets runs on every read of the SNES:
 	frame   uint8
 	frameOK bool
@@ -63,6 +66,9 @@ type sendState struct {
 	peersGroup [MaxPlayers / 64]uint64
 	// newPeerHere and newPeerGroup are set on frames where a player arrived:
 	newPeerHere, newPeerGroup bool
+	// catchUp is set when a Spectate view starts showing the local player, to give it everything at once, without
+	// sending it (see spectateSelfCatchUp):
+	catchUp bool
 
 	// which recent room's enemies killed to send next:
 	enemiesKilledRecent int
@@ -105,12 +111,15 @@ func (g *Game) trackPeers() {
 }
 
 func (g *Game) sendPackets() {
-	// don't send out any network updates until we're connected:
-	if g.local.Index() < 0 {
+	// don't send out any network updates until we're connected, nor ever when spectating; out of a group, a view of
+	// the local player still gets what would be sent (see send):
+	if g.spectating() || g.local.Index() < 0 && !g.spectatesSelf() {
 		return
 	}
-	// keep the join and the sector up to date (leave-sector while resetting):
-	g.tickNet(time.Now())
+	if g.local.Index() >= 0 {
+		// keep the join and the sector up to date (leave-sector while resetting):
+		g.tickNet(time.Now())
+	}
 	// don't send any state while the reset state machine is active:
 	if g.IsResetting() {
 		return
@@ -129,9 +138,19 @@ func (g *Game) sendPackets() {
 	st.frame, st.frameOK = g.monotonicFrameTime, true
 	// one packet to all players and one to the sector this frame, as far as they fit (see frameBatch):
 	g.batch = &frameBatch{}
+	// (deferred calls run last first: the views get the local player's packets once they all went out)
+	defer g.spectateSelfFlush()
 	defer g.flushBatch()
 	g.sendSfx()
 	g.trackPeers()
+	if g.spectatesSelf() {
+		// made here as well as by the views' sector upkeep (tickNet), which doesn't run out of a group:
+		g.spectateSelfPlayer()
+	}
+	if st.catchUp {
+		st.catchUp = false
+		g.spectateSelfCatchUp()
+	}
 	// the messages to all players, in one packet:
 	all := g.makeBroadcastMessage()
 	g.addLocationCompact(all)
@@ -176,10 +195,25 @@ func (g *Game) sendPackets() {
 	// the messages to the players in the same sector, in one packet; Link's sprites first, since they are the
 	// oldest:
 	sector := g.makeSectorMessage()
-	g.addLinkSprites(&sector.gameBroadcastMessage)
+	to := g.spriteSectorLocations()
+	if key := fmt.Sprint(to); key != st.spriteTargets {
+		// the players of a room just added to or taken off the targets need the sprites now, not on the next change:
+		st.spriteTargets, st.sprites = key, changeSender{}
+	}
+	if to != nil {
+		// Link's sprites go to both rooms or areas of a screen transition, so that the players in either see him
+		// scroll out or in:
+		sprites := g.makeSectorMessageTo(to...)
+		g.addLinkSprites(&sprites.gameBroadcastMessage)
+		g.sendIfAny(sprites)
+	} else {
+		g.addLinkSprites(&sector.gameBroadcastMessage)
+	}
 	if local.Module == 0x07 {
 		g.addRoom(&sector.gameBroadcastMessage)
 	}
+	// the whole OAM table, to the players watching and the local player's own views:
+	g.sendFullOAM()
 	if g.SyncEnemiesKilled {
 		g.addOnChange(&sector.gameBroadcastMessage, &st.enemiesKilled, enemiesKilledRefresh, g.SerializeEnemiesKilled)
 	}
@@ -199,22 +233,7 @@ func (g *Game) sendPackets() {
 
 	if g.monotonicFrameTime&15 == 0 {
 		// items and progress SRAM, where they changed:
-		ranges := [][2]uint16{
-			// items earned and progress made:
-			{0x340, 0x37B + 1}, {0x3C5, 0x3C9 + 1},
-		}
-		if g.isVTRandomizer() {
-			ranges = [][2]uint16{
-				// vanilla:
-				{0x340, 0x390 + 16 + 1}, {0x3C5, 0x3C9 + 1},
-				// randomizer specifics:
-				{0x3FF, 0x429 + 1}, {0x46e, 0x476 + 1 + 1},
-				// locations checked per dungeon (see dungeonLocationsChecked):
-				{0x4B0, 0x4CD + 1},
-				//{0x4E0, 0x4ED}, // chest-keys
-			}
-		}
-		g.sendSRAMChanges(&st.items, ranges, 1)
+		g.sendSRAMChanges(&st.items, g.itemSRAMRanges(), 1)
 	}
 
 	if g.monotonicFrameTime&31 == 8 {
@@ -232,6 +251,35 @@ func (g *Game) sendPackets() {
 		// overworld events; heart containers, overlays
 		g.sendSRAMChanges(&st.overworld, [][2]uint16{{0x280, 0x340}}, 1)
 	}
+}
+
+// itemSRAMRanges are the SRAM ranges of the items earned and progress made, which are sent where they change.
+func (g *Game) itemSRAMRanges() [][2]uint16 {
+	if g.isVTRandomizer() {
+		return [][2]uint16{
+			// vanilla:
+			{0x340, 0x390 + 16 + 1}, {0x3C5, 0x3C9 + 1},
+			// randomizer specifics:
+			{0x3FF, 0x429 + 1}, {0x46e, 0x476 + 1 + 1},
+			// locations checked per dungeon (see dungeonLocationsChecked):
+			{0x4B0, 0x4CD + 1},
+			//{0x4E0, 0x4ED}, // chest-keys
+		}
+	}
+	return [][2]uint16{
+		// items earned and progress made:
+		{0x340, 0x37B + 1}, {0x3C5, 0x3C9 + 1},
+	}
+}
+
+// spriteSectorLocations returns the locations of both rooms or areas while the local player is in a screen transition
+// between two sectors, else nil: the sprites then go to the local player's sector with the rest.
+func (g *Game) spriteSectorLocations() []uint32 {
+	local := g.local
+	if !local.isInScreenTransition() || broadcastSector(g.actualLocation) == broadcastSector(local.Location) {
+		return nil
+	}
+	return []uint32{local.Location, g.actualLocation}
 }
 
 // sendIfAny sends m if it has any message.
@@ -357,6 +405,13 @@ func (g *Game) addLinkSprites(m *gameBroadcastMessage) {
 		_, _ = h.Write([]byte{sp.index, sp.b[0], sp.b[1], sp.b[2], sp.b[3], sp.b[4]})
 		used[sp.pal] = true
 	}
+	for _, sp := range s.receipt {
+		_, _ = h.Write([]byte{0xFF, sp.index, sp.b[0], sp.b[1], sp.b[2], sp.b[3], sp.b[4]})
+		used[sp.pal] = true
+	}
+	if len(s.receipt) > 0 {
+		_, _ = h.Write(s.receiptTiles[:])
+	}
 	// receivers place the sprites with the offsets of the last location they received:
 	_, _ = h.Write([]byte{uint8(g.local.XOffs), uint8(g.local.XOffs >> 8), uint8(g.local.YOffs), uint8(g.local.YOffs >> 8)})
 	for _, t := range s.chrTiles {
@@ -387,6 +442,10 @@ func (g *Game) addLinkSprites(m *gameBroadcastMessage) {
 	_ = m.add(func(w io.Writer) error { return SerializeSpriteChrs(w, s.sprites, &s.chrTiles) })
 	_ = m.add(func(w io.Writer) error { return g.SerializeSpritePalettes(w, sendPalette) })
 	_ = m.add(func(w io.Writer) error { return SerializeSprites(w, s.sprites) })
+	// after the sprites, which clear what receivers have of these:
+	empty := s.receiptSent && len(s.receipt) == 0
+	_ = m.add(func(w io.Writer) error { return SerializeSpriteTiles(w, s.receipt, &s.receiptTiles, empty) })
+	s.receiptSent = len(s.receipt) > 0
 }
 
 func hash64(b []byte) uint64 {

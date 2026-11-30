@@ -299,11 +299,14 @@ func (g *Game) run() {
 				return
 			}
 
-			if g.LocalPlayer().Index() < 0 {
+			if !g.netJoined() {
 				break
 			}
 
 			g.sendEcho()
+			if g.spectating() {
+				break
+			}
 
 			g.sendRunTimingBeat()
 
@@ -320,8 +323,8 @@ func (g *Game) run() {
 
 // sendRunTimingBeat sends the run timing every slowbeat.
 func (g *Game) sendRunTimingBeat() {
-	// don't send any state (including run timer start/finish times) while resetting:
-	if g.IsResetting() {
+	// don't send any state (including run timer start/finish times) while resetting, or ever when spectating:
+	if g.IsResetting() || g.spectating() {
 		return
 	}
 	g.stateLock.Lock()
@@ -601,6 +604,7 @@ func (g *Game) readMainComplete(rsps []snes.Response) {
 			// $E0-EF:xxxx is SRAM, aka $70-7D:xxxx
 			if _, _, ok := g.isReadSRAM(rsp); ok {
 				g.readSpriteResponse(rsp)
+				g.readFullOAMResponse(rsp)
 				g.readLinkColorResponse(rsp)
 				g.readRunTimingResponse(rsp, readAt)
 				g.readRupeesResponse(rsp)
@@ -669,6 +673,12 @@ func (g *Game) readMainComplete(rsps []snes.Response) {
 			g.syncing = true
 		}
 
+		// the room or area the game is in, which during a screen transition is already the one being entered (alttpo's
+		// actual_location); the sprites go to both during the transition (see send.go):
+		if local.canSampleLocation() {
+			g.actualLocation = g.wramLocation()
+		}
+
 		// sample location the same way alttpo does (LocalGameState::fetch_basics): don't update it during screen
 		// transitions so that it stays on the room or area the player's screen is still showing:
 		if local.canSampleLocation() && !local.isInScreenTransition() {
@@ -693,12 +703,6 @@ func (g *Game) readMainComplete(rsps []snes.Response) {
 			}
 			local.OverworldArea, local.DungeonRoom = overworldArea, dungeonRoom
 
-			// TODO: fix this calculation to be compatible with alttpo
-			inDarkWorld := uint32(0)
-			if overworldArea&0x40 != 0 {
-				inDarkWorld = 1 << 17
-			}
-
 			dungeon := g.wramU16(0x040C)
 			if local.Dungeon != dungeon {
 				g.log.Printf(
@@ -709,14 +713,11 @@ func (g *Game) readMainComplete(rsps []snes.Response) {
 				g.shouldUpdatePlayersList = true
 			}
 			local.Dungeon = dungeon
+			// the entrance Link came in by, which sets the dungeon's graphics (alttpo's dungeon_entrance):
+			local.DungeonEntrance = g.wramU16(0x010E)
 
 			lastLocation := local.Location
-			local.Location = inDarkWorld | (uint32(inDungeon&1) << 16)
-			if inDungeon != 0 {
-				local.Location |= uint32(dungeonRoom)
-			} else {
-				local.Location |= uint32(overworldArea)
-			}
+			local.Location = locationOf(inDungeon, overworldArea, dungeonRoom)
 			if local.Location != lastLocation {
 				g.shouldUpdatePlayersList = true
 			}
@@ -739,6 +740,12 @@ func (g *Game) readMainComplete(rsps []snes.Response) {
 			// BG2 scroll offsets minus the screen shake offsets:
 			local.XOffs = int16(g.wramU16(0xE2)) - int16(g.wramU16(0x11A))
 			local.YOffs = int16(g.wramU16(0xE8)) - int16(g.wramU16(0x11C))
+			// BG1's the same way, and BG3's, which the game doesn't shake:
+			local.BG1XOffs = int16(g.wramU16(0xE0)) - int16(g.wramU16(0x11A))
+			local.BG1YOffs = int16(g.wramU16(0xE6)) - int16(g.wramU16(0x11C))
+			local.BG3XOffs = int16(g.wramU16(0xE4))
+			local.BG3YOffs = int16(g.wramU16(0xEA))
+			local.BGOffsValid = true
 		}
 
 		// copy $7EF000-4FF into `local.SRAM`:
@@ -911,4 +918,24 @@ func (g *Game) wramU8(addr uint32) uint8 {
 func (g *Game) wramU16(addr uint32) uint16 {
 	addr &= 0x01FFFF
 	return binary.LittleEndian.Uint16(g.wram[addr : addr+2])
+}
+
+// locationOf makes a location from the game's $1B (in the underworld), $8A (overworld area) and $A0 (room).
+func locationOf(inDungeon uint8, overworldArea, dungeonRoom uint16) uint32 {
+	// TODO: fix this calculation to be compatible with alttpo
+	location := uint32(inDungeon&1) << 16
+	if overworldArea&0x40 != 0 {
+		location |= 1 << 17
+	}
+	if inDungeon != 0 {
+		location |= uint32(dungeonRoom)
+	} else {
+		location |= uint32(overworldArea)
+	}
+	return location
+}
+
+// wramLocation returns the location the game's WRAM is in now.
+func (g *Game) wramLocation() uint32 {
+	return locationOf(g.wram[0x1B], g.wramU16(0x8A), g.wramU16(0xA0))
 }

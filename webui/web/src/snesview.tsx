@@ -121,6 +121,9 @@ Devices are auto-detected every 2 seconds for each driver."
                 >Select a SNES device:&nbsp;1️⃣</span>
             <span class="collapse-icon" onClick={() => set_collapsed(st => !st)}>{ collapsed ? "🔽": "🔼" }</span>
         </h5>
+        {vm.server?.spectator && <div class="hint" style="padding: 0.25em 0">
+            Not used while spectating: O2 doesn't read or write the SNES.
+        </div>}
         <div class="grid" style="grid-template-columns: max-content minmax(0, 1fr) max-content;">
             {
                 (vm.snes?.drivers || []).map(drv => (

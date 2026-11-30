@@ -19,17 +19,21 @@ type testClient struct {
 	Rd chan []byte
 	Wr chan []byte
 
-	password string
+	password  string
+	spectator bool
+	// down makes the client report it isn't connected to the server:
+	down bool
 }
 
 func (t *testClient) Password() string { return t.password }
+func (t *testClient) Spectator() bool  { return t.spectator }
 
 func (t *testClient) Group() []byte {
 	return []byte("test")
 }
 
 func (t *testClient) IsConnected() bool {
-	return true
+	return !t.down
 }
 
 func (t *testClient) Write() chan<- []byte {
@@ -46,6 +50,10 @@ type testServer struct {
 
 	// hub routes packets between the clients like o2-server (protocol 0x05):
 	hub *protocol05.Hub
+
+	// onRequest and onDeliver, if set, see every packet a client sends and every packet the hub sends a client:
+	onRequest func(from int, pkt []byte)
+	onDeliver func(from, to int, pkt []byte)
 }
 
 func (s *testServer) AdvanceTime(duration time.Duration) {
@@ -63,7 +71,13 @@ func (s *testServer) HandleMessageFromClient(t testing.TB, i int, b []byte) (err
 	if s.hub == nil {
 		s.hub = protocol05.NewHub(s.now)
 	}
+	if s.onRequest != nil {
+		s.onRequest(i, b)
+	}
 	for _, d := range s.hub.Handle(i, b) {
+		if s.onDeliver != nil {
+			s.onDeliver(i, d.To, d.Pkt)
+		}
 		if d.To >= len(s.Clients) {
 			// a client the test took away:
 			continue

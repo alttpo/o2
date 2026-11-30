@@ -919,6 +919,21 @@ revealed and anything else gets the game's usual random prize.
   the local player already removed reveals nothing.
 - **Settings.** The map16 and manipulable object settings: "Overworld (Local)" / "Underworld (Local)" in both.
 
+## Location: BG1 and BG3 scroll offsets
+
+Game protocol v2's location message (0x01) ends with BG1's scroll offsets (`$E0 - $011A`, `$E6 - $011C`, as BG2's are
+`$E2 - $011A`, `$E8 - $011C`) and BG3's (`$E4`, `$EA`), u16 each; location changes (0x02) carry them in mask bits
+`$10`-`$80`, after the first four. Clients that don't know them skip them by the message's length and read only the
+first four mask bits, so either side may be older. o2's spectator views draw BG1 with them.
+
+## Item receipt sprites (0x25)
+
+`MsgSpriteTiles` follows `MsgSprites` in the same packet while Link holds up an item or one rises from a chest he
+opened (ancilla `$22`): `u8 count`, the sprites as in `MsgSprites` (drawn in front of them), `u8 rows`, then per row
+`u8 chr, u8 n` and n 4bpp tiles of 32 bytes for chrs `[chr, chr+n)`: chrs `$24-$25` and `$34-$35`, which the NMI
+uploads from `$7EBD40` every frame. Sent once more with no sprites when the item is gone; each `MsgSprites` also drops
+what a receiver had. alttpo and o2's spectator views draw them; o2 players don't draw them in game.
+
 ## Drawing remote players
 
 alttpo now shows and hides remote players with the same rules as o2 (`can_draw_remote_players` and the checks in

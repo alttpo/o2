@@ -85,7 +85,7 @@ type Room struct {
 // drawRoom is a room to draw into the map.
 type drawRoom struct {
 	room *Room
-	gfx  *roomGfx
+	gfx  *Scene
 }
 
 // hasEdgeExitTo reports whether the room has a doorway, walkway or bombable crack on its edge into room to.
@@ -328,7 +328,7 @@ func Generate(rom []byte, opts Options) (m *Map, err error) {
 				m.Rooms[v.room] = r
 				logf("  room $%03x from $%03x by %s\n", v.room, v.from, v.via.Kind)
 
-				draws <- drawRoom{room: r, gfx: e.readRoomGfx()}
+				draws <- drawRoom{room: r, gfx: e.readRoomScene()}
 
 				// push in reverse so the first exit found is visited first:
 				for i := len(r.Exits) - 1; i >= 0; i-- {

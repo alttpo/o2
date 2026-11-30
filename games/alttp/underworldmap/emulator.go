@@ -34,6 +34,15 @@ type emu struct {
 	pcLoadEntrance uint32
 	pcLoadRoom     uint32
 	pcLoadArea     uint32
+	// pcLoadSpecialArea enters the special area of the room in $A0 ($0180..) from the area loaded, as the
+	// overworld's special area trigger does (see loadSpecialArea):
+	pcLoadSpecialArea uint32
+	// pcLoadSpriteSheets loads the sprite graphics sheets InitializeTilesets loads (that the patch skips) for the
+	// room loaded, and pcRunSprites runs the sprites for a frame (see readRoomObjects):
+	pcLoadSpriteSheets uint32
+	pcRunSprites       uint32
+	// pcOperateShutters runs OperateShutterDoors once (see readShutters):
+	pcOperateShutters uint32
 	// pcPeekEntrance runs only LoadUnderworldEntrance, to find the room an entrance starts in; 0 if the ROM doesn't
 	// call it where the vanilla game does:
 	pcPeekEntrance uint32
@@ -58,6 +67,16 @@ type emu struct {
 	snapWRAM [0x20000]byte
 	snapSRAM [0x10000]byte
 	snapPPU  emulator.PPU
+
+	// onRestore, if set, changes WRAM after restore puts it back, e.g. to give the game a player's save data:
+	onRestore func(wram []byte)
+
+	// overlayUpload is BG1's tilemap (64x64) as the last area load uploaded an overlay to it, or nil, and
+	// watchOverlay whether an area is loading (see captureOverlayUpload):
+	overlayUpload []uint16
+	watchOverlay  bool
+	// palSet are the area palette selectors the area load being watched wrote (see Scene.PalKept):
+	palSet uint8
 }
 
 func newEmu(rom []byte, a *romAddresses) (e *emu, err error) {
@@ -193,6 +212,9 @@ func (e *emu) emitRoutines() (err error) {
 	a.SEP(0x30)
 	a.JSL(r.loadDefaultTileTypes)
 	a.JSL(r.introInitializeDefaultGFX)
+	// the WRAM graphics the crystal pegs' tiles are copied from (see Scene.Pegs):
+	a.JSR_abs(uint16(r.loadAuxiliaryWRAMGraphics))
+	a.SEP(0x30)
 	// a new save file, which also sets the DMA source addresses the NMI updates use:
 	a.REP(0x10)
 	a.LDX_imm16_w(0)
@@ -257,6 +279,26 @@ func (e *emu) emitRoutines() (err error) {
 	a.BEQ("loadAreaNext")
 	a.BRA("updateVRAM")
 
+	// enter the special area of the room in $A0 from the area loaded: module $0B from submodule $18, a frame at a
+	// time with the NMI's updates (the graphics it uploads over several frames), until the module is back at
+	// submodule $00:
+	e.pcLoadSpecialArea = a.Label("loadSpecialArea")
+	a.SEP(0x30)
+	a.LDA_imm8_b(0x0B)
+	a.STA_dp(0x10)
+	a.LDA_imm8_b(0x18)
+	a.STA_dp(0x11)
+	a.STZ_dp(0xB0)
+	a.Label("loadSpecialAreaNext")
+	a.JSL(r.runModule)
+	a.SEP(0x30)
+	a.JSR_abs(uint16(r.prepareOAMForTransfer))
+	a.JSR_abs(uint16(r.doNMIUpdates))
+	a.SEP(0x30)
+	a.LDA_dp(0x11)
+	a.BNE("loadSpecialAreaNext")
+	a.BRA("updateVRAM")
+
 	// load and draw the room in $A0 with the graphics state of the entrance loaded before:
 	e.pcLoadRoom = a.Label("loadRoom")
 	a.SEP(0x30)
@@ -269,6 +311,32 @@ func (e *emu) emitRoutines() (err error) {
 	a.STZ_abs(0x0710)
 	a.JSR_abs(uint16(r.prepareOAMForTransfer))
 	a.JSR_abs(uint16(r.doNMIUpdates))
+	a.STP()
+
+	// the sprite sheets of InitializeTilesets, which its patch jumps over: the routine from its PHB : PHK : PLB on,
+	// with the 5 bytes the patch replaced (LDA #$80 : STA VMAIN), to its end (PLB : RTL), and BG sheets after them:
+	e.pcLoadSpriteSheets = a.Label("loadSpriteSheets")
+	a.SEP(0x30)
+	// JSL (4 bytes) and STP (1), then the stub it calls, which returns with InitializeTilesets' RTL:
+	a.JSL(a.PC() + 5)
+	a.STP()
+	a.PHB()
+	a.PHK()
+	a.PLB()
+	a.LDA_imm8_b(0x80)
+	a.STA_abs(0x2115)
+	a.JMP_abs_imm16_w(uint16(r.initializeTilesetsSprites + 5))
+
+	// one frame of the sprites:
+	e.pcRunSprites = a.Label("runSprites")
+	a.SEP(0x30)
+	a.JSL(r.handleAllSprites)
+	a.STP()
+
+	// one step of the shutters:
+	e.pcOperateShutters = a.Label("operateShutters")
+	a.SEP(0x30)
+	a.JSL(r.operateShutterDoors)
 	a.STP()
 
 	// return from a cached Decompress as it does: with 8-bit X and Y, Y the low byte of the size of the output, X
@@ -330,6 +398,9 @@ func (e *emu) restore() {
 	e.sys.WRAM = e.snapWRAM
 	e.sys.SRAM = e.snapSRAM
 	*e.ppu = e.snapPPU
+	if e.onRestore != nil {
+		e.onRestore(e.sys.WRAM[:])
+	}
 }
 
 // loadEntrance enters the underworld through entrance id and returns the room it starts in.

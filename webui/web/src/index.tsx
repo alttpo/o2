@@ -11,6 +11,7 @@ import GameView from "./gameview";
 import DebugApp from "./games/alttp/debugview";
 import {CommandHandler, ConnectionLost, sessionIds, sessionViewModel, useConnection} from "./connection";
 import {useState} from "preact/hooks";
+import {SpectateSection, viewColors, ViewState} from "./games/alttp/spectate";
 
 const ReactHint = ReactHintFactory({Component, createElement: h, createRef: createRef})
 
@@ -50,7 +51,7 @@ function playerLabel(vm: ViewModel, id: string): string {
 }
 
 // PlayerPage is the page of one local player: their SNES, the server, the ROM and the game.
-function PlayerPage({ch, vm}: TopLevelProps) {
+function PlayerPage({ch, vm, highlight}: TopLevelProps & { highlight?: Map<string, string> }) {
     // two sections per row, which shrink instead of being widened by their controls:
     const halfStyle = "flex: 0 0 50%; box-sizing: border-box; min-width: 0";
     const {snesGo, serverGo, romGo, romStatus, patchGo, patchError} = goStatus(vm);
@@ -96,7 +97,7 @@ function PlayerPage({ch, vm}: TopLevelProps) {
 
             {vm.game?.isCreated && (
                 <div class="content flex-1">
-                    <GameView ch={ch} vm={vm}/>
+                    <GameView ch={ch} vm={vm} highlight={highlight}/>
                 </div>
             )}
         </div>
@@ -187,6 +188,10 @@ const App = () => {
     const pvm = sessionViewModel(vm, selected);
     const pch = ch.forSession(selected);
 
+    // the page's Spectate views, for the map to ring their players in the views' colours:
+    const [spectated, setSpectated] = useState<ViewState[]>([]);
+    const highlight = new Map(spectated.map(v => [v.player, viewColors[v.id]]));
+
     return (
         <Fragment>
             <div id="main-wrapper" ref={mainWrapper} class={lost ? "disabled" : ""}>
@@ -200,7 +205,10 @@ const App = () => {
                 <section class="squeeze">
                     <PlayerTabs ch={ch} vm={vm} ids={ids} selected={selected} select={select}/>
                     {/* the player's views keep their own state, so each player gets theirs: */}
-                    <PlayerPage key={selected} ch={pch} vm={pvm}/>
+                    <PlayerPage key={selected} ch={pch} vm={pvm} highlight={highlight}/>
+                    {/* the views of the players are the page's, below the selected player's map, not a player tab's:
+                        each view's socket is opened once whichever tab is selected */}
+                    <SpectateSection vm={vm} ids={ids} onViews={setSpectated}/>
                 </section>
                 <ReactHint autoPosition events/>
                 {/* tooltips with a link in them, which stay open while the mouse is over them so it can be clicked: */}

@@ -25,7 +25,7 @@ function timingTitle(p: any): string {
     return lines.join("\n");
 }
 
-export function GameViewALTTP({ch, vm}: GameViewProps) {
+export function GameViewALTTP({ch, vm, highlight}: GameViewProps) {
     const game = vm.game as GameALTTPViewModel;
     // the point of an underworld room picked on the map in debug mode, for the Warp section:
     const [warpTarget, setWarpTarget] = useState<WarpTarget | null>(null);
@@ -221,6 +221,25 @@ export function GameViewALTTP({ch, vm}: GameViewProps) {
         setplayerColor(bgr);
         sendGameCommand("setField", {"playerColor": bgr});
     };
+
+    if (vm.server?.spectator) {
+        // a spectator plays no game of its own: no player's controls, only the updates and the map (the page shows
+        // the views of the players below):
+        return <div style="display: grid; min-width: 30em; width: 100%; grid-row-gap: 0.5em">
+            <div>
+                <div>updates:</div>
+                <div ref={historyTextarea}
+                     class="notification-history"
+                     style={historyHeight ? `height: ${historyHeight}px` : ""}>
+                    {notifHistory.map((h, index) => (<Fragment key={index}>
+                        <span><span style="font-family: monospace; font-size: 0.8rem">{h.t}</span>&nbsp;&ndash;&nbsp;{h.m}</span>
+                    </Fragment>))}
+                </div>
+            </div>
+            <WorldMap vm={vm} debug={false} target={null} setTarget={setWarpTarget} warp={() => {}}
+                      highlight={highlight}/>
+        </div>;
+    }
 
     return <div style="display: grid; min-width: 30em; width: 100%; grid-column-gap: 1.0em; grid-row-gap: 0.25em; grid-template-columns: minmax(24em, 2fr) 3fr;">
         <div style="grid-column: 1 / auto; display: grid; grid-template-columns: 1fr max-content max-content; grid-column-gap: 0.5em; align-items: center;">
@@ -549,7 +568,8 @@ export function GameViewALTTP({ch, vm}: GameViewProps) {
             <WorldMap vm={vm} debug={!!game.debugMode} target={warpTarget} setTarget={setWarpTarget}
                       warp={t => {
                           if (game.debugMode) ch.command("game", "debug", {ops: [warpOp(t)]});
-                      }}/>
+                      }}
+                      highlight={highlight}/>
         </div>
     </div>;
 }

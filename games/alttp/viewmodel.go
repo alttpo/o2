@@ -2,6 +2,7 @@ package alttp
 
 import (
 	"fmt"
+	"o2/games/alttp/spectate"
 	"o2/interfaces"
 	"o2/util"
 	"slices"
@@ -84,7 +85,9 @@ func (g *Game) PushNotification(notification string) {
 }
 
 type PlayerViewModel struct {
-	Index int    `json:"index"`
+	Index int `json:"index"`
+	// Local is set for this client's own player:
+	Local bool   `json:"local,omitempty"`
 	Team  int    `json:"team"`
 	Name  string `json:"name"`
 	Color uint16 `json:"color"`
@@ -282,6 +285,7 @@ func (g *Game) updatePlayersList() {
 
 		playerViewModels = append(playerViewModels, &PlayerViewModel{
 			Index: p.Index(),
+			Local: p == g.local,
 			Team:  int(p.Team),
 			Name:  name,
 			Color: p.PlayerColor,
@@ -316,6 +320,8 @@ func (g *Game) updatePlayersList() {
 
 	// send the players list:
 	g.viewModels.NotifyView("game/players", playerViewModels)
+	// the local player out of a group, which the players list leaves out, for the Spectate views:
+	g.viewModels.NotifyView("game/self", g.selfViewModel())
 	warning := ""
 	if costsDiffer {
 		warning = "players run with different patched ROMs or gates, so their frames don't cost the same"
@@ -371,6 +377,8 @@ func (g *Game) CommandFor(command string) (interfaces.Command, error) {
 		return &debugCmd{g}, nil
 	case "debugGfx":
 		return &debugGfxCmd{g}, nil
+	case "spectate":
+		return &spectateCmd{g}, nil
 	default:
 		return nil, fmt.Errorf("no handler for command=%s", command)
 	}
@@ -627,4 +635,36 @@ func (g *Game) notifyPositions(now time.Time) {
 	g.positionsSent = positions
 	g.positionsSentTime = now
 	g.viewModels.NotifyView("game/positions", positions)
+}
+
+// spectateCmd gives the web server the spectator's views: Execute(**spectate.Hub).
+type spectateCmd struct{ g *Game }
+
+func (c *spectateCmd) CreateArgs() interfaces.CommandArgs { return nil }
+
+func (c *spectateCmd) Execute(args interfaces.CommandArgs) error {
+	h, ok := args.(**spectate.Hub)
+	if !ok {
+		return fmt.Errorf("spectate: want a **spectate.Hub")
+	}
+	*h = c.g.SpectateHub()
+	return nil
+}
+
+// selfViewModel returns the local player for the Spectate views while it isn't in a group (the players list has it
+// once it is), or nil.
+func (g *Game) selfViewModel() *PlayerViewModel {
+	p := g.local
+	if p.Index() >= 0 || !g.canSpectateSelf() {
+		return nil
+	}
+	vm := &PlayerViewModel{Index: -1, Local: true, Team: int(p.Team), Name: p.Name(), Color: p.PlayerColor,
+		Location: int(p.Location), Overworld: "N/A", Underworld: "N/A", DungeonName: "N/A"}
+	if n, ok := overworldNames[p.OverworldArea]; ok {
+		vm.Overworld = n
+	}
+	if n, ok := underworldNames[p.DungeonRoom]; ok {
+		vm.Underworld = n
+	}
+	return vm
 }

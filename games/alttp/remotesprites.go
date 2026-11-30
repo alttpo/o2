@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"math/bits"
 	"o2/client/protocol05"
 	"o2/snes"
 	"sort"
@@ -76,7 +75,7 @@ const (
 	// frames left to draw the table, counted down every frame:
 	rtTTL = 0
 	// frames left to capture the local player's sparkles and dust for o2 to send (see emitCaptureExtras), counted down
-	// every frame; o2 keeps it up while any remote player is in the same location:
+	// every frame; o2 keeps it up while the local player is in game:
 	rtCaptureTTL = 1
 	// $1B (1 = underworld) and $A0 (underworld room) or $8A (overworld area) the table is for:
 	rtIndoors = 2
@@ -582,12 +581,21 @@ type remoteSprite struct {
 type remoteSprites struct {
 	list     []remoteSprite
 	received time.Time
+	// tiled is the player's sprites that carry their own tiles (MsgSpriteTiles: the item they hold up or that rises
+	// from a chest), in OAM order, and tiles those tiles by chr $00..$3F; cleared by each MsgSprites, which comes before:
+	tiled []remoteSprite
+	tiles [0x40][]byte
 	// the player's scroll offsets when the list arrived. Senders send their location (with the offsets) before their
 	// sprites in the same frame, so these are the offsets the sprites were drawn with; the player's latest offsets
 	// can be a frame ahead or behind, which shifts the sprites by however far the screen scrolled meanwhile:
 	xoffs, yoffs int16
-	// the tiles of the player's facts its chrs $00..$1F show (MsgSpriteChrs):
-	chrs [0x20]remoteChr
+	// the tiles of the player's facts its chrs $00..$3F show (MsgSpriteChrs): Link's ($00..$1F, fact 0x00) and the
+	// follower's ($20..$3F, fact 0x01). Players draw only Link's (remoteChrTile); a spectator draws both:
+	chrs [0x40]remoteChr
+	// the player's own sprite palettes (CGRAM $180..$1FF, tunic colour included) from MsgSpritePalettes, those in
+	// palMask received; players draw remote players with their own palettes, a spectator with these:
+	palettes [8][16]uint16
+	palMask  uint8
 }
 
 // remoteChr is a remote player's chr bound to a tile of one of its facts.
@@ -604,7 +612,7 @@ func (g *Game) DeserializeSpriteChrs(p *Player, r io.Reader) (err error) {
 		return
 	}
 	s := &p.Sprites
-	s.chrs = [0x20]remoteChr{}
+	s.chrs = [0x40]remoteChr{}
 	for i := 0; i < int(n); i++ {
 		var e [5]byte
 		if _, err = io.ReadFull(r, e[:]); err != nil {
@@ -620,13 +628,28 @@ func (g *Game) DeserializeSpriteChrs(p *Player, r io.Reader) (err error) {
 	return
 }
 
-// DeserializeSpritePalettes reads MsgSpritePalettes; o2 draws remote players with its own palettes.
+// DeserializeSpritePalettes reads MsgSpritePalettes into p.Sprites. Players draw remote players with their own
+// palettes; the spectator draws them with these (see spectate.go).
 func (g *Game) DeserializeSpritePalettes(p *Player, r io.Reader) (err error) {
 	var mask uint8
 	if mask, err = readU8(r); err != nil {
 		return
 	}
-	return discard(r, bits.OnesCount8(mask)*32)
+	s := &p.Sprites
+	for k := 0; k < 8; k++ {
+		if mask&(1<<k) == 0 {
+			continue
+		}
+		var b [32]byte
+		if _, err = io.ReadFull(r, b[:]); err != nil {
+			return fmt.Errorf("error deserializing sprite palettes: %w", err)
+		}
+		for c := range s.palettes[k] {
+			s.palettes[k][c] = uint16(b[c*2]) | uint16(b[c*2+1])<<8
+		}
+		s.palMask |= 1 << k
+	}
+	return
 }
 
 // remoteChrTile returns the tile o2 draws a remote player's chr with: a LinkGraphics tile, or one of the local
@@ -655,6 +678,48 @@ func (g *Game) remoteChrTile(s *remoteSprites, chr uint16) uint16 {
 }
 
 // DeserializeSprites reads MsgSprites into p.Sprites.
+// DeserializeSpriteTiles reads MsgSpriteTiles (see sprites.go): the player's sprites that carry their own tiles,
+// which replace those it had. Players don't draw them (their in-game drawing has no VRAM for them); a spectator does.
+func (g *Game) DeserializeSpriteTiles(p *Player, r io.Reader) (err error) {
+	var n uint8
+	if n, err = readU8(r); err != nil {
+		return
+	}
+	s := &p.Sprites
+	s.tiled = s.tiled[:0]
+	for i := 0; i < int(n); i++ {
+		var e [5]byte
+		if _, err = io.ReadFull(r, e[:]); err != nil {
+			return fmt.Errorf("error deserializing sprite tiles: %w", err)
+		}
+		sp := remoteSprite{index: uint8(i)}
+		copy(sp.b[:], e[:])
+		sp.b[4] &= 3
+		sp.size = (sp.b[4] >> 1) & 1
+		s.tiled = append(s.tiled, sp)
+	}
+	var rows uint8
+	if rows, err = readU8(r); err != nil {
+		return fmt.Errorf("error deserializing sprite tiles: %w", err)
+	}
+	for i := 0; i < int(rows); i++ {
+		var h [2]byte
+		if _, err = io.ReadFull(r, h[:]); err != nil {
+			return fmt.Errorf("error deserializing sprite tiles: %w", err)
+		}
+		for k := 0; k < int(h[1]); k++ {
+			t := make([]byte, 32)
+			if _, err = io.ReadFull(r, t); err != nil {
+				return fmt.Errorf("error deserializing sprite tiles: %w", err)
+			}
+			if c := int(h[0]) + k; c < len(s.tiles) {
+				s.tiles[c] = t
+			}
+		}
+	}
+	return
+}
+
 func (g *Game) DeserializeSprites(p *Player, r io.Reader) (err error) {
 	var length uint8
 	if length, err = readU8(r); err != nil {
@@ -663,6 +728,7 @@ func (g *Game) DeserializeSprites(p *Player, r io.Reader) (err error) {
 
 	s := &p.Sprites
 	s.list = s.list[:0]
+	s.tiled = s.tiled[:0]
 	s.received = time.Now()
 	s.xoffs, s.yoffs = p.XOffs, p.YOffs
 
@@ -915,22 +981,35 @@ type remoteFact struct {
 }
 
 // remoteLinkFact returns a remote player's Link graphics fact, and starts downloading it if o2 doesn't have it yet.
-func (g *Game) remoteLinkFact(p *Player, now time.Time) (fact remoteFact) {
+func (g *Game) remoteLinkFact(p *Player, now time.Time) remoteFact {
+	return g.remotePlayerFact(p, factLinkGraphics, now)
+}
+
+// remoteFollowerFact returns a remote player's follower graphics fact (see followerfact.go), and starts downloading it
+// if o2 doesn't have it yet.
+func (g *Game) remoteFollowerFact(p *Player, now time.Time) remoteFact {
+	return g.remotePlayerFact(p, factFollowerGraphics, now)
+}
+
+// remotePlayerFact returns a remote player's fact: the local copy built from the ROM if the hashes match, else the
+// downloaded one, starting the download if it hasn't been.
+func (g *Game) remotePlayerFact(p *Player, factNum uint8, now time.Time) (fact remoteFact) {
 	f := &g.facts
 	f.init()
-	e, listed := f.lists[p.Index()][factLinkGraphics]
+	e, listed := f.lists[p.Index()][factNum]
 	if !listed {
 		// asks for the fact-list:
-		g.factData(p.Index(), factLinkGraphics, now)
+		g.factData(p.Index(), factNum, now)
 		return
 	}
 	fact.hash = e.Hash
-	if h, ok := g.localFactHash(factLinkGraphics); ok && h == e.Hash {
+	g.buildLocalFacts()
+	if h, ok := g.localFactHash(factNum); ok && h == e.Hash {
 		fact.same = true
-		fact.data = f.local[factLinkGraphics].data
+		fact.data = f.local[factNum].data
 		return
 	}
-	fact.data, _ = g.factData(p.Index(), factLinkGraphics, now)
+	fact.data, _ = g.factData(p.Index(), factNum, now)
 	return
 }
 
@@ -1103,8 +1182,8 @@ func (g *Game) remoteBodyOK() bool {
 }
 
 // buildRemoteSpritesTable makes the remote sprites table for the local player's current location, with both TTLs 0.
-// draw reports whether there is anything to draw; capture whether any remote player is in the same location (and
-// would see the local player's sparkles and dust).
+// draw reports whether there is anything to draw; capture whether the local player is in game, and so whether to
+// capture their sparkles and dust for the players and spectators in the same location.
 func (g *Game) buildRemoteSpritesTable(now time.Time) (t [remoteTableSize]byte, draw, capture bool) {
 	// every table, even one with nothing to draw, says when drawing it is late: the patch's first time check reads it
 	// to decide whether to capture and scan at all:
@@ -1116,6 +1195,10 @@ func (g *Game) buildRemoteSpritesTable(now time.Time) (t [remoteTableSize]byte, 
 	if local == nil || !local.IsInGame() || (local.isBadTimeToDraw() && !(local.Module == 0x0E && local.SubModule == 0x07)) {
 		return
 	}
+
+	// the local player's sparkles, dust, projectiles and carried objects are captured and sent (see emitCaptureExtras)
+	// whether or not another player is here, as spectators, whom players don't know of, draw them too:
+	capture = true
 
 	remotes := append([]*Player(nil), g.RemotePlayers()...)
 	sort.Slice(remotes, func(i, j int) bool { return remotes[i].Index() < remotes[j].Index() })
@@ -1131,15 +1214,16 @@ func (g *Game) buildRemoteSpritesTable(now time.Time) (t [remoteTableSize]byte, 
 			continue
 		}
 		// a player scrolling to another room or area, or warping to the other world (the game switches their area on
-		// the first frame of the warp, Module09_MirrorWarp), is leaving it; their reported location only changes once
-		// that finishes (canSampleLocation):
+		// the first frame of the warp, Module09_MirrorWarp), reports the location being left until that finishes
+		// (canSampleLocation), but sends their sprites to both (spriteSectorLocations): they're drawn in either while
+		// their sprites are fresh, which they only are if they came for a sector we're in (handleNetMessage):
 		if p.isInScreenTransition() {
+			if now.Sub(p.Sprites.received) >= remoteSpritesStale {
+				continue
+			}
+		} else if !locationsEqual(local.Location, p.Location) {
 			continue
 		}
-		if !locationsEqual(local.Location, p.Location) {
-			continue
-		}
-		capture = true
 		if !g.SyncSprites || len(players) >= remoteBlobMax {
 			continue
 		}
@@ -1376,8 +1460,9 @@ func (g *Game) writeRemoteSprites(now time.Time) {
 // per area and the same for everyone in that area. Receivers draw them from their own VRAM.
 //
 // The scan of the OAM buffer only runs on frames where one of those ancillae, a carried (state $0A) or thrown
-// scenery ($EC) sprite, or thrown object debris (garnish $16) exists, and while o2 keeps rtCaptureTTL up because a
-// remote player is in the same location. Matching chrs from other sprites on screen at the same time are captured too,
+// scenery ($EC) sprite, or thrown object debris (garnish $16) exists, and while o2 keeps rtCaptureTTL up, which it
+// does while the local player is in game: remote players in the same location draw them, and so do spectators,
+// whom players aren't told of. Matching chrs from other sprites on screen at the same time are captured too,
 // but o2 leaves out enemy deaths: enemies are synced by alttpo and every player draws their deaths already, so the
 // chrs of the death poof, explosion and poof (enemyDeathChrs) are not sent within about 24 pixels of an enemy in
 // sprite state $02, $04 or $06 (see nearDyingEnemy). The trampoline lists those enemies' screen positions with the
@@ -1461,6 +1546,28 @@ var captureSparkleChrs = []uint16{0x80, 0x83, 0xB7}
 
 // ancillaSparkle is that sparkle ancilla:
 const ancillaSparkle = uint8(0x3C)
+
+// captureReceipt is the bit of the capture tables for the item Link holds up or that rises from a chest (ancilla $22,
+// Ancilla_ReceiveItem_Draw): chrs $24-$25 and $34-$35, which NMI_DoUpdates uploads every frame from $7EBD40, where
+// the game decodes the item's graphics. o2 sends them with those tiles in MsgSpriteTiles (see sprites.go):
+const captureReceipt = 0x08
+
+// receiptChrs are those chrs, and receiptTilesWRAM where their tiles are ($24-$25, then $34-$35):
+var receiptChrs = []uint16{0x24, 0x25, 0x34, 0x35}
+
+const (
+	receiptTilesWRAM = 0xBD40
+	receiptTilesSize = 0x80
+)
+
+func isReceiptChr(chr uint16) bool {
+	for _, c := range receiptChrs {
+		if chr == c {
+			return true
+		}
+	}
+	return false
+}
 
 // capturePrizeAncillae are the ancillae of a dungeon's prize: falling and sitting ($29), held up ($22) and rising
 // ($3E). Link holds up the items he receives with $22, and can't charge his sword then.

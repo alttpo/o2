@@ -19,6 +19,7 @@ interface BandwidthState {
     sectorPackets: number;
     wire: number;
     rows: BandwidthRow[] | null;
+    spectatorRefused?: number;
 }
 
 // Bandwidth shows what o2 sends, per message type. Wire bytes include each message's share of its packet's envelope
@@ -33,6 +34,7 @@ function Bandwidth({bw}: { bw?: BandwidthState }) {
                     <div>
                         {bw.packets.toFixed(1)} packets/s ({bw.sectorPackets.toFixed(1)} to the sector), {kib(bw.wire)} KiB/s
                     </div>
+                    {!!bw.spectatorRefused && <div>spectator: refused {bw.spectatorRefused}</div>}
                     <table class="dbg-bandwidth">
                         <thead>
                         <tr>

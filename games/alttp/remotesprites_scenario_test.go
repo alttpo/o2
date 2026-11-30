@@ -23,7 +23,13 @@ const (
 // y=$58) on its screen with head and body sprites from LinkGraphics $8400/$8600 (head) and $9000/$9200 (body).
 func newRSScenario(t *testing.T) *skScenario {
 	t.Helper()
-	h := newSKScenario(t, 2)
+	return newRSScenarioN(t, 2)
+}
+
+// newRSScenarioN is newRSScenario with n players: g2 is the remote player and every other is a viewer like g1.
+func newRSScenarioN(t *testing.T, n int) *skScenario {
+	t.Helper()
+	h := newSKScenario(t, n)
 	for i := range h.gs {
 		h.inRoom(i, rsRoom)
 		e := h.gs[i].e
@@ -31,7 +37,11 @@ func newRSScenario(t *testing.T) *skScenario {
 	}
 	// g2's world coordinates and scroll; g1's screen is scrolled by (+$10, +$08):
 	h.setScroll(1, 0x1050, 0x0250, 0x1000, 0x0200)
-	h.setScroll(0, 0x1070, 0x0270, 0x1010, 0x0208)
+	for i := range h.gs {
+		if i != 1 {
+			h.setScroll(i, 0x1070, 0x0270, 0x1010, 0x0208)
+		}
+	}
 
 	// g2's Link: OAM entries start at index $64:
 	e := h.gs[1].e
@@ -52,12 +62,16 @@ func newRSScenario(t *testing.T) *skScenario {
 		binary.LittleEndian.PutUint16(e.WRAM[0x0ACC+k*2:], v)
 	}
 
-	// g1's game clears the OAM buffer every frame (ClearOAMBuffer); the test module draws nothing:
-	g1 := h.gs[0]
-	g1.beforeEmulate = func() {
-		for i := 0; i < 0x80; i++ {
-			copy(g1.e.WRAM[0x0800+i*4:], []byte{0, 0xF0, 0, 0})
-			g1.e.WRAM[0x0A20+i] = 0
+	// the viewers' games clear the OAM buffer every frame (ClearOAMBuffer); the test module draws nothing:
+	for i, v := range h.gs {
+		if i == 1 {
+			continue
+		}
+		v.beforeEmulate = func() {
+			for i := 0; i < 0x80; i++ {
+				copy(v.e.WRAM[0x0800+i*4:], []byte{0, 0xF0, 0, 0})
+				v.e.WRAM[0x0A20+i] = 0
+			}
 		}
 	}
 	return h
@@ -689,12 +703,12 @@ func TestRemoteSpritesScenario_SendsSparklesAndDust(t *testing.T) {
 		t.Errorf("captured after the ancilla is gone: %+v", extras)
 	}
 
-	// nobody else in the room: not captured:
-	e.WRAM[0x0C4A+3] = 0x3C
+	// nobody else in the room: captured all the same, for the spectators watching, whom players aren't told of:
+	e.WRAM[0x0C4A+3] = 0x1E
 	h.inRoom(0, rsOtherRoom)
 	h.frames(8)
-	if n := e.SRAM[(linkOAMCopyAddr+linkOAMCopyExtras)&0x7FFF]; n != 0 {
-		t.Errorf("captured %d bytes with nobody in the room", n)
+	if n := e.SRAM[(linkOAMCopyAddr+linkOAMCopyExtras)&0x7FFF]; n != 2*linkOAMExtraSize {
+		t.Errorf("captured %d bytes with nobody in the room; want the 2 dust sprites", n)
 	}
 }
 
@@ -1234,8 +1248,8 @@ func TestRemoteSpritesScenario_NoSpritesNoBlob(t *testing.T) {
 	}
 }
 
-// A remote player that leaves the room or area is not drawn, even though their reported location only changes once
-// their screen transition or warp finishes.
+// A remote player leaving the room or area by a screen transition or warp is drawn through it while their sprites keep
+// arriving (they send them to both rooms or areas, see spriteSectorLocations), and not once they stop.
 func TestRemoteSpritesScenario_RemoteLeaving(t *testing.T) {
 	for _, tc := range []struct {
 		name              string
@@ -1266,7 +1280,12 @@ func TestRemoteSpritesScenario_RemoteLeaving(t *testing.T) {
 			if !locationsEqual(p.Location, h.gs[0].g.local.Location) {
 				t.Fatalf("the remote's reported location should still be the same: $%06x", p.Location)
 			}
-			h.expectOAMUnused("leaving", 0, 0x7F)
+			h.expectOAM("leaving", 0, 0x7D, [4]byte{0x40, 0x58, 0x20, 0x6E}, 0x02)
+			// once their sprites stop arriving, they're gone:
+			h.gs[0].g.players[1].Sprites.received = time.Now().Add(-remoteSpritesStale)
+			if _, draw, _ := h.gs[0].g.buildRemoteSpritesTable(time.Now()); draw {
+				t.Errorf("drawn in transition without recent sprites")
+			}
 		})
 	}
 

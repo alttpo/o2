@@ -18,7 +18,12 @@ import (
 //
 //   - MsgSpriteChrs binds the rows of Link's chrs the sprites show to tiles of fact 0x00;
 //   - MsgSprites is Link's OAM entries (x, y, chr, attributes, extended bits), in OAM order;
-//   - MsgSpritePalettes is the sprite palettes the sprites use, when they change.
+//   - MsgSpritePalettes is the sprite palettes the sprites use, when they change;
+//   - MsgSpriteTiles, after MsgSprites, is the sprites whose tiles no fact has, with those tiles: the item Link holds
+//     up when he receives it, or that rises from the chest he opened (ancilla $22, chrs $24-$25 and $34-$35, whose
+//     tiles the game decodes for the item at $7EBD40). `u8 count`, then the sprites as in MsgSprites (in front of
+//     them), then `u8 rows`, and per row `u8 chr, u8 n`, then n tiles of 32 bytes (4bpp) for chrs [chr, chr+n). A
+//     new message type, so that older clients, which would draw these chrs from their own VRAM, skip it.
 //
 // Receivers draw a bound chr from the sender's fact, and an unbound one (Link's shadow, sparkles, dust, carried
 // objects) from their own VRAM. Sprites showing one of Link's chrs that has no tile (e.g. an unknown DMA source) are not
@@ -109,7 +114,14 @@ type linkSpriteSync struct {
 	tileBankOK bool
 
 	// sprites sampled this frame and not yet sent:
-	sprites           []linkSprite
+	sprites []linkSprite
+	// receipt is the item receipt's sprites sampled this frame (see MsgSpriteTiles), receiptTiles their tiles as last
+	// read from WRAM, and receiptWanted whether to read those, as the last frame had such sprites:
+	receipt       []linkSprite
+	receiptTiles  [receiptTilesSize]byte
+	receiptWanted bool
+	// receiptSent is whether the last sprites sent had receipt sprites, so that one empty MsgSpriteTiles follows:
+	receiptSent       bool
 	fresh             bool
 	linkMissingFrames int
 
@@ -164,6 +176,11 @@ var linkOAMCopyPak = func() uint32 {
 // enqueueSpriteReads adds the SRAM read needed to sample Link's sprites. The OAM buffer in WRAM is not read directly
 // since the game clears it at the start of every frame; the patched ROM copies Link's entries to SRAM instead.
 func (g *Game) enqueueSpriteReads(q []snes.Read) []snes.Read {
+	if g.linkSprites.receiptWanted {
+		// the item receipt's tiles, while Link holds an item up or one rises from a chest:
+		q = g.readEnqueue(q, 0xF50000|receiptTilesWRAM, receiptTilesSize, nil)
+	}
+	q = g.enqueueFullOAMReads(q)
 	return g.readEnqueue(q, linkOAMCopyPak, linkOAMCopyReadSize, nil)
 }
 
@@ -302,6 +319,9 @@ func (g *Game) readLinkSprites() {
 	if local := g.local; !(local.Module == 0x0E && local.SubModule == 0x07) {
 		local.XOffs = int16(binary.LittleEndian.Uint16(s.oamCopy[linkOAMCopyScroll:]))
 		local.YOffs = int16(binary.LittleEndian.Uint16(s.oamCopy[linkOAMCopyScroll+2:]))
+		// BG1 at the distance from BG2 that WRAM last had, so that the two stay together:
+		local.BG1XOffs = local.XOffs + int16(g.wramU16(0xE0)-g.wramU16(0xE2))
+		local.BG1YOffs = local.YOffs + int16(g.wramU16(0xE6)-g.wramU16(0xE8))
 	}
 
 	if g.local.isGameOver() {
@@ -371,7 +391,9 @@ func (g *Game) readLinkSprites() {
 	s.sprites = append(s.sprites, s.followerSprites()...)
 
 	// captured sparkles, dust, projectiles and carried and thrown objects (see emitCaptureExtras): their tiles are
-	// static or in the common sprite sheets, which receivers draw from their own VRAM:
+	// static or in the common sprite sheets, which receivers draw from their own VRAM; and the item receipt, which goes
+	// with its tiles:
+	s.receipt = s.receipt[:0]
 	if n := int(c[linkOAMCopyExtras]) | int(c[linkOAMCopyExtras+1])<<8; n <= linkOAMExtrasMax*linkOAMExtraSize {
 		var extras []linkSprite
 		for o := linkOAMCopyExtras + 2; o < linkOAMCopyExtras+2+n; o += linkOAMExtraSize {
@@ -385,6 +407,10 @@ func (g *Game) readLinkSprites() {
 		}
 		dying, dyingAll := oamCopyDying(c[:])
 		for _, sp := range extras {
+			if sp.b[3]&1 == 0 && isReceiptChr(uint16(sp.b[2])) {
+				s.receipt = append(s.receipt, sp)
+				continue
+			}
 			// enemies and NPCs on screen use the same shadows as bombs and thrown objects; only send those the objects
 			// drew themselves:
 			if isCaptureShadowChr(sp.b[2]) && !isCasterShadow(sp, extras) {
@@ -396,6 +422,11 @@ func (g *Game) readLinkSprites() {
 			}
 			s.sprites = append(s.sprites, sp)
 		}
+	}
+
+	s.receiptWanted = len(s.receipt) > 0
+	if len(s.receipt) > 0 && g.wramFresh[receiptTilesWRAM] {
+		copy(s.receiptTiles[:], g.wram[receiptTilesWRAM:receiptTilesWRAM+receiptTilesSize])
 	}
 
 	if g.wramFresh[0xC601] {
@@ -462,6 +493,28 @@ func SerializeSpriteChrs(w io.Writer, sprites []linkSprite, tiles *[0x40]uint16)
 		return nil
 	}
 	_, err := w.Write(append([]byte{byte(MsgSpriteChrs), uint8(n)}, entries...))
+	return err
+}
+
+// SerializeSpriteTiles writes MsgSpriteTiles (see the top of this file): the item receipt's sprites and the tiles of
+// chrs $24-$25 and $34-$35, which tiles has in that order; nothing if there are no sprites, unless empty is set.
+func SerializeSpriteTiles(w io.Writer, sprites []linkSprite, tiles *[receiptTilesSize]byte, empty bool) error {
+	if len(sprites) == 0 && !empty {
+		return nil
+	}
+	b := []byte{byte(MsgSpriteTiles), uint8(len(sprites))}
+	for _, sp := range linkSpritesInOrder(sprites) {
+		b = append(b, sp.b[0], sp.b[1], sp.b[2], sp.b[3], sp.b[4]&3)
+	}
+	if len(sprites) == 0 {
+		b = append(b, 0)
+	} else {
+		b = append(b, 2, 0x24, 2)
+		b = append(b, tiles[:0x40]...)
+		b = append(b, 0x34, 2)
+		b = append(b, tiles[0x40:]...)
+	}
+	_, err := w.Write(b)
 	return err
 }
 
