@@ -32,6 +32,12 @@ func createTestEmulator(romTitle string, logger io.Writer) (system *emulator.Sys
 // createTestEmulatorPrep is createTestEmulator with prep, if not nil, writing to the ROM image before it is made into
 // the test ROM, e.g. the marks a randomizer leaves in it.
 func createTestEmulatorPrep(romTitle string, logger io.Writer, prep func(rom []byte)) (system *emulator.System, rom *snes.ROM, err error) {
+	return createTestEmulatorPrepTest(romTitle, logger, prep, nil)
+}
+
+// createTestEmulatorPrepTest is createTestEmulatorPrep with prepTest, if not nil, changing the test ROM before it is
+// patched, e.g. code of a randomizer's that the test ROM has in its vanilla form.
+func createTestEmulatorPrepTest(romTitle string, logger io.Writer, prep func(rom []byte), prepTest func(rom *snes.ROM)) (system *emulator.System, rom *snes.ROM, err error) {
 	// create the SNES emulator: a CPU, and a PPU for its scanline counter (see testPPU):
 	system = &emulator.System{
 		Logger:  logger,
@@ -49,6 +55,10 @@ func createTestEmulatorPrep(romTitle string, logger io.Writer, prep func(rom []b
 	rom, err = MakeTestROM(romTitle, system.ROM[:])
 	if err != nil {
 		return
+	}
+
+	if prepTest != nil {
+		prepTest(rom)
 	}
 
 	p := NewPatcher(rom)

@@ -259,6 +259,9 @@ func (p *Patcher) Patch() (err error) {
 	nmiCountOK, nmiCountChain := nmiCountHookSite(p.rom)
 	r.nmiCountChain = nmiCountChain
 	r.musicReq = musicRequestAddr(p.rom)
+	if r.musicReq == 0x7E012B {
+		r.musicFbs = musicFallbacksFor(p.rom)
+	}
 	stageAddr := fns[fnOverworldHandleOverlays]
 	stageOK, stageChain := map16StageHookSite(p.rom, stageAddr)
 	r.stageChain = stageChain
@@ -606,6 +609,8 @@ type patchROM struct {
 	nmiCountChain uint32
 	// the address NMI reads the music request from, or 0 if the music can't be disabled; see music.go:
 	musicReq uint32
+	// the SPC tracks the randomizer's extended tracks fall back to; see musicFallbacksFor:
+	musicFbs []musicFallback
 }
 
 // patchRoutine emits a block's code at its address:
@@ -718,7 +723,7 @@ func (r *patchROM) routines() []patchRoutine {
 			return nil
 		}},
 		{&r.nmiCount, func(a *asm.Emitter) error {
-			emitNMICount(a, r.nmiCountChain, r.musicReq)
+			emitNMICount(a, r.nmiCountChain, r.musicReq, r.musicFbs)
 			return nil
 		}},
 	}

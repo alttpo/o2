@@ -1,6 +1,8 @@
 package alttp
 
 import (
+	"bytes"
+	"fmt"
 	"time"
 
 	"github.com/alttpo/snes/asm"
@@ -23,6 +25,13 @@ import (
 // The z3randomizer (VT randomizer, DR) moves the request: the code after the module (CheckMusicLoadRequest) copies
 // $012C to $012B and clears it, and NMI reads $012B instead (the operands of its LDA and STZ at $0080DD and $008101).
 // So the request is the address NMI reads, found in the ROM (see musicRequestAddr). $0130 and $0133 mean the same.
+//
+// With an MSU-1 (which the FXPak always reports), CheckMusicLoadRequest also renumbers the request to the
+// randomizer's extended tracks: the dark woods ($0D) in Skull Woods' area ($40) becomes $0F, dungeons and bosses
+// become 35 to 58, the light and dark worlds after the pedestal or all crystals 60 and 61. Its NMI (MSUMain) plays the
+// MSU track and leaves NMI the SPC track it falls back to (MSUExtendedFallbackList, followed until it maps a track to
+// itself), which NMI sets $0130 and $0133 to. So these all repeat, and the trampoline, when it swallows one, sets
+// $0130 and $0133 to its fallback (found in the ROM, see musicFallbacksFor), as the game would.
 //
 // So that the game never picks a song, with the setting on the code at the start of NMI (see emitMusic, called by
 // emitNMICount) swallows the requests of tracks that repeat: it sets $0130 and $0133 to the track requested as if it
@@ -115,16 +124,66 @@ func (g *Game) writeMusicSetting(now time.Time) {
 	m.written, m.value, m.writtenAt = true, g.DisableBgMusic, now
 }
 
-// musicOneShots are the tracks that play once and don't repeat (kMsuTracksWithRepeat in zelda3); musicTrackMax is the
-// first number past the tracks:
-var musicOneShots = []uint8{0x01, 0x0A, 0x0F, 0x13, 0x1D, 0x21, 0x22}
+// musicOneShots are the tracks that play once and don't repeat (kMsuTracksWithRepeat in zelda3, but $0F, the intro
+// fanfare, which only the intro requests, is the randomizer's Skull Woods track, which repeats); musicTrackMax is the
+// first number past the tracks, the randomizer's extended ones included:
+var musicOneShots = []uint8{0x01, 0x0A, 0x13, 0x1D, 0x21, 0x22}
 
-const musicTrackMax = 0x30
+const musicTrackMax = 0x40
+
+// musicFallback is a range of the randomizer's extended tracks that fall back to the same SPC track:
+type musicFallback struct {
+	lo, hi uint8 // inclusive
+	spc    uint8
+}
+
+// the start of the randomizer's MSUExtendedFallbackList (tables.asm), which maps each track (from 1) to the track
+// played in its place without the MSU track; the dark woods' extended track $0F falls back to $0D:
+var musicFallbackSignature = []byte{0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0D, 0x10}
+
+// musicFallbacksFor returns the ranges of the tracks the ROM's MSUExtendedFallbackList maps to another, followed until
+// it maps one to itself, or nil if the ROM has no such list (or more than one).
+func musicFallbacksFor(rom *snes.ROM) (fbs []musicFallback) {
+	c := rom.Contents
+	i := bytes.Index(c, musicFallbackSignature)
+	if i < 0 || bytes.Index(c[i+1:], musicFallbackSignature) >= 0 {
+		return nil
+	}
+	n := musicTrackMax - 1
+	if len(c)-i < n {
+		n = len(c) - i
+	}
+	list := c[i : i+n]
+	resolve := func(t uint8) uint8 {
+		for k := 0; k < 8; k++ {
+			if t == 0 || int(t) > len(list) || list[t-1] == t || list[t-1] == 0 {
+				return t
+			}
+			t = list[t-1]
+		}
+		return t
+	}
+	for t := 1; t <= len(list); t++ {
+		if list[t-1] == 0 {
+			break
+		}
+		f := resolve(uint8(t))
+		if f == uint8(t) {
+			continue
+		}
+		if l := len(fbs); l > 0 && fbs[l-1].hi == uint8(t-1) && fbs[l-1].spc == f {
+			fbs[l-1].hi = uint8(t)
+			continue
+		}
+		fbs = append(fbs, musicFallback{lo: uint8(t), hi: uint8(t), spc: f})
+	}
+	return
+}
 
 // emitMusic emits the code, run at the start of NMI, that disables the BG music when o2 says so, and restarts it when
-// o2 says not to anymore. req is the address NMI reads the request from. Called with A 8-bit; uses long addressing for
-// any DB and D.
-func emitMusic(a *asm.Emitter, req uint32) {
+// o2 says not to anymore. req is the address NMI reads the request from; fbs are the SPC tracks the randomizer's
+// extended tracks fall back to (see musicFallbacksFor). Called with A 8-bit; uses long addressing for any DB and D.
+func emitMusic(a *asm.Emitter, req uint32, fbs []musicFallback) {
 	a.Comment("BG music: swallow the requests of tracks that repeat while o2 disables it, and restart one afterwards:")
 	a.LDA_long(musicOffAddr)
 	a.BNE("musicOff")
@@ -236,6 +295,10 @@ func emitMusic(a *asm.Emitter, req uint32) {
 	a.Label("musicSwallow")
 	a.Comment("act as if NMI sent the track: the game believes it is playing:")
 	a.LDA_long(req)
+	if len(fbs) > 0 {
+		a.JMP_abs("musicFallback")
+		a.Label("musicFallbackDone")
+	}
 	a.STA_long(0x7E0130)
 	a.STA_long(0x7E0133)
 	a.LDA_imm8_b(0)
@@ -243,4 +306,22 @@ func emitMusic(a *asm.Emitter, req uint32) {
 	a.BRA("musicExit")
 
 	a.Label("musicExit")
+	if len(fbs) == 0 {
+		return
+	}
+	a.JMP_abs("musicEnd")
+	a.Label("musicFallback")
+	a.Comment("an extended track of the randomizer is the SPC track it falls back to:")
+	for i, fb := range fbs {
+		next := fmt.Sprintf("musicFallback%d", i)
+		a.CMP_imm8_b(fb.lo)
+		a.BCC(next)
+		a.CMP_imm8_b(fb.hi + 1)
+		a.BCS(next)
+		a.LDA_imm8_b(fb.spc)
+		a.JMP_abs("musicFallbackDone")
+		a.Label(next)
+	}
+	a.JMP_abs("musicFallbackDone")
+	a.Label("musicEnd")
 }

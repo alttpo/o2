@@ -97,14 +97,14 @@ func nmiCountHookSite(rom *snes.ROM) (ok bool, chain uint32) {
 // It also disables the BG music when asked to (see music.go).
 //
 // Cycles (cycles_test.go): budget 100, measured 85 with the music setting off when the counter carries into its high byte.
-func emitNMICount(a *asm.Emitter, chain, musicReq uint32) {
+func emitNMICount(a *asm.Emitter, chain, musicReq uint32, musicFbs []musicFallback) {
 	a.AssumeREP(0x30)
 	a.Label("nmiCount")
 	a.PHA()
 	emitIncU24(a, runTimingAddr+rtmNMIFrames, "nmiCountHigh")
 	if musicReq != 0 {
 		a.SEP(0x20)
-		emitMusic(a, musicReq)
+		emitMusic(a, musicReq, musicFbs)
 		a.REP(0x20)
 	}
 	a.PLA()
