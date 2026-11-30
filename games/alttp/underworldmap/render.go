@@ -38,6 +38,13 @@ type Scene struct {
 	// Room is a room's number, and FullSize how the camera scrolls in each of its quadrants (see Room.FullSize):
 	Room     uint16
 	FullSize [4]uint8
+	// LightsOut is whether the room is dark (dung_want_lights_out, $7EC005, bit 0 of its header's first byte, as the
+	// room load leaves it): the game subtracts the fixed colour from it, or the lamp's cone on BG1 where that is
+	// opaque (see the spectate package's dark screens):
+	LightsOut bool
+	// LitTorches is the number of torches the room lights as it loads (dung_num_lit_torches, $7E045A), which light a
+	// dark room:
+	LitTorches uint8
 
 	// An area's overlay (the forest's canopy, fog, rain, clouds, the pyramid's sky; Overworld_LoadOverlays2): its BG1
 	// tilemap, 64x64 tiles (overlayTiles) repeating every 512 pixels as the PPU's tilemap does, expanded from the
@@ -116,6 +123,8 @@ func (e *emu) readRoomScene() *Scene {
 	s.FixedColor = coldata(w[0x9C:0x9F])
 	s.Room = e.wram16(0xA0)
 	s.FullSize = e.readRoomData(s.Room).fullSize()
+	s.LightsOut = w[0xC005] != 0
+	s.LitTorches = w[0x045A]
 	e.readAnimatedTiles(s)
 	e.readPegs(s)
 	return s

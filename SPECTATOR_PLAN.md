@@ -396,7 +396,8 @@ Color math, from the scene's effect:
   4–7 are averaged (4) or added (7) with the subscreen pixel, as today, and sprites with palettes 0–3 aren't;
 - overworld overlays: their subscreen and add/half from 6c.
 
-Without HDMA and windows, the lamp cone of dark rooms, the mosaic and the fades aren't drawn. Limitations lists them.
+Without HDMA and windows, the mosaic and the fades aren't drawn. Limitations lists them. Dark rooms are drawn with
+the game's color math (18).
 
 ## 10. Frame loop and transport: one websocket per view, 60 fps each
 
@@ -490,8 +491,8 @@ in parallel and a slow one never holds up the others.
   move afterwards, and the overworld's NPCs aren't drawn.
 - Screen transitions draw the room or area being entered beside the one left once its scene has loaded (a few ms
   after the scroll starts, the first time).
-- BG1 scrolls with BG2 for players whose client doesn't send BG1's offsets (15); no screen shake; no dark-room lamp
-  cones, HDMA effects or mosaic. BG3 isn't drawn (its offsets are kept in the snapshots). Fades follow the module
+- BG1 scrolls with BG2 for players whose client doesn't send BG1's offsets (15), and a dark room's lamp cone faces
+  down for them (18); no screen shake; no HDMA effects or mosaic. BG3 isn't drawn (its offsets are kept in the snapshots). Fades follow the module
   (16), not the player's brightness or palette filter: the iris is drawn as a fade, and the dungeon's stairs, warp
   pads, falls between floors, game over, save and quit and the mirror warp from Agahnim aren't faded.
 - A view opened while its player is in an area that keeps part of the last area's palette (16) shows that part as
@@ -686,3 +687,19 @@ in parallel and a slow one never holds up the others.
   bridge's shadow, overlay $94) is $100 below BG2 (`OverlayScroll`). `TestEndToEndSpecialAreas` enters the three
   from their areas in bsnes-headless: under the bridge is pixel-identical, the grove (with BG1's scroll, for the
   fog's drift) and Zora's differ only in the bottom line.
+- [x] 18. Dark rooms, the aspect ratio, and watching oneself for free:
+  - Dark rooms (`spectate/dark.go`) as the PPU shows them, so a view never shows more of a dark room than its player
+    sees: color math $B3 subtracts the fixed colour, grey at `kLitTorchesColorPlus[torches lit]` (31, 8, 4, 0), from
+    BG1, BG2, the backdrop and sprites of palettes 4-7 (Link's is 7), and sprites of palettes 0-3 are drawn as they
+    are. With the lamp ($7EF34A) and no torch lit, BG1 is on the subscreen with the room's lamp cones
+    (`RoomDraw_LampCones`, which the map's emulator still skips but the views' loader draws), and the player's BG1
+    offsets (`OrientLampLightCone`'s) put the cone in front of Link; without them it faces down. The scene keeps
+    `LightsOut` ($7EC005) and the torches the room lights as it loads (`LitTorches`, $045A), and the players' own lit
+    torches come from their torch messages (`TorchesLit`). Room $104 is lit once the uncle left (progress flag $10).
+    `TestEndToEndDarkRoom` is pixel-identical to bsnes-headless in the castle's secret passage ($055, 2 torches lit
+    by the room) and the cave $0F0, with and without the lamp, and with Link.
+  - The Spectate page's "aspect" picks 8:7 (square pixels, the default) or 4:3 (the TV's shape), saved in
+    localStorage; canvases keep a whole number of screen lines per line.
+  - Watching oneself costs no bandwidth: a view opening on the local player used to send everything again to the
+    group (`sendState.catchUp` forced the newPeer refreshes). `spectateSelfCatchUp` now serializes the location,
+    save data, room state, map16 log and the sprite palettes already sent straight into `spectateSelf`.

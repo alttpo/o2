@@ -352,10 +352,14 @@ func (r *renderer) draw(pix []byte, roster *Roster, name, camera string, now tim
 	// the first line the SNES shows is scanline 1, so screen row n shows BG line VOFS + n + 1 (sprites' Y already
 	// counts from there):
 	bx, by := scene.OverlayScroll(x, y)
+	dark := darknessOf(scene, roster, p)
 	if p.BGOffsValid {
 		// BG1's own scroll, as far from BG2's as the player's (moving water and floors, layers offset from each other,
-		// overlays drifting):
+		// overlays drifting, the lamp's cone in a dark room):
 		bx, by = x+int(int16(p.BG1XOffs-p.XOffs)), y+int(int16(p.BG1YOffs-p.YOffs))
+	} else if dark.cone() {
+		// the cone in front of Link, as if he faced down:
+		bx, by = lampConeScroll(x, y, p.X, p.Y, 1)
 	}
 	// the screen's palette, color math and screens are those of the room or area being entered while the screen
 	// scrolls to it, which the game loads before it scrolls:
@@ -386,6 +390,11 @@ func (r *renderer) draw(pix []byte, roster *Roster, name, camera string, now tim
 	}
 	r.sprites.drawPlayersOver(roster, p, x, y, &r.cgram, r.h.commonChrs(p), now)
 	sc := screensOf(screen)
+	if screen == scene {
+		sc = dark.apply(sc, screen.Effect)
+	} else {
+		sc = darknessOf(screen, roster, p).apply(sc, screen.Effect)
+	}
 	if r.noSub {
 		sc.sub = 0
 	}

@@ -66,8 +66,8 @@ type sendState struct {
 	peersGroup [MaxPlayers / 64]uint64
 	// newPeerHere and newPeerGroup are set on frames where a player arrived:
 	newPeerHere, newPeerGroup bool
-	// catchUp is set when a Spectate view starts showing the local player, to send it everything at once as to a
-	// player arriving (see spectate.go):
+	// catchUp is set when a Spectate view starts showing the local player, to give it everything at once, without
+	// sending it (see spectateSelfCatchUp):
 	catchUp bool
 
 	// which recent room's enemies killed to send next:
@@ -102,9 +102,6 @@ func (g *Game) trackPeers() {
 		}
 	}
 	st.peersHere, st.peersGroup = here, group
-	if st.catchUp {
-		st.catchUp, st.newPeerHere, st.newPeerGroup = false, true, true
-	}
 	if st.newPeerGroup {
 		// the SRAM is sent every 16 or 32 frames; send all of it then:
 		st.underworld.full, st.overworld.full, st.items.full, st.pots.full = true, true, true, true
@@ -143,6 +140,10 @@ func (g *Game) sendPackets() {
 	defer g.flushBatch()
 	g.sendSfx()
 	g.trackPeers()
+	if st.catchUp {
+		st.catchUp = false
+		g.spectateSelfCatchUp()
+	}
 	// the messages to all players, in one packet:
 	all := g.makeBroadcastMessage()
 	g.addLocationCompact(all)
@@ -223,22 +224,7 @@ func (g *Game) sendPackets() {
 
 	if g.monotonicFrameTime&15 == 0 {
 		// items and progress SRAM, where they changed:
-		ranges := [][2]uint16{
-			// items earned and progress made:
-			{0x340, 0x37B + 1}, {0x3C5, 0x3C9 + 1},
-		}
-		if g.isVTRandomizer() {
-			ranges = [][2]uint16{
-				// vanilla:
-				{0x340, 0x390 + 16 + 1}, {0x3C5, 0x3C9 + 1},
-				// randomizer specifics:
-				{0x3FF, 0x429 + 1}, {0x46e, 0x476 + 1 + 1},
-				// locations checked per dungeon (see dungeonLocationsChecked):
-				{0x4B0, 0x4CD + 1},
-				//{0x4E0, 0x4ED}, // chest-keys
-			}
-		}
-		g.sendSRAMChanges(&st.items, ranges, 1)
+		g.sendSRAMChanges(&st.items, g.itemSRAMRanges(), 1)
 	}
 
 	if g.monotonicFrameTime&31 == 8 {
@@ -255,6 +241,25 @@ func (g *Game) sendPackets() {
 		g.owFlagsSend = false
 		// overworld events; heart containers, overlays
 		g.sendSRAMChanges(&st.overworld, [][2]uint16{{0x280, 0x340}}, 1)
+	}
+}
+
+// itemSRAMRanges are the SRAM ranges of the items earned and progress made, which are sent where they change.
+func (g *Game) itemSRAMRanges() [][2]uint16 {
+	if g.isVTRandomizer() {
+		return [][2]uint16{
+			// vanilla:
+			{0x340, 0x390 + 16 + 1}, {0x3C5, 0x3C9 + 1},
+			// randomizer specifics:
+			{0x3FF, 0x429 + 1}, {0x46e, 0x476 + 1 + 1},
+			// locations checked per dungeon (see dungeonLocationsChecked):
+			{0x4B0, 0x4CD + 1},
+			//{0x4E0, 0x4ED}, // chest-keys
+		}
+	}
+	return [][2]uint16{
+		// items earned and progress made:
+		{0x340, 0x37B + 1}, {0x3C5, 0x3C9 + 1},
 	}
 }
 

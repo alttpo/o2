@@ -3,6 +3,7 @@ package alttp
 import (
 	"encoding/binary"
 	"fmt"
+	"io"
 	"o2/client/protocol05"
 	"o2/games/alttp/spectate"
 	"o2/games/alttp/underworldmap"
@@ -238,6 +239,14 @@ func spectateSnapshot(s *spectate.PlayerSnapshot, i int, p *Player, link, follow
 	if w, ok := p.WRAM[crystalSwitchOffs]; ok && w != nil {
 		s.Crystal, s.CrystalValid = uint8(w.Value), true
 	}
+	if t := &p.Torches; t.valid && p.Location&0x010000 != 0 {
+		for k, timer := range t.timers {
+			if t.owned&(1<<k) != 0 && timer > 0 {
+				s.TorchesLit |= 1 << k
+			}
+		}
+		s.TorchesValid = true
+	}
 	if p.Room.valid {
 		s.ShuttersOpen, s.ShuttersRoom, s.ShuttersValid = p.Room.door == 0, p.Room.room, true
 	}
@@ -313,7 +322,7 @@ const underworldmapRoomFlagsSize = underworldmap.RoomFlagsOffs + underworldmap.R
 // spectateSelfMessages are the messages decoded into spectateSelf:
 var spectateSelfMessages = []MessageType{
 	MsgLocation, MsgLocationChanges, MsgSprites, MsgSpriteChrs, MsgSpritePalettes, MsgSRAM, MsgMap16, MsgManip,
-	MsgWRAM, MsgRoomState, MsgRoomDoors, MsgSpriteTiles,
+	MsgWRAM, MsgRoomState, MsgRoomDoors, MsgSpriteTiles, MsgTorches,
 }
 
 // spectateSelfPlayer returns spectateSelf, making it the first time a view shows the local player, and catching it up
@@ -325,7 +334,7 @@ func (g *Game) spectateSelfPlayer() *Player {
 		p.SRAM.data = new([0x500]byte)
 		p.SRAM.fresh = new([0x500]bool)
 		g.spectateSelf, g.spectateSelfSnap = p, nil
-		// what is sent only when it changes or now and then, sent again for it:
+		// what is sent only when it changes or now and then, given to it (not sent; see spectateSelfCatchUp):
 		g.sendState.catchUp = true
 	}
 	p.IndexF, p.NameF, p.Team = g.local.Index(), g.local.Name(), g.local.Team
@@ -358,6 +367,62 @@ func (g *Game) spectateSelfSent(targets []uint32, data []byte) {
 	}
 	p.spectateChanged = time.Now()
 	g.spectateSelfDirty = true
+}
+
+// spectateSelfCatchUp gives spectateSelf, when a view starts showing the local player, what the others have of it
+// but o2 sends only when it changes or now and then: its location, its save data, the room's state, the map16 log and
+// its sprite palettes, as the game sends them (with the same sync settings), decoded straight into spectateSelf. None
+// of it is sent: watching oneself costs no bandwidth. Called from sendPackets.
+func (g *Game) spectateSelfCatchUp() {
+	if g.spectateSelf == nil || !g.spectatesSelf() {
+		return
+	}
+	local := g.local
+	m := g.makeBroadcastMessage()
+	add := func(f func(w io.Writer) error) {
+		if err := m.add(f); err != nil {
+			g.log.Printf("alttp: spectate: own catch-up: %v\n", err)
+		}
+	}
+	add(func(w io.Writer) error { return g.SerializeLocation(local, w) })
+	if g.syncing {
+		sram := func(ranges [][2]uint16) {
+			for _, r := range ranges {
+				add(func(w io.Writer) error { return g.SerializeSRAM(local, w, r[0], r[1]) })
+			}
+		}
+		sram(g.itemSRAMRanges())
+		if g.SyncUnderworld {
+			sram([][2]uint16{{0x000, 0x250}})
+		}
+		if g.SyncOverworld {
+			sram([][2]uint16{{0x280, 0x340}})
+		}
+		if g.SyncUnderworldLocal && g.crystalSwitch.valid {
+			add(g.SerializeCrystalSwitch)
+		}
+		if g.SyncUnderworldLocal && g.manip.valid && (local.Module == 0x07 || local.Module == 0x0E) {
+			add(g.SerializeManip)
+		}
+		if local.Module == 0x07 {
+			if g.SyncTorches && g.torches.valid && g.torches.n > 0 {
+				add(g.SerializeTorches)
+			}
+			if g.SyncUnderworldLocal {
+				add(g.SerializeRoomState)
+				add(g.SerializeRoomDoors)
+			}
+		}
+		if mp := &g.map16; g.SyncOverworldLocal && mp.valid {
+			for start := 0; start < mp.count; start += map16ChunkMax {
+				end := min(start+map16ChunkMax, mp.count)
+				add(func(w io.Writer) error { return g.SerializeMap16(w, start, end) })
+			}
+		}
+	}
+	// the palettes the others were sent:
+	add(func(w io.Writer) error { return g.SerializeSpritePalettes(w, g.sendState.paletteSent) })
+	g.spectateSelfSent(nil, m.Bytes())
 }
 
 // spectatesSelf reports whether a view shows the local player.

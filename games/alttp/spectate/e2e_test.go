@@ -565,3 +565,67 @@ func TestEndToEndSpecialAreas(t *testing.T) {
 		}
 	}
 }
+
+// Dark rooms, with and without the lamp: the castle's secret passage ($055, through entrance $32), whose 2 torches the
+// room lights, and the cave $0F0 (entrance $06) without any, black but for the lamp's cone in front of Link, which the
+// player's BG1 offsets place.
+func TestEndToEndDarkRoom(t *testing.T) {
+	h := startHeadless(t)
+	hub := NewHub(testROM(t), nil)
+	dir := t.TempDir()
+	h.ALTTPPlaying()
+
+	for _, c := range []struct {
+		entrance uint8
+		room     uint16
+		lamp     uint8
+		// sprites draws the sprites too: Link's palette 7 is in the color math, so he is as dark as the room:
+		sprites bool
+	}{
+		{0x32, 0x055, 1, false}, {0x32, 0x055, 0, false}, {0x06, 0x0F0, 1, false}, {0x06, 0x0F0, 0, false},
+		{0x06, 0x0F0, 1, true}, {0x06, 0x0F0, 0, true},
+	} {
+		name := fmt.Sprintf("dark room %03x lamp %d", c.room, c.lamp)
+		if c.sprites {
+			name += " sprites"
+		}
+		// from the overworld, after the opening:
+		h.warpArea(0x1B, 0x200, 0x200, map[uint32]uint8{0x7EF3C5: 2})
+		h.Do("write $7ef34a %02x", c.lamp)
+		// through the iris, as o2's debug warp does (module $0F, then $06 from $010C):
+		h.Do("write $7e010e %02x00", c.entrance)
+		h.Do("write $7e010c 06")
+		h.Do("write $7e0011 00")
+		h.Do("write $7e00b0 00")
+		h.Do("write $7e0010 0f")
+		h.ALTTPWaitPlaying()
+		h.Do("frame 60")
+		var p *PlayerSnapshot
+		anim := 0
+		emu := h.screenAfter(dir, false, c.sprites, func() {
+			p, anim = h.snapshot(), h.animFrame()
+			// BG1's scroll, as o2 sends it (the cone's, by Link's direction):
+			p.BG1XOffs = int16(h.U16(0x7E00E0) - h.U16(0x7E011A))
+			p.BG1YOffs = int16(h.U16(0x7E00E6) - h.U16(0x7E011C))
+			p.BGOffsValid = true
+		})
+		if p.Location != 0x010000|uint32(c.room) {
+			t.Fatalf("%s: in $%06x", name, p.Location)
+		}
+		if h.Read(0x7EC005, 1)[0] == 0 {
+			t.Fatalf("%s: not dark", name)
+		}
+		t.Logf("%s: TS %02x COLDATA % x, %d torches lit, lamp cone %d", name, h.Read(0x7E001D, 1)[0],
+			h.Read(0x7E009C, 3), h.Read(0x7E045A, 1)[0], h.Read(0x7E0458, 1)[0])
+		if c.sprites {
+			h.addSprites(p, hub)
+		}
+		share := compareFrame(t, hub, p, emu, strings.ReplaceAll(name, " ", "_"), false, !c.sprites, &h.ignore, anim)
+		h.ignore = [256 * 224]bool{}
+		t.Logf("%s: scroll (%04x,%04x) BG1 (%04x,%04x): %.2f%% of pixels differ", name, uint16(p.XOffs),
+			uint16(p.YOffs), uint16(p.BG1XOffs), uint16(p.BG1YOffs), share*100)
+		if share > 0 {
+			t.Errorf("%s: %.2f%% of pixels differ from the emulator's", name, share*100)
+		}
+	}
+}

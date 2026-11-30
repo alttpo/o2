@@ -14,9 +14,22 @@ import {sessionViewModel} from "../../connection";
 // the views, as the server can put a client in 8 sectors:
 const maxViews = 8;
 const gridCols = 4;
-// localStorage keys of the first player shown, and of each view's camera:
+// localStorage keys of the first player shown, of each view's camera, and of the views' aspect ratio:
 const offsetKey = "o2.spectate.offset";
 const camerasKey = "o2.spectate.cameras";
+const aspectKey = "o2.spectate.aspect";
+
+// The views' aspect ratio: "8:7" shows the SNES's 256x224 pixels square, as emulators do by default; "4:3" stretches
+// them to a TV's shape, as the SNES drew them on one (each pixel 8:7 wide).
+type Aspect = "8:7" | "4:3";
+
+function loadAspect(): Aspect {
+    return localStorage.getItem(aspectKey) === "4:3" ? "4:3" : "8:7";
+}
+
+// the width of a frame shown 224 pixels high, and the CSS aspect ratio, by aspect:
+const aspectWidth: Record<Aspect, number> = {"8:7": 256, "4:3": 224 * 4 / 3};
+const aspectCSS: Record<Aspect, string> = {"8:7": "256 / 224", "4:3": "4 / 3"};
 
 // frame statuses, the same as spectate's view.go:
 const statusOK = 0, statusLoading = 1, statusNotInGame = 2, statusNoPlayer = 3, statusNeedsMultiSector = 4,
@@ -117,31 +130,36 @@ type SpectateViewProps = {
     view: ViewState;
     // the player, from the players list:
     p: any;
+    aspect: Aspect;
     expanded: boolean;
     hidden: boolean;
     onCamera: (c: Camera) => void;
     onExpand: () => void;
 };
 
-function SpectateView({session, view, p, expanded, hidden, onCamera, onExpand}: SpectateViewProps) {
+function SpectateView({session, view, p, aspect, expanded, hidden, onCamera, onExpand}: SpectateViewProps) {
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const tileRef = useRef<HTMLDivElement>(null);
     const workerRef = useRef<Worker | null>(null);
     const [info, setInfo] = useState<FrameInfo>({status: -1, n: 0, module: 0, connected: false});
-    // the canvas's width: a whole multiple of 256 when the tile fits one, so pixels stay square and sharp:
+    // the canvas's width: a whole multiple of the frame's width at the aspect ratio when the tile fits one, so that
+    // every line is a whole number of screen lines high (and at 8:7, pixels stay square and sharp):
     const [canvasWidth, setCanvasWidth] = useState("100%");
     useEffect(() => {
         const tile = tileRef.current;
         if (!tile || typeof ResizeObserver === "undefined") {
             return;
         }
-        const ro = new ResizeObserver(() => {
+        const fw = aspectWidth[aspect];
+        const fit = () => {
             const w = tile.clientWidth - 8;
-            setCanvasWidth(w >= 256 ? `${Math.floor(w / 256) * 256}px` : "100%");
-        });
+            setCanvasWidth(w >= fw ? `${Math.floor(Math.floor(w / fw) * fw)}px` : "100%");
+        };
+        const ro = new ResizeObserver(fit);
         ro.observe(tile);
+        fit();
         return () => ro.disconnect();
-    }, []);
+    }, [aspect]);
 
     // one worker and socket for the life of the tile:
     useEffect(() => {
@@ -209,7 +227,7 @@ function SpectateView({session, view, p, expanded, hidden, onCamera, onExpand}: 
                     onClick={onExpand}>{expanded ? "⤡" : "⤢"}</button>
         </div>
         <canvas ref={canvasRef} width={256} height={224}
-                style={`width: ${canvasWidth}; align-self: center; aspect-ratio: 256 / 224; image-rendering: pixelated; ` +
+                style={`width: ${canvasWidth}; align-self: center; aspect-ratio: ${aspectCSS[aspect]}; image-rendering: pixelated; ` +
                     `background: #000; margin-top: 0.25em`}/>
         <div style="display: flex; gap: 0.5em; font-size: 0.85em; min-height: 1.3em">
             <span style="flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{where}</span>
@@ -236,6 +254,7 @@ export function SpectatePage({vm, session, onViews}: {
 }) {
     const [offset, setOffset] = useState<number>(loadOffset);
     const [cameras, setCameras] = useState<Camera[]>(loadCameras);
+    const [aspect, setAspect] = useState<Aspect>(loadAspect);
     const [expanded, setExpanded] = useState<number | null>(null);
 
     const players = watchable(vm);
@@ -252,6 +271,7 @@ export function SpectatePage({vm, session, onViews}: {
     }, [key]);
     useEffect(() => localStorage.setItem(offsetKey, String(offset)), [offset]);
     useEffect(() => localStorage.setItem(camerasKey, JSON.stringify(cameras)), [cameras]);
+    useEffect(() => localStorage.setItem(aspectKey, aspect), [aspect]);
 
     const step = (d: number) => setOffset(Math.max(0, Math.min(first + d, players.length - 1)));
     const shown = views.filter(v => v.player).length;
@@ -262,6 +282,13 @@ export function SpectatePage({vm, session, onViews}: {
     return <div>
         <div style="display: flex; align-items: center; gap: 0.5em">
             <h5 style="flex: 1">Spectate</h5>
+            <label title="8:7 shows the SNES's pixels square, as emulators do. 4:3 stretches them to the TV's shape the game was drawn for.">
+                aspect:&nbsp;<select value={aspect}
+                                     onChange={e => setAspect((e.currentTarget as HTMLSelectElement).value as Aspect)}>
+                    <option value="8:7">8:7 (square pixels)</option>
+                    <option value="4:3">4:3</option>
+                </select>
+            </label>
             <span title="The players shown, in player index order">
                 {players.length === 0 ? "no players" : `players ${first + 1}–${first + shown} of ${players.length}`}
             </span>
@@ -288,10 +315,11 @@ export function SpectatePage({vm, session, onViews}: {
                 if (!v.player) {
                     // no player for this place: an empty tile, without a socket:
                     return <div key={v.id} style={`display: ${hidden ? "none" : "flex"}; ` +
-                        `align-items: center; justify-content: center; aspect-ratio: 256 / 224; ` +
+                        `align-items: center; justify-content: center; aspect-ratio: ${aspectCSS[aspect]}; ` +
                         `border: 2px dashed ${viewColors[v.id]}; opacity: 0.4`}>no player</div>;
                 }
                 return <SpectateView key={v.id} session={session} view={v} p={players[first + v.id - 1]}
+                                     aspect={aspect}
                                      hidden={hidden}
                                      expanded={exp === v.id}
                                      onCamera={c => setCameras(cameras.map((o, i) => i === v.id - 1 ? c : o))}

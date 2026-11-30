@@ -41,6 +41,10 @@ type PlayerSnapshot struct {
 	ShuttersOpen  bool
 	ShuttersRoom  uint16
 	ShuttersValid bool
+	// TorchesLit are the torches the player lit in their room that are burning (bit t for torch t; see synctorches.go),
+	// if TorchesValid:
+	TorchesLit   uint16
+	TorchesValid bool
 	// Updated is when the game loop last changed the player:
 	Updated time.Time
 	// SRAM is the player's save data from $7EF000, as far as they sent it (room and area flags, progress), with their

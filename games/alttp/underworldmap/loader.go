@@ -251,6 +251,9 @@ func (l *Loader) start() error {
 	if err != nil {
 		return err
 	}
+	// the views draw dark rooms with the lamp's cones (see Scene.LightsOut), which the map leaves out:
+	o := romOffset(a.roomDrawLampCones)
+	e.sys.ROM[o] = l.rom[o]
 	defs := make([]uint16, 0x4000)
 	for i := range defs {
 		defs[i] = e.rom16(tables.map16 + uint32(i)*2)
