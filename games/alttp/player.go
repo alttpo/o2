@@ -188,10 +188,12 @@ type Player struct {
 	Manip manipRemote
 	// the torches the player lit in its room (see synctorches.go):
 	Torches torchesRemote
-	Star    starSwitchRemote
-	Room    roomStateRemote
-	Doors   roomDoorsRemote
-	Kills   roomKillsRemote
+	// the player's whole OAM table, while this client watches it (see fulloam.go):
+	OAM   oamRemote
+	Star  starSwitchRemote
+	Room  roomStateRemote
+	Doors roomDoorsRemote
+	Kills roomKillsRemote
 	// the enemies the player killed in its room or area (see syncenemieskilled.go):
 	EnemiesKilled enemiesKilledRemote
 	// the tile room overlord of the player's room (see synctiles.go):

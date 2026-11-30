@@ -1,6 +1,7 @@
 package alttp
 
 import (
+	"bytes"
 	"encoding/binary"
 	"testing"
 
@@ -158,6 +159,7 @@ func TestLagCheck_Budgets(t *testing.T) {
 		e.ROM[pak] = op
 	}
 	p.addSpan(t, "Link OAM copy", "linkOAMCopy_time", "linkOAMCopy_late")
+	p.addSpan(t, "full OAM copy", "fullOAM_time", "fullOAM_done")
 	p.addSpan(t, "link color", "linkColor_time", "linkColorExit")
 	p.addSpan(t, "sfx", "sfx_time", "sfxSkip")
 	p.addSpan(t, "manip pending entry", "mp_time", "mp_done")
@@ -167,7 +169,7 @@ func TestLagCheck_Budgets(t *testing.T) {
 		t.Helper()
 		e.WRAM[0x10], e.WRAM[0x11] = 0x07, 0x00
 		e.WRAM[0xA0], e.WRAM[0xA1] = 0x12, 0x00
-		e.SRAM[gatesAddr&0x7FFF] = gateSprites
+		e.SRAM[gatesAddr&0x7FFF] = gateSprites | gateFullOAM
 		setup()
 		setPPULine(e, 0)
 		e.CPU.Reset()
@@ -202,11 +204,27 @@ func TestLagCheck_Budgets(t *testing.T) {
 		})
 	}
 
+	// the full OAM copy is the OAM buffer, its extended attributes and the scroll, counted:
+	full := sram(fullOAMAddr)
+	if !bytes.Equal(full[fullOAMEntries:fullOAMEntries+0x200], e.WRAM[0x0800:0x0A00]) ||
+		!bytes.Equal(full[fullOAMExt:fullOAMExt+0x80], e.WRAM[0x0A20:0x0AA0]) {
+		t.Errorf("the full OAM copy isn't the OAM buffer")
+	}
+	wantX := binary.LittleEndian.Uint16(e.WRAM[0xE2:]) - binary.LittleEndian.Uint16(e.WRAM[0x11A:])
+	wantY := binary.LittleEndian.Uint16(e.WRAM[0xE8:]) - binary.LittleEndian.Uint16(e.WRAM[0x11C:])
+	if x, y := binary.LittleEndian.Uint16(full[fullOAMScroll:]), binary.LittleEndian.Uint16(full[fullOAMScroll+2:]); x != wantX || y != wantY {
+		t.Errorf("the full OAM copy's scroll (%04x,%04x); want (%04x,%04x)", x, y, wantX, wantY)
+	}
+	if n := full[fullOAMCount]; n != 3 {
+		t.Errorf("the full OAM copy counted %d copies; want 3", n)
+	}
+
 	for _, s := range []struct {
 		name   string
 		budget int
 	}{
 		{"Link OAM copy", linkOAMCopyCycles},
+		{"full OAM copy", fullOAMCopyCycles},
 		{"link color", linkColorCycles},
 		{"sfx", sfxCycles},
 		// RoomDraw_16x16Single is an RTL in the test ROM:

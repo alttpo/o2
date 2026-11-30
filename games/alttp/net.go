@@ -64,6 +64,8 @@ type netState struct {
 	spectator     bool
 	// the server supports set-sectors and broadcast-sectors (the join-ack's AckMultiSector):
 	multiSector bool
+	// the server supports set-watching, broadcast-watchers and watched (AckWatch):
+	watchSupported bool
 	// a spectator join found no group; the next one waits until then:
 	noGroupUntil time.Time
 	// the server refused the password (or lack of one), or can't take a spectator; no more joins until the group,
@@ -79,6 +81,18 @@ type netState struct {
 	sectors     []uint32
 	sectorSent  time.Time
 	sectorAcked bool
+
+	// the players the Spectate views watch, by index, as last sent (set-watching), and whether that was acked; see
+	// tickWatch:
+	watchSeq   uint8
+	watchSet   bool
+	watching   []uint16
+	watchSent  time.Time
+	watchAcked bool
+	// watchedAny is whether this session ever watched anyone: until then the server's set is empty, as o2's is:
+	watchedAny bool
+	// watchers is how many clients watch the local player, as the server last said (watched, echo-reply):
+	watchers int
 
 	// the packets the spectator gate refused, by kind and in all (see sendRaw):
 	refused      [256]atomic.Int64
@@ -148,7 +162,7 @@ func (g *Game) sendRaw(kind string, pkt []byte) {
 func spectatorAllowed(kind protocol05.Kind) bool {
 	switch kind {
 	case protocol05.JoinGroup, protocol05.LeaveGroup, protocol05.JoinSector, protocol05.LeaveSector,
-		protocol05.SetSectors, protocol05.Echo, protocol05.WhoIs, protocol05.FactGet:
+		protocol05.SetSectors, protocol05.SetWatching, protocol05.Echo, protocol05.WhoIs, protocol05.FactGet:
 		return true
 	}
 	return false
@@ -217,6 +231,9 @@ func (g *Game) tickNet(now time.Time) {
 		var flags uint8
 		if spectator {
 			flags |= protocol05.JoinSpectator
+		} else {
+			// told when watched, to send the whole OAM table to the watchers then (see fulloam.go):
+			flags |= protocol05.JoinWatchable
 		}
 		pkt, err := protocol05.MakeJoin(&protocol05.Join{
 			JoinSeq:   ns.joinSeq,
@@ -234,6 +251,7 @@ func (g *Game) tickNet(now time.Time) {
 		g.sendRaw("join", pkt)
 	}
 	g.tickSector(now)
+	g.tickWatch(now)
 	if h := g.spectateHubIfAny(); ns.spectator || (h != nil && h.HasViews()) {
 		g.spectateFetchFacts(now)
 	}
@@ -302,6 +320,68 @@ func (g *Game) inLocalSector(sector uint32) bool {
 	return slices.Contains(g.localSectors(), sector)
 }
 
+// watchedIndexes returns the indexes of the players the Spectate views show, sorted and without duplicates, but the
+// local player's: the server tells each of them it's watched, and they send their whole OAM table to their watchers
+// (see fulloam.go). Watching oneself is free: the views draw the local player from its own SNES.
+func (g *Game) watchedIndexes() []uint16 {
+	var indexes []uint16
+	for _, name := range g.spectatedPlayerNames() {
+		p := g.spectatedPlayer(name)
+		if p == nil || p == g.spectateSelf || p == g.local || p.Index() < 0 {
+			continue
+		}
+		indexes = append(indexes, uint16(p.Index()))
+	}
+	slices.Sort(indexes)
+	indexes = slices.Compact(indexes)
+	if len(indexes) > protocol05.MaxWatching {
+		indexes = indexes[:protocol05.MaxWatching]
+	}
+	return indexes
+}
+
+// tickWatch sends the players the views watch when they changed (set-watching), and resends them until acked, to a
+// server that supports it.
+func (g *Game) tickWatch(now time.Time) {
+	ns := &g.net
+	if !g.netJoined() || !ns.watchSupported {
+		return
+	}
+	indexes := g.watchedIndexes()
+	if !ns.watchedAny && len(indexes) == 0 {
+		// nothing to tell the server, which starts with no one watched:
+		return
+	}
+	ns.watchedAny = true
+	if !ns.watchSet || !slices.Equal(indexes, ns.watching) {
+		ns.watchSeq++
+		ns.watchSet, ns.watching = true, indexes
+		ns.watchAcked = false
+		ns.watchSent = time.Time{}
+	}
+	if ns.watchAcked || now.Sub(ns.watchSent) < netResend {
+		return
+	}
+	ns.watchSent = now
+	g.sendRaw("watch", protocol05.MakeSetWatching(ns.watchSeq, ns.watching))
+}
+
+// setWatchers notes how many clients watch the local player, as the server said.
+func (g *Game) setWatchers(n int) {
+	ns := &g.net
+	if n == ns.watchers {
+		return
+	}
+	g.log.Printf("alttp: watched by %d\n", n)
+	ns.watchers = n
+}
+
+// watchedRemotely reports whether other clients watch the local player.
+func (g *Game) watchedRemotely() bool {
+	ns := &g.net
+	return ns.watchSupported && ns.watchers > 0 && !ns.spectator && g.local.Index() >= 0
+}
+
 // tickSector sends the sector set when it changed, and resends it until acked: set-sectors when the server supports
 // it, else join-sector or leave-sector.
 func (g *Game) tickSector(now time.Time) {
@@ -338,6 +418,7 @@ func (g *Game) netDisconnected() {
 	ns.authBlocked = false
 	ns.sentSpectator, ns.spectator = false, false
 	ns.sectorSet, ns.sectorAcked = false, false
+	ns.watchSet, ns.watchAcked, ns.watchers = false, false, 0
 }
 
 // sendEcho sends an echo to measure the round trip and the server's clock: every 500 ms (slowbeat) for the first
@@ -634,6 +715,7 @@ func (g *Game) handleNetMessage(msg []byte) (err error) {
 			return
 		}
 		ns.multiSector = m.AckFlags&protocol05.AckMultiSector != 0
+		ns.watchSupported = m.AckFlags&protocol05.AckWatch != 0
 		ns.noGroupUntil = time.Time{}
 		if ns.sentSpectator {
 			if m.AckFlags&protocol05.AckSpectator == 0 {
@@ -650,6 +732,7 @@ func (g *Game) handleNetMessage(msg []byte) (err error) {
 			if !wasJoined {
 				ns.echoes = 0
 				ns.sectorSet, ns.sectorAcked = false, false
+				ns.watchSet, ns.watchAcked, ns.watchers = false, false, 0
 				g.factsJoined()
 				// we were a player until now:
 				g.detachLocal()
@@ -669,6 +752,7 @@ func (g *Game) handleNetMessage(msg []byte) (err error) {
 		if !wasJoined {
 			ns.echoes = 0
 			ns.sectorSet, ns.sectorAcked = false, false
+			ns.watchSet, ns.watchAcked, ns.watchers = false, false, 0
 			g.factsJoined()
 		}
 		g.assignLocalIndex(int(m.PlayerIndex))
@@ -706,6 +790,15 @@ func (g *Game) handleNetMessage(msg []byte) (err error) {
 		ns.echoes++
 		g.lastServerTime, g.lastServerRecvTime = m.ServerTime, now
 		g.clock.echo(m.ClientTime, m.ServerTime.UnixNano(), now)
+		if m.HasWatchers {
+			g.setWatchers(int(m.Watchers))
+		}
+	case protocol05.WatchAck:
+		if m.WatchSeq == ns.watchSeq {
+			ns.watchAcked = true
+		}
+	case protocol05.Watched:
+		g.setWatchers(int(m.Watchers))
 	case protocol05.PlayerInfo:
 		for _, e := range m.Players {
 			g.playerInfo(e, now)

@@ -91,3 +91,19 @@ receivers place them with the offsets of the last location received.
    only on join, shrink the times and sector. Roughly halves the per-packet cost.
 
 Rough result of 1-5: upstream from ~50 to ~10-15 KiB/s, downstream down by the same factor or more.
+
+## Spectate views (o2 only)
+
+Watching costs only the watcher and the watched, and only while they watch:
+
+- A view joins the sectors of the player it shows (set-sectors), so the watcher receives what the players in that
+  room or area receive. A view of the local player adds nothing: it's drawn from the packets o2 sends anyway, and
+  opening it catches up from them locally (`spectateSelfCatchUp`) instead of sending everything to the group again.
+- **The whole OAM table** (`fulloam.go`, message 0x27) goes only to the clients watching a player (set-watching,
+  broadcast-watchers; o2-server's `p5watch.go`), and only while someone does: the server tells each player its
+  watcher count (watched, and in echo-replies), and o2 turns the patch's copy of the OAM buffer on (`gateFullOAM`)
+  only then, or while a view of its own shows it. Per packet: 9 B (scroll, sprite sheets, count) + 5 B per entry on
+  screen, plus the sprite palettes the entries use when they change (32 B each, again every 64 frames) and the p5
+  relay header, sent when it changes and every 8 frames. With 20-40 entries on screen that's about 110-210 B, up
+  to 60 a second while things move: about 7-13 KiB/s per watched player per watcher, nothing otherwise. Watching
+  oneself reads the table from the SNES (3 reads of the 649-byte copy a frame) and sends nothing.

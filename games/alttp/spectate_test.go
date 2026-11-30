@@ -95,7 +95,8 @@ func newSpectatorScenario(t *testing.T, withSpectator bool) *spectatorScenario {
 		_ = body
 	}
 	h.s.onDeliver = func(from, to int, pkt []byte) {
-		if from == specConn && to != specConn {
+		if k, _, _ := protocol05.Header(pkt); from == specConn && to != specConn && k != protocol05.Watched {
+			// (the server tells the players it watches that they're watched, so they send their OAM tables)
 			t.Errorf("the spectator's packet reached c[%d]", to)
 		}
 		if to != specConn {
@@ -235,15 +236,26 @@ func TestSpectator_SendsNothing(t *testing.T) {
 	}
 	t.Logf("%d player sector packets, %d while the spectator was in their sector; spectator sent %v", len(h.bcasts), inside, h.specSent)
 
-	// the players' games are byte-identical to a run without the spectator:
+	// the players' games are byte-identical to a run without the spectator, but for their whole OAM table, which
+	// they copy for it while it watches (the gate, the copy, and remoteFrame starting the lines later the copy takes):
 	ref := newSpectatorScenario(t, false)
 	ref.script()
+	watched := func(sram []byte) []byte {
+		s := append([]byte(nil), sram...)
+		s[gatesAddr&0x7FFF] &^= gateFullOAM
+		clear(s[fullOAMAddr&0x7FFF : (fullOAMAddr+fullOAMSize)&0x7FFF])
+		clear(s[(remoteReplayAddr+rpStartLine)&0x7FFF : (remoteReplayAddr+rpStartLine+2)&0x7FFF])
+		return s
+	}
 	for i := range h.gs {
 		if !bytes.Equal(h.gs[i].e.WRAM[:], ref.gs[i].e.WRAM[:]) {
 			t.Errorf("g%d: WRAM differs with a spectator: first at $%04x", i+1, firstDiff(h.gs[i].e.WRAM[:], ref.gs[i].e.WRAM[:]))
 		}
-		if !bytes.Equal(h.gs[i].e.SRAM[:], ref.gs[i].e.SRAM[:]) {
-			t.Errorf("g%d: SRAM differs with a spectator: first at $%04x", i+1, firstDiff(h.gs[i].e.SRAM[:], ref.gs[i].e.SRAM[:]))
+		if a, b := watched(h.gs[i].e.SRAM[:]), watched(ref.gs[i].e.SRAM[:]); !bytes.Equal(a, b) {
+			t.Errorf("g%d: SRAM differs with a spectator: first at $%04x", i+1, firstDiff(a, b))
+		}
+		if h.gs[i].e.SRAM[gatesAddr&0x7FFF]&gateFullOAM == 0 {
+			t.Errorf("g%d: watched without its full OAM gate", i+1)
 		}
 		if n, m := len(h.gs[i].g.RemotePlayers()), len(ref.gs[i].g.RemotePlayers()); n != m {
 			t.Errorf("g%d: %d remote players with a spectator, %d without", i+1, n, m)

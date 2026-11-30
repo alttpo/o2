@@ -486,7 +486,9 @@ in parallel and a slow one never holds up the others.
 
 ## Limitations (accepted)
 
-- Enemies, bosses, items dropped on the floor, ancillae not in a player's OAM list, the HUD and dialogs aren't drawn.
+- Enemies, bosses, items dropped on the floor and ancillae not in a player's OAM list aren't drawn for players whose
+  client doesn't send its whole OAM table (19), nor while the server doesn't support watching; the HUD and dialogs
+  aren't drawn.
   A room's other objects (crystal switches, statues, NPCs, keys) are drawn as the room loads them (15), not as they
   move afterwards, and the overworld's NPCs aren't drawn.
 - Screen transitions draw the room or area being entered beside the one left once its scene has loaded (a few ms
@@ -508,7 +510,8 @@ in parallel and a slow one never holds up the others.
 - A spectator can't create a group: joining a group with no players gets `P5NakNoGroup`, and o2 retries every few
   seconds.
 - At most 16 spectators per group, on top of the player slots.
-- Players aren't told that someone is spectating.
+- Players aren't told who is spectating; since 19 they're told how many clients watch them (spectators and players'
+  views alike), so that they send their whole OAM table only then.
 - At most 8 sectors per client and 8 sectors per broadcast-sectors (`p5MaxSectors`), so at most 8 views per spectator.
 
 ## Status
@@ -703,3 +706,24 @@ in parallel and a slow one never holds up the others.
   - Watching oneself costs no bandwidth: a view opening on the local player used to send everything again to the
     group (`sendState.catchUp` forced the newPeer refreshes). `spectateSelfCatchUp` now serializes the location,
     save data, room state, map16 log and the sprite palettes already sent straight into `spectateSelf`.
+- [x] 19. The whole OAM table, paid for only while someone watches (`games/alttp/fulloam.go`, o2-server's
+  `p5watch.go`):
+  - Protocol: set-watching (`0x0D`: `seq u8, n u8, n × index u16`, at most 8, acked by watch-ack `0x8C`), which
+    spectators may send too; broadcast-watchers (`0x0E`: data relayed as relay-all to the clients watching the
+    sender); watched (`0x8D`: `watchers u16`) to a player that joined with `JoinWatchable` whenever its count
+    changes, and the count after the times of its echo-replies; `AckWatch` in the join-ack. A player watching itself
+    doesn't count. `Hub` does the same for the tests (`TestHubWatching`, o2-server's `TestP5Watching`).
+  - o2 sends the indexes its views show but its own (`tickWatch`), never an empty set until it watched someone.
+  - The patch copies the OAM buffer, its extended attributes, the scroll offsets and the 4 sprite sheets of OBJ name
+    table 1 (`$7EC2FC`) to SRAM `$707C20` after the module and before remoteFrame, behind `gateFullOAM` and a time
+    check (about 840 cycles; 12 with the gate off). o2 sets the gate while it's watched or a view of its own shows
+    it, reads the copy in 3 reads only then, and sends `MsgOAM` (0x27: scroll, sheets, the entries on screen) with
+    the palettes they use to the watchers, when it changes and every 8 frames, at once to a new watcher; a view of
+    its own decodes it without sending it (`TestFullOAM_OnlyWhileWatched`: the same bytes sent with the view as
+    without).
+  - Views draw a fresh OAM table in place of the player's Link sprites and the room's objects: chrs $00-$3F by the
+    player's bindings, $40-$FF from the common chrs, name table 1 from the sheets the message names, decompressed
+    from the ROM (`spriteSheetChrs`, checked against the game's own `InitializeTilesets`; tests without a game use
+    the loader's, `Loader.ObjChrOf`). The sheets depend on the areas before (a sprite set keeps the last sheets where
+    it names none), which is why they're sent rather than loaded with the scene. `TestEndToEndFullOAM` is
+    pixel-identical to bsnes-headless with every sprite, enemies included, in three areas and a castle room.

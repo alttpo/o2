@@ -180,6 +180,7 @@ func (g *Game) enqueueSpriteReads(q []snes.Read) []snes.Read {
 		// the item receipt's tiles, while Link holds an item up or one rises from a chest:
 		q = g.readEnqueue(q, 0xF50000|receiptTilesWRAM, receiptTilesSize, nil)
 	}
+	q = g.enqueueFullOAMReads(q)
 	return g.readEnqueue(q, linkOAMCopyPak, linkOAMCopyReadSize, nil)
 }
 

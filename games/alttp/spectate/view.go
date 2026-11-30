@@ -383,12 +383,19 @@ func (r *renderer) draw(pix []byte, roster *Roster, name, camera string, now tim
 		}
 		r.carry, r.carryName = r.cgram, name
 	}
-	// the room's objects behind the players:
+	// the room's objects behind the players, unless the player's whole OAM table has them as they are:
 	clear(r.sprites[:])
-	if !r.noObjects {
+	if !r.noObjects && !(p.InGame && p.OAMFresh(now)) {
 		r.sprites.drawObjects(scene, x, y, &r.cgram, r.layers.Crystal)
 	}
-	r.sprites.drawPlayersOver(roster, p, x, y, &r.cgram, r.h.commonChrs(p), now)
+	// the player's name table 1 for their whole OAM table: the sheets they have, else the room's or area's:
+	objChr := screen.ObjChr
+	if p.OAMFresh(now) {
+		if b := r.h.objChr(p.OAMSheets); b != nil {
+			objChr = b
+		}
+	}
+	r.sprites.drawPlayersOver(roster, p, x, y, &r.cgram, r.h.commonChrs(p), objChr, now)
 	sc := screensOf(screen)
 	if screen == scene {
 		sc = dark.apply(sc, screen.Effect)

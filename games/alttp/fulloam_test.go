@@ -1,0 +1,204 @@
+package alttp
+
+import (
+	"bytes"
+	"io"
+	"o2/client/protocol05"
+	"o2/games/alttp/underworldmap"
+	"o2/snes"
+	"os"
+	"testing"
+	"time"
+)
+
+// The sprite sheets o2 decompresses for the views' OBJ name table 1 (spriteSheetChrs) are the ones the game's own
+// InitializeTilesets loads, in the views' loader's emulator, for the sheets a sprite set can name ($0C and up; those
+// below are the uncompressed common sheets, which LoadCommonSprites loads).
+func TestSpriteSheetChrs_MatchGame(t *testing.T) {
+	for _, tc := range []struct{ name, env, path string }{
+		{"US", "O2_TEST_ROM_US", "../../../alttp-us.sfc"},
+		{"JP", "O2_TEST_ROM_JP", "../../../alttp-jp.sfc"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := os.Getenv(tc.env)
+			if path == "" {
+				path = tc.path
+			}
+			contents, err := os.ReadFile(path)
+			if err != nil {
+				t.Skipf("no %s ROM available (set %s): %v", tc.name, tc.env, err)
+			}
+			rom, err := snes.NewROM(path, contents)
+			if err != nil {
+				t.Fatal(err)
+			}
+			g := NewGame(rom)
+			l := underworldmap.NewLoader(contents)
+			for n := 0x0C; n < 0x60; n += 4 {
+				sheets := [4]uint8{uint8(n), uint8(n + 1), uint8(n + 2), uint8(n + 3)}
+				want, err := l.ObjChrOf(sheets)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for k, s := range sheets {
+					got, err := g.spriteSheetChrs(s)
+					if err != nil {
+						t.Fatalf("sheet $%02x: %v", s, err)
+					}
+					o := (0x100 + k*0x40) * 32
+					if !bytes.Equal(got, want[o:o+0x40*32]) {
+						t.Errorf("sheet $%02x differs from the game's", s)
+					}
+				}
+			}
+		})
+	}
+}
+
+// MsgOAM goes through serialization unchanged, and only the entries on screen are sent.
+func TestFullOAM_Message(t *testing.T) {
+	var buf [fullOAMSize]byte
+	for i := 0; i < 0x80; i++ {
+		buf[fullOAMEntries+i*4+1] = 0xF0
+	}
+	copy(buf[fullOAMEntries+5*4:], []byte{0x10, 0x20, 0x30, 0x2F})
+	buf[fullOAMExt+5] = 0x03
+	copy(buf[fullOAMEntries+9*4:], []byte{0x40, 0x50, 0x60, 0x0B})
+	entries := fullOAMEntriesOf(buf[:])
+	if len(entries) != 2 || entries[0] != (fullOAMEntry{0x10, 0x20, 0x30, 0x2F, 0x03}) ||
+		entries[1] != (fullOAMEntry{0x40, 0x50, 0x60, 0x0B, 0x00}) {
+		t.Fatalf("entries %v", entries)
+	}
+	var b bytes.Buffer
+	if err := SerializeOAM(&b, -3, 0x1234, [4]uint8{1, 2, 3, 4}, entries); err != nil {
+		t.Fatal(err)
+	}
+	g := &Game{}
+	var p Player
+	r := bytes.NewReader(b.Bytes()[1:])
+	if err := g.DeserializeOAM(&p, r); err != nil {
+		t.Fatal(err)
+	}
+	if r.Len() != 0 {
+		t.Fatalf("%d bytes left", r.Len())
+	}
+	if p.OAM.xoffs != -3 || p.OAM.yoffs != 0x1234 || p.OAM.sheets != [4]uint8{1, 2, 3, 4} || len(p.OAM.entries) != 2 ||
+		p.OAM.entries[1] != entries[1] || time.Since(p.OAM.received) > time.Minute {
+		t.Fatalf("deserialized %+v", p.OAM)
+	}
+	_ = io.EOF
+}
+
+// The whole OAM table costs nothing until someone watches: no copy, no reads and no packets while nobody does or
+// while a player watches only itself (its own view gets the table from its SNES), and broadcast-watchers to the
+// watcher alone while another player watches; it stops when they stop.
+func TestFullOAM_OnlyWhileWatched(t *testing.T) {
+	h := newSpectatorScenario(t, false)
+	h.inRoom(0, rmRoom)
+	h.inRoom(1, rmOtherRoom)
+	h.inArea(2, 0x1E)
+	for i := range h.gs {
+		h.gs[i].g.SetTTL(h.gs[i].g.local, 255)
+	}
+	g1 := h.gs[0]
+	// g1's screen shows Link and an enemy of name table 1, and its sprite sheets:
+	g1.beforeEmulate = func() {
+		e := g1.e
+		for i := 0; i < 0x80; i++ {
+			e.WRAM[0x0800+i*4+1] = 0xF0
+		}
+		copy(e.WRAM[0x0800+0x10*4:], []byte{0x30, 0x38, 0x00, 0x2E})
+		copy(e.WRAM[0x0800+0x40*4:], []byte{0x60, 0x70, 0x80, 0x2B})
+		e.WRAM[0x0A20+0x10], e.WRAM[0x0A20+0x40] = 0x02, 0x02
+		copy(e.WRAM[0xC2FC:], []byte{0x46, 0x47, 0x48, 0x49})
+	}
+	// what g1 sends and its bytes, and the relays of g1 each client gets:
+	var watchers, watch, bytesSent int
+	got := map[int]int{}
+	h.s.onRequest = func(from int, pkt []byte) {
+		if from != 0 {
+			return
+		}
+		bytesSent += len(pkt)
+		switch k, _, _ := protocol05.Header(pkt); k {
+		case protocol05.BroadcastWatchers:
+			watchers++
+		case protocol05.SetWatching:
+			watch++
+		}
+	}
+	h.s.onDeliver = func(from, to int, pkt []byte) {
+		if m, err := protocol05.Decode(pkt); err == nil && from == 0 && m.Kind == protocol05.RelayAll {
+			if bytes.Contains(m.Data, []byte{byte(MsgOAM)}) {
+				got[to]++
+			}
+		}
+	}
+	gate := func() bool { return g1.e.SRAM[gatesAddr&0x7FFF]&gateFullOAM != 0 }
+	// past the join's catch-ups, and lined up with the refreshes, so that the windows compared send the same:
+	h.frames(64)
+	for h.gs[0].g.monotonicFrameTime%64 != 0 {
+		h.frame()
+	}
+	bytesSent = 0
+	h.frames(64)
+	base := bytesSent
+	if watchers != 0 || gate() || watch != 0 {
+		t.Fatalf("unwatched: %d broadcast-watchers, gate %v, %d set-watching", watchers, gate(), watch)
+	}
+
+	// g1 watching itself: its view gets its OAM table, and it sends nothing more than before:
+	hub := g1.g.SpectateHub()
+	self, _ := hub.Open(1)
+	self.SetPlayer("g1")
+	bytesSent = 0
+	h.frames(64)
+	if watchers != 0 || watch != 0 {
+		t.Errorf("watching itself: %d broadcast-watchers, %d set-watching", watchers, watch)
+	}
+	if bytesSent > base {
+		t.Errorf("watching itself: g1 sent %d bytes in 64 frames; %d without its view", bytesSent, base)
+	}
+	t.Logf("g1 sent %d bytes in 64 frames watching itself, %d without its view", bytesSent, base)
+	if !gate() {
+		t.Errorf("watching itself: the full OAM gate is off")
+	}
+	p := hub.Roster().Player("g1")
+	if p == nil || len(p.OAM) != 2 || p.OAM[1].B != [5]uint8{0x60, 0x70, 0x80, 0x2B, 0x02} ||
+		p.OAMSheets != [4]uint8{0x46, 0x47, 0x48, 0x49} {
+		t.Fatalf("g1's own view of its OAM: %+v", p)
+	}
+	self.Close()
+
+	// g2 watching g1:
+	g2 := h.gs[1].g
+	v, _ := g2.SpectateHub().Open(1)
+	v.SetPlayer("g1")
+	h.frames(20)
+	if g1.g.net.watchers != 1 || !gate() || watchers == 0 {
+		t.Fatalf("watched by g2: watchers %d, gate %v, %d broadcast-watchers", g1.g.net.watchers, gate(), watchers)
+	}
+	if got[1] == 0 || got[2] != 0 {
+		t.Fatalf("the OAM table went to %v", got)
+	}
+	q := g2.SpectateHub().Roster().Player("g1")
+	if q == nil || len(q.OAM) != 2 || q.OAM[0].B != [5]uint8{0x30, 0x38, 0x00, 0x2E, 0x02} || q.OAMAt.IsZero() ||
+		q.OAMSheets != [4]uint8{0x46, 0x47, 0x48, 0x49} {
+		t.Fatalf("g2's view of g1's OAM: %+v", q)
+	}
+	// unchanged, it's sent again every fullOAMRefresh frames:
+	n := watchers
+	h.frames(4 * fullOAMRefresh)
+	if d := watchers - n; d < 3 || d > 5 {
+		t.Errorf("an unchanged OAM table sent %d times in %d frames", d, 4*fullOAMRefresh)
+	}
+
+	// g2 stops watching:
+	v.Close()
+	h.frames(10)
+	n = watchers
+	h.frames(20)
+	if g1.g.net.watchers != 0 || gate() || watchers != n {
+		t.Errorf("unwatched again: watchers %d, gate %v, %d broadcast-watchers", g1.g.net.watchers, gate(), watchers-n)
+	}
+}

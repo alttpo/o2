@@ -33,6 +33,10 @@ const (
 	SetSectors = Kind(0x0B)
 	// BroadcastSectors sends data once to every client in any of 1..MaxSectors sectors; each gets a RelaySector:
 	BroadcastSectors = Kind(0x0C)
+	// SetWatching replaces the players the client watches (at most MaxWatching, by index); acked with WatchAck:
+	SetWatching = Kind(0x0D)
+	// BroadcastWatchers sends data to the clients watching the sender, each as a RelayAll:
+	BroadcastWatchers = Kind(0x0E)
 )
 
 // server → client:
@@ -48,12 +52,17 @@ const (
 	FactData    = Kind(0x89)
 	RelayAll    = Kind(0x8A)
 	RelaySector = Kind(0x8B)
+	// WatchAck acks a SetWatching by its seq:
+	WatchAck = Kind(0x8C)
+	// Watched tells a player that joined with JoinWatchable how many clients watch it, when that changes:
+	Watched = Kind(0x8D)
 )
 
 var kindNames = map[Kind]string{
 	JoinGroup: "joinGroup", LeaveGroup: "leaveGroup", JoinSector: "joinSector", LeaveSector: "leaveSector",
 	Echo: "echo", WhoIs: "whoIs", FactPut: "factPut", FactGet: "factGet", BroadcastAll: "broadcastAll",
 	BroadcastSector: "broadcastSector", SetSectors: "setSectors", BroadcastSectors: "broadcastSectors",
+	SetWatching: "setWatching", BroadcastWatchers: "broadcastWatchers", WatchAck: "watchAck", Watched: "watched",
 	JoinAck: "joinAck", JoinNak: "joinNak", SectorAck: "sectorAck", EchoReply: "echoReply", PlayerInfo: "playerInfo",
 	PlayerLeft: "playerLeft", FactStatus: "factStatus", FactList: "factList", FactData: "factData",
 	RelayAll: "relayAll", RelaySector: "relaySector",
@@ -78,6 +87,8 @@ const (
 const (
 	// JoinSpectator joins hidden and receive-only:
 	JoinSpectator = 1 << 0
+	// JoinWatchable: the client reads Watched, and the watcher count its EchoReply then carries:
+	JoinWatchable = 1 << 1
 )
 
 // join-ack flags:
@@ -86,6 +97,8 @@ const (
 	AckSpectator = 1 << 0
 	// AckMultiSector: the server supports set-sectors and broadcast-sectors:
 	AckMultiSector = 1 << 1
+	// AckWatch: the server supports set-watching, broadcast-watchers and watched:
+	AckWatch = 1 << 2
 )
 
 const (
@@ -95,6 +108,8 @@ const (
 	MaxSectors = 8
 	// MaxSpectators is the most spectators a group can have:
 	MaxSpectators = 16
+	// MaxWatching is the most players a client can watch at once:
+	MaxWatching = MaxSectors
 )
 
 // player-left reasons:
@@ -293,6 +308,20 @@ func MakeSetSectors(seq uint8, sectors []uint32) []byte {
 	return b
 }
 
+// MakeSetWatching replaces the players the client watches with indexes (at most MaxWatching; none watches no one).
+func MakeSetWatching(seq uint8, indexes []uint16) []byte {
+	b := append(start(SetWatching, 2+2*len(indexes)), seq, uint8(len(indexes)))
+	for _, i := range indexes {
+		b = binary.LittleEndian.AppendUint16(b, i)
+	}
+	return b
+}
+
+// MakeBroadcastWatchers sends data to the clients watching the sender.
+func MakeBroadcastWatchers(data []byte) []byte {
+	return append(start(BroadcastWatchers, len(data)), data...)
+}
+
 func MakeEcho(clientTime int64) []byte {
 	return binary.LittleEndian.AppendUint64(start(Echo, 8), uint64(clientTime))
 }
@@ -377,6 +406,10 @@ type Message struct {
 	Reason      uint8     // JoinNak, PlayerLeft
 	SectorSeq   uint8     // SectorAck
 	ClientTime  int64     // EchoReply
+	WatchSeq    uint8     // WatchAck
+	// Watchers is how many clients watch the player (Watched, and EchoReply when HasWatchers):
+	Watchers    uint16
+	HasWatchers bool
 
 	Players []PlayerInfoEntry // PlayerInfo
 	Facts   []FactEntry       // FactList
@@ -413,6 +446,13 @@ func Decode(pkt []byte) (m Message, err error) {
 	case EchoReply:
 		m.ClientTime = int64(r.u64())
 		m.ServerTime = time.Unix(0, int64(r.u64()))
+		if r.err == nil && len(r.b) >= 2 {
+			m.Watchers, m.HasWatchers = r.u16(), true
+		}
+	case WatchAck:
+		m.WatchSeq = r.u8()
+	case Watched:
+		m.Watchers, m.HasWatchers = r.u16(), true
 	case PlayerInfo:
 		for r.err == nil && len(r.b) > 0 {
 			e := PlayerInfoEntry{PlayerIndex: r.u16()}
@@ -471,9 +511,21 @@ func MakeJoinNak(reason uint8) []byte { return append(start(JoinNak, 1), reason)
 
 func MakeSectorAck(seq uint8) []byte { return append(start(SectorAck, 1), seq) }
 
-func MakeEchoReply(clientTime int64, serverTime time.Time) []byte {
-	b := binary.LittleEndian.AppendUint64(start(EchoReply, 16), uint64(clientTime))
-	return binary.LittleEndian.AppendUint64(b, uint64(serverTime.UnixNano()))
+// MakeEchoReply makes an echo-reply; with watchers, the count a server sends a client that joined with
+// JoinWatchable.
+func MakeEchoReply(clientTime int64, serverTime time.Time, watchers ...uint16) []byte {
+	b := binary.LittleEndian.AppendUint64(start(EchoReply, 18), uint64(clientTime))
+	b = binary.LittleEndian.AppendUint64(b, uint64(serverTime.UnixNano()))
+	for _, n := range watchers {
+		b = binary.LittleEndian.AppendUint16(b, n)
+	}
+	return b
+}
+
+func MakeWatchAck(seq uint8) []byte { return append(start(WatchAck, 1), seq) }
+
+func MakeWatched(watchers uint16) []byte {
+	return binary.LittleEndian.AppendUint16(start(Watched, 2), watchers)
 }
 
 func MakePlayerInfo(es []PlayerInfoEntry) []byte {
@@ -533,12 +585,13 @@ type Request struct {
 	Sector     uint32        // JoinSector, BroadcastSector (target)
 	Sectors    []uint32      // SetSectors, BroadcastSectors; JoinSector and BroadcastSector as one, LeaveSector as none
 	ClientTime int64         // Echo
-	Indexes    []uint16      // WhoIs
+	Indexes    []uint16      // WhoIs, SetWatching
+	WatchSeq   uint8         // SetWatching
 	FactNum    uint8         // FactPut
 	FactSize   int           // FactPut
 	Chunk      int           // FactPut
 	Gets       []FactRequest // FactGet
-	Data       []byte        // FactPut, BroadcastAll, BroadcastSector
+	Data       []byte        // FactPut, BroadcastAll, BroadcastSector, BroadcastWatchers
 }
 
 // DecodeRequest decodes a client → server packet.
@@ -597,8 +650,15 @@ func DecodeRequest(pkt []byte) (q Request, err error) {
 		for len(r.b) >= 11 {
 			q.Gets = append(q.Gets, FactRequest{PlayerIndex: r.u16(), FactNum: r.u8(), Chunks: r.u64()})
 		}
-	case BroadcastAll:
+	case BroadcastAll, BroadcastWatchers:
 		q.Data = r.rest()
+	case SetWatching:
+		q.WatchSeq = r.u8()
+		n := int(r.u8())
+		q.Indexes = []uint16{}
+		for i := 0; i < n && r.err == nil; i++ {
+			q.Indexes = append(q.Indexes, r.u16())
+		}
 	case BroadcastSector:
 		q.Sector = r.u32()
 		q.Sectors = []uint32{q.Sector}

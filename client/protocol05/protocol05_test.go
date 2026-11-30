@@ -128,7 +128,7 @@ func TestHubSpectator(t *testing.T) {
 	join(1, 1, 0)
 	join(2, 2, 0)
 	out := join(9, 9, JoinSpectator)
-	if m, _ := Decode(out[0].Pkt); m.Kind != JoinAck || m.AckFlags != AckSpectator|AckMultiSector {
+	if m, _ := Decode(out[0].Pkt); m.Kind != JoinAck || m.AckFlags != AckSpectator|AckMultiSector|AckWatch {
 		t.Fatalf("spectator ack %+v", m)
 	}
 	for _, d := range out {
@@ -167,5 +167,83 @@ func TestHubSpectator(t *testing.T) {
 	}
 	if out := l.Handle(1, MakeSetSectors(1, []uint32{1})); len(out) != 0 {
 		t.Fatalf("legacy set-sectors answered")
+	}
+}
+
+// Watching: a player that joined with JoinWatchable is told how many clients watch it, and its broadcast-watchers go to
+// them alone, as relay-all.
+func TestHubWatching(t *testing.T) {
+	h := NewHub(func() time.Time { return time.Unix(1, 0) })
+	join := func(conn int, flags uint8) []Delivery {
+		b, _ := MakeJoin(&Join{JoinSeq: 1, SessionID: uint64(conn), Group: "g", Name: "p", Flags: flags})
+		return h.Handle(conn, b)
+	}
+	watched := func(out []Delivery, to int) (n int, ok bool) {
+		for _, d := range out {
+			if m, _ := Decode(d.Pkt); d.To == to && m.Kind == Watched {
+				n, ok = int(m.Watchers), true
+			}
+		}
+		return
+	}
+	join(1, JoinWatchable) // index 0
+	join(2, JoinWatchable) // index 1
+	join(3, 0)             // index 2, an older client
+	join(9, JoinSpectator)
+
+	out := h.Handle(9, MakeSetWatching(1, []uint16{0, 2}))
+	if m, _ := Decode(out[0].Pkt); out[0].To != 9 || m.Kind != WatchAck || m.WatchSeq != 1 {
+		t.Fatalf("watch ack %+v", m)
+	}
+	if n, ok := watched(out, 1); !ok || n != 1 {
+		t.Fatalf("player 0 told %d %v", n, ok)
+	}
+	if _, ok := watched(out, 3); ok {
+		t.Fatalf("an older client told it's watched")
+	}
+	// a player watching itself doesn't count; one watching another does:
+	out = h.Handle(2, MakeSetWatching(1, []uint16{0, 1}))
+	if n, ok := watched(out, 1); !ok || n != 2 {
+		t.Fatalf("player 0 told %d %v", n, ok)
+	}
+	if _, ok := watched(out, 2); ok {
+		t.Fatalf("player 1 told it's watched by itself")
+	}
+	// the echo carries the count:
+	out = h.Handle(1, MakeEcho(5))
+	if m, _ := Decode(out[0].Pkt); m.Kind != EchoReply || !m.HasWatchers || m.Watchers != 2 {
+		t.Fatalf("echo %+v", m)
+	}
+	out = h.Handle(3, MakeEcho(5))
+	if m, _ := Decode(out[0].Pkt); m.Kind != EchoReply || m.HasWatchers {
+		t.Fatalf("older client's echo %+v", m)
+	}
+	// broadcast-watchers reach the watchers only:
+	out = h.Handle(1, MakeBroadcastWatchers([]byte{7}))
+	got := map[int]bool{}
+	for _, d := range out {
+		if m, _ := Decode(d.Pkt); m.Kind == RelayAll && m.PlayerIndex == 0 && m.Data[0] == 7 {
+			got[d.To] = true
+		}
+	}
+	if len(got) != 2 || !got[9] || !got[2] {
+		t.Fatalf("broadcast-watchers went to %v", got)
+	}
+	if out = h.Handle(2, MakeBroadcastWatchers([]byte{7})); len(out) != 0 {
+		t.Fatalf("an unwatched player's broadcast-watchers went to %d", len(out))
+	}
+	// an older seq is ignored but acked:
+	out = h.Handle(9, MakeSetWatching(0, nil))
+	if n := h.Watchers(0); n != 2 {
+		t.Fatalf("an old set-watching applied: %d", n)
+	}
+	// watchers leaving:
+	out = h.Handle(9, MakeLeave())
+	if n, ok := watched(out, 1); !ok || n != 1 {
+		t.Fatalf("player 0 told %d %v after the spectator left", n, ok)
+	}
+	out = h.Handle(2, MakeLeave())
+	if n, ok := watched(out, 1); !ok || n != 0 {
+		t.Fatalf("player 0 told %d %v after player 1 left", n, ok)
 	}
 }

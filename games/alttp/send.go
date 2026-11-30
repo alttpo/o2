@@ -205,6 +205,8 @@ func (g *Game) sendPackets() {
 	if local.Module == 0x07 {
 		g.addRoom(&sector.gameBroadcastMessage)
 	}
+	// the whole OAM table, to the players watching and the local player's own views:
+	g.sendFullOAM()
 	if g.SyncEnemiesKilled {
 		g.addOnChange(&sector.gameBroadcastMessage, &st.enemiesKilled, enemiesKilledRefresh, g.SerializeEnemiesKilled)
 	}

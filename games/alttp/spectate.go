@@ -57,6 +57,9 @@ func (g *Game) SpectateHub() *spectate.Hub {
 		} else {
 			v.hub.SetCommonChrs(t)
 		}
+		if g.swordShield.ok {
+			v.hub.SetSpriteSheets(g.spriteSheetChrs)
+		}
 	}
 	return v.hub
 }
@@ -129,6 +132,24 @@ func (g *Game) commonSpriteChrs() (t [3][]byte, err error) {
 		t[k] = b
 	}
 	return t, nil
+}
+
+// spriteSheetChrs returns the 64 chrs of sprite sheet n as LoadSpriteGraphics loads them into OBJ name table 1, for
+// the views to draw players' whole OAM tables with (see fulloam.go). It only reads the ROM, so views call it from
+// their own goroutines.
+func (g *Game) spriteSheetChrs(n uint8) ([]byte, error) {
+	sheet, err := g.spriteSheet(n)
+	if err != nil {
+		return nil, err
+	}
+	high := false
+	switch n {
+	case 0x52, 0x53, 0x5A, 0x5B, 0x5C, 0x5E, 0x5F:
+		high = true
+	}
+	b := make([]byte, 0x40*32)
+	do3To4(b, sheet, high)
+	return b, nil
 }
 
 // do3To4 is the game's Do3To4High (high: the 4th bitplane set where a pixel is opaque, palette colours 8-15) or
@@ -258,6 +279,13 @@ func spectateSnapshot(s *spectate.PlayerSnapshot, i int, p *Player, link, follow
 	for k := range p.Sprites.list {
 		s.Sprites = append(s.Sprites, spectate.Sprite{B: p.Sprites.list[k].b})
 	}
+	if len(p.OAM.entries) > 0 || !p.OAM.received.IsZero() {
+		s.OAM = make([]spectate.Sprite, len(p.OAM.entries))
+		for k, e := range p.OAM.entries {
+			s.OAM[k] = spectate.Sprite{B: e}
+		}
+		s.OAMAt, s.OAMXOffs, s.OAMYOffs, s.OAMSheets = p.OAM.received, p.OAM.xoffs, p.OAM.yoffs, p.OAM.sheets
+	}
 	for c, b := range p.Sprites.chrs {
 		s.Chrs[c] = spectate.Chr{OK: b.ok, Fact: b.fact, Tile: b.tile}
 	}
@@ -322,7 +350,7 @@ const underworldmapRoomFlagsSize = underworldmap.RoomFlagsOffs + underworldmap.R
 // spectateSelfMessages are the messages decoded into spectateSelf:
 var spectateSelfMessages = []MessageType{
 	MsgLocation, MsgLocationChanges, MsgSprites, MsgSpriteChrs, MsgSpritePalettes, MsgSRAM, MsgMap16, MsgManip,
-	MsgWRAM, MsgRoomState, MsgRoomDoors, MsgSpriteTiles, MsgTorches,
+	MsgWRAM, MsgRoomState, MsgRoomDoors, MsgSpriteTiles, MsgTorches, MsgOAM,
 }
 
 // spectateSelfPlayer returns spectateSelf, making it the first time a view shows the local player, and catching it up

@@ -18,6 +18,9 @@ type Loader struct {
 	emuLock sync.Mutex
 	e       *emu
 	defs    []uint16
+	// emptySet is a sprite set that names no sheets, found by ObjChrOf the first time, if emptySetOK:
+	emptySet   uint8
+	emptySetOK bool
 
 	memoLock sync.Mutex
 	memo     map[SceneKey]*list.Element
@@ -137,6 +140,13 @@ func (l *Loader) Scene(key SceneKey, sram []byte) (s *Scene, ready bool, err err
 	return nil, false, nil
 }
 
+// Idle reports whether no load is queued or running.
+func (l *Loader) Idle() bool {
+	l.memoLock.Lock()
+	defer l.memoLock.Unlock()
+	return !l.working && len(l.queue) == 0
+}
+
 // work loads the queued scenes, the newest asked for first, since a view that moved on wants the room it's in now.
 func (l *Loader) work() {
 	for {
@@ -205,7 +215,9 @@ func (l *Loader) load(key SceneKey, sram []byte) (s *Scene, err error) {
 		if err = e.loadSpecialArea(sa); err != nil {
 			return nil, fmt.Errorf("underworldmap: special area $%03x: %w", key.N, err)
 		}
-		return e.readAreaScene(sa.Area, sa.Size, l.defs), nil
+		s = e.readAreaScene(sa.Area, sa.Size, l.defs)
+		e.readObjChr(s)
+		return s, nil
 	}
 	if key.Area {
 		area := uint8(key.N)
@@ -213,7 +225,9 @@ func (l *Loader) load(key SceneKey, sram []byte) (s *Scene, err error) {
 		if err = e.loadArea(PlaceInArea(area, uint16(size/2), uint16(size/2))); err != nil {
 			return nil, fmt.Errorf("underworldmap: area $%02x: %w", area, err)
 		}
-		return e.readAreaScene(area, size, l.defs), nil
+		s = e.readAreaScene(area, size, l.defs)
+		e.readObjChr(s)
+		return s, nil
 	}
 
 	start, err := e.loadEntrance(key.Entrance)
@@ -230,7 +244,60 @@ func (l *Loader) load(key SceneKey, sram []byte) (s *Scene, err error) {
 	if err = e.readShutters(s); err != nil {
 		return nil, fmt.Errorf("underworldmap: room $%03x: shutters: %w", key.N, err)
 	}
+	e.readObjChr(s)
 	return s, nil
+}
+
+// spriteSheetsWRAM is sprite_gfx_subset_0..3 ($7EC2FC), the sprite sheets InitializeTilesets loads into OBJ name
+// table 1; a sprite set ($0AA3) keeps the sheets of those it names none for:
+const spriteSheetsWRAM = 0xC2FC
+
+// ObjChrOf returns the OBJ chrs $000-$1FF with sprite sheets sheets in name table 1, as the game's
+// InitializeTilesets loads them (name table 0 as it loads it for the snapshot's place), with a sprite set that names
+// no sheets.
+func (l *Loader) ObjChrOf(sheets [4]uint8) ([]byte, error) {
+	l.emuLock.Lock()
+	defer l.emuLock.Unlock()
+	if l.e == nil {
+		if err := l.start(); err != nil {
+			return nil, err
+		}
+	}
+	e := l.e
+	if e.pcLoadSpriteSheets == 0 {
+		return nil, fmt.Errorf("underworldmap: no sprite sheet loader")
+	}
+	if !l.emptySetOK {
+		// the first set that keeps all 4 sheets:
+		found := false
+		for set := 0; set < 0x100 && !found; set++ {
+			sentinel := [4]uint8{0x5A, 0x5B, 0x5C, 0x5D}
+			if err := l.loadSpriteSheets(uint8(set), sentinel); err != nil {
+				return nil, err
+			}
+			if [4]uint8(e.sys.WRAM[spriteSheetsWRAM:spriteSheetsWRAM+4]) == sentinel {
+				l.emptySet, found = uint8(set), true
+			}
+		}
+		if !found {
+			return nil, fmt.Errorf("underworldmap: no sprite set without sheets")
+		}
+		l.emptySetOK = true
+	}
+	if err := l.loadSpriteSheets(l.emptySet, sheets); err != nil {
+		return nil, err
+	}
+	return append([]byte(nil), e.ppu.VRAM[objectChrVRAM:objectChrVRAM+objectChrSize]...), nil
+}
+
+// loadSpriteSheets runs InitializeTilesets' sprite sheets with sprite set set and sheets as the last ones loaded.
+func (l *Loader) loadSpriteSheets(set uint8, sheets [4]uint8) error {
+	e := l.e
+	e.restore()
+	w := e.sys.WRAM[:]
+	w[0x0AA3] = set
+	copy(w[spriteSheetsWRAM:], sheets[:])
+	return e.call(e.pcLoadSpriteSheets)
 }
 
 // writeSave copies n bytes of the save data from offset o into WRAM's copy of it ($7EF000).

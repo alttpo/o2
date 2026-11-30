@@ -80,7 +80,8 @@ type Scene struct {
 	PegChr [3][]byte
 
 	// Objects are the OAM entries of a room's objects (see readRoomObjects), front to back, and ObjChr the OBJ chrs
-	// they show (name tables 0 and 1, $000-$1FF); loaded by a Loader only:
+	// of the room or area (name tables 0 and 1, $000-$1FF, with its sprite sheets in name table 1); loaded by a Loader
+	// only:
 	Objects []ObjectSprite
 	ObjChr  []byte
 

@@ -94,7 +94,9 @@ var preMainParts = map[string]string{
 	"rtDone":        "preMain: module call, module check, update routine call",
 	"syncExit":      "preMain: link color",
 	"linkColorExit": "preMain: sfx",
-	"sfxExit":       "preMain: manip pending call, gate, Link OAM copy",
+	"sfxExit":       "preMain: manip pending call",
+	"fullOAMGate":   "preMain: full OAM copy",
+	"spritesGate":   "preMain: gate, Link OAM copy",
 	"preMainExit":   "preMain: exit",
 }
 
@@ -348,8 +350,9 @@ func TestCycleBudgets_GatesOff(t *testing.T) {
 	p.expectWithin(t, map[string]uint64{
 		"preMain: run timing": 120,
 		"NMI count":           100,
-		// the gate test and branch:
-		"preMain: manip pending call, gate, Link OAM copy": 30,
+		// the gate tests and branches:
+		"preMain: full OAM copy":       15,
+		"preMain: gate, Link OAM copy": 15,
 	})
 }
 
@@ -439,7 +442,7 @@ func TestCycleBudgets_RemoteSprites(t *testing.T) {
 		"NMI hooks":   50,
 		"NMI upload":  600,
 		// with the Link OAM copy's time check, and the follower copy's worst case:
-		"preMain: manip pending call, gate, Link OAM copy": 560,
+		"preMain: gate, Link OAM copy": 545,
 	})
 }
 

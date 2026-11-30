@@ -8,12 +8,16 @@ import (
 // Hub is an in-memory protocol 0x05 server for tests. It routes packets between connections the way o2-server does,
 // for one group, without timeouts, grace periods or quotas. Connections are numbered by the test; a connection's
 // player index is the order it first joined in. Spectators, sector sets and broadcast-sectors work as in o2-server's
-// p5spectator.go.
+// p5spectator.go, and watching as in its p5watch.go.
 type Hub struct {
 	Now func() time.Time
 	// Legacy makes the hub act as a server from before spectators and sector sets: its join-ack has no flags, a
-	// spectator join is a player join, and set-sectors and broadcast-sectors are dropped.
+	// spectator join is a player join, and set-sectors, broadcast-sectors, set-watching and broadcast-watchers are
+	// dropped.
 	Legacy bool
+	// NoWatch makes the hub act as a server from before watching: no AckWatch, and set-watching and
+	// broadcast-watchers are dropped.
+	NoWatch bool
 
 	byConn     map[int]int
 	players    []hubPlayer
@@ -22,6 +26,19 @@ type Hub struct {
 	// the group's password token, set by the first join with one; created is true once anyone joined:
 	created bool
 	token   []byte
+
+	// watching is the players each connection watches (set-watching), watchable the players' connections that
+	// joined with JoinWatchable, and watchersSent the watcher count last sent to each player index:
+	watching     map[int]*hubWatch
+	watchable    map[int]bool
+	watchersSent map[int]uint16
+}
+
+// hubWatch is the players a client watches:
+type hubWatch struct {
+	indexes []uint16
+	seq     uint8
+	seqSet  bool
 }
 
 type hubPlayer struct {
@@ -79,7 +96,8 @@ type Delivery struct {
 }
 
 func NewHub(now func() time.Time) *Hub {
-	return &Hub{Now: now, byConn: make(map[int]int), spectators: make(map[int]*hubSectors)}
+	return &Hub{Now: now, byConn: make(map[int]int), spectators: make(map[int]*hubSectors),
+		watching: make(map[int]*hubWatch), watchable: make(map[int]bool), watchersSent: make(map[int]uint16)}
 }
 
 // IsSpectator reports whether a connection is joined as a spectator.
@@ -102,6 +120,67 @@ func (h *Hub) PlayerIndex(conn int) int {
 		return i
 	}
 	return -1
+}
+
+// Watchers returns how many connections watch player index idx.
+func (h *Hub) Watchers(idx int) int {
+	n := 0
+	for c, w := range h.watching {
+		if h.PlayerIndex(c) == idx {
+			continue
+		}
+		for _, i := range w.indexes {
+			if int(i) == idx {
+				n++
+				break
+			}
+		}
+	}
+	return n
+}
+
+// setWatching applies a set-watching from conn.
+func (h *Hub) setWatching(conn int, seq uint8, indexes []uint16) {
+	w := h.watching[conn]
+	if w == nil {
+		w = &hubWatch{}
+		h.watching[conn] = w
+	}
+	if w.seqSet && int8(seq-w.seq) <= 0 {
+		return
+	}
+	w.seq, w.seqSet = seq, true
+	w.indexes = w.indexes[:0]
+	for _, i := range indexes {
+		if !slicesContains(w.indexes, i) {
+			w.indexes = append(w.indexes, i)
+		}
+	}
+}
+
+func slicesContains(s []uint16, v uint16) bool {
+	for _, x := range s {
+		if x == v {
+			return true
+		}
+	}
+	return false
+}
+
+// notifyWatched tells each watchable player whose watcher count changed the new count.
+func (h *Hub) notifyWatched() (out []Delivery) {
+	for i := range h.players {
+		p := &h.players[i]
+		if !p.live || !h.watchable[p.conn] {
+			continue
+		}
+		n := uint16(h.Watchers(i))
+		if n != h.watchersSent[i] {
+			h.watchersSent[i] = n
+			out = append(out, Delivery{p.conn, MakeWatched(n)})
+		}
+	}
+	return
 }
 
 // Sector returns the sector a connection's player is in.
@@ -133,17 +212,24 @@ func (h *Hub) Handle(conn int, pkt []byte) (out []Delivery) {
 			send(c, b)
 		}
 	}
-	ackFlags := []uint8{AckMultiSector}
+	ackFlags := []uint8{AckMultiSector | AckWatch}
+	spectatorFlags := uint8(AckSpectator | AckMultiSector | AckWatch)
+	if h.NoWatch {
+		ackFlags, spectatorFlags = []uint8{AckMultiSector}, AckSpectator|AckMultiSector
+		if q.Kind == SetWatching || q.Kind == BroadcastWatchers {
+			return nil
+		}
+	}
 	if h.Legacy {
 		ackFlags = nil
-		if q.Kind == SetSectors || q.Kind == BroadcastSectors {
+		if q.Kind == SetSectors || q.Kind == BroadcastSectors || q.Kind == SetWatching || q.Kind == BroadcastWatchers {
 			return nil
 		}
 	}
 
 	if q.Kind == JoinGroup && q.Join.Flags&JoinSpectator != 0 && !h.Legacy {
 		if sp := h.spectators[conn]; sp != nil && sp.sessionID == q.Join.SessionID {
-			send(conn, MakeJoinAck(q.Join.JoinSeq, SpectatorIndex, h.Now(), AckSpectator|AckMultiSector))
+			send(conn, MakeJoinAck(q.Join.JoinSeq, SpectatorIndex, h.Now(), spectatorFlags))
 			return
 		}
 		live := false
@@ -170,12 +256,13 @@ func (h *Hub) Handle(conn int, pkt []byte) (out []Delivery) {
 		}
 		if idx, ok := h.byConn[conn]; ok && h.players[idx].live {
 			// a player becoming a spectator leaves first:
-			h.leave(conn, idx, LeftMoved, others)
+			out = append(out, h.leave(conn, idx, LeftMoved, others)...)
 		}
 		h.spectators[conn] = &hubSectors{sessionID: q.Join.SessionID}
-		send(conn, MakeJoinAck(q.Join.JoinSeq, SpectatorIndex, h.Now(), AckSpectator|AckMultiSector))
+		delete(h.watching, conn)
+		send(conn, MakeJoinAck(q.Join.JoinSeq, SpectatorIndex, h.Now(), spectatorFlags))
 		out = append(out, h.roster(conn, nil)...)
-		return
+		return append(out, h.notifyWatched()...)
 	}
 
 	if sp := h.spectators[conn]; sp != nil {
@@ -183,9 +270,11 @@ func (h *Hub) Handle(conn int, pkt []byte) (out []Delivery) {
 		case JoinGroup:
 			// a spectator becoming a player:
 			delete(h.spectators, conn)
+			delete(h.watching, conn)
 		case LeaveGroup:
 			delete(h.spectators, conn)
-			return
+			delete(h.watching, conn)
+			return h.notifyWatched()
 		case JoinSector, LeaveSector, SetSectors:
 			if len(q.Sectors) <= MaxSectors {
 				sp.apply(q.SectorSeq, q.Sectors)
@@ -194,6 +283,13 @@ func (h *Hub) Handle(conn int, pkt []byte) (out []Delivery) {
 			return
 		case Echo:
 			send(conn, MakeEchoReply(q.ClientTime, h.Now()))
+			return
+		case SetWatching:
+			if len(q.Indexes) <= MaxWatching {
+				h.setWatching(conn, q.WatchSeq, q.Indexes)
+				send(conn, MakeWatchAck(q.WatchSeq))
+				out = append(out, h.notifyWatched()...)
+			}
 			return
 		case WhoIs:
 			return append(out, h.roster(conn, q.Indexes)...)
@@ -250,6 +346,9 @@ func (h *Hub) Handle(conn int, pkt []byte) (out []Delivery) {
 		p := &h.players[idx]
 		changed := p.name != q.Join.Name || string(p.info) != string(q.Join.Info)
 		p.conn, p.live, p.sessionID = conn, true, q.Join.SessionID
+		if !h.NoWatch && !h.Legacy {
+			h.watchable[conn] = q.Join.Flags&JoinWatchable != 0
+		}
 		p.name, p.info = q.Join.Name, append([]byte(nil), q.Join.Info...)
 		send(conn, MakeJoinAck(q.Join.JoinSeq, uint16(idx), h.Now(), ackFlags...))
 		if fresh || changed {
@@ -260,6 +359,8 @@ func (h *Hub) Handle(conn int, pkt []byte) (out []Delivery) {
 				others(idx, fl)
 			}
 			out = append(out, h.roster(conn, nil)...)
+			h.watchersSent[idx] = 0
+			out = append(out, h.notifyWatched()...)
 		}
 		return
 	}
@@ -275,7 +376,7 @@ func (h *Hub) Handle(conn int, pkt []byte) (out []Delivery) {
 
 	switch q.Kind {
 	case LeaveGroup:
-		h.leave(conn, idx, LeftLeft, others)
+		out = append(out, h.leave(conn, idx, LeftLeft, others)...)
 	case JoinSector, LeaveSector, SetSectors:
 		if len(q.Sectors) > MaxSectors {
 			return
@@ -283,7 +384,25 @@ func (h *Hub) Handle(conn int, pkt []byte) (out []Delivery) {
 		p.apply(q.SectorSeq, q.Sectors)
 		send(conn, MakeSectorAck(q.SectorSeq))
 	case Echo:
-		send(conn, MakeEchoReply(q.ClientTime, h.Now()))
+		if h.watchable[conn] {
+			send(conn, MakeEchoReply(q.ClientTime, h.Now(), uint16(h.Watchers(idx))))
+		} else {
+			send(conn, MakeEchoReply(q.ClientTime, h.Now()))
+		}
+	case SetWatching:
+		if len(q.Indexes) > MaxWatching {
+			return
+		}
+		h.setWatching(conn, q.WatchSeq, q.Indexes)
+		send(conn, MakeWatchAck(q.WatchSeq))
+		out = append(out, h.notifyWatched()...)
+	case BroadcastWatchers:
+		relay := MakeRelay(uint16(idx), h.Now(), false, 0, q.Data)
+		for c, w := range h.watching {
+			if c != conn && slicesContains(w.indexes, uint16(idx)) {
+				send(c, relay)
+			}
+		}
 	case WhoIs:
 		out = append(out, h.roster(conn, q.Indexes)...)
 	case FactPut:
@@ -342,11 +461,16 @@ func (h *Hub) Handle(conn int, pkt []byte) (out []Delivery) {
 	return
 }
 
-func (h *Hub) leave(conn, idx int, reason uint8, others func(int, []byte)) {
+// leave takes the player at idx out, and returns the watched notices of the players it watched.
+func (h *Hub) leave(conn, idx int, reason uint8, others func(int, []byte)) []Delivery {
 	p := &h.players[idx]
 	p.live, p.sectors, p.seqSet = false, nil, false
 	delete(h.byConn, conn)
+	delete(h.watching, conn)
+	delete(h.watchable, conn)
+	delete(h.watchersSent, idx)
 	others(-1, MakePlayerLeft(uint16(idx), reason))
+	return h.notifyWatched()
 }
 
 func (h *Hub) factGet(conn int, gets []FactRequest) (out []Delivery) {

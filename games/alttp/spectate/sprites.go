@@ -82,7 +82,29 @@ type spritePlane [underworldmap.ViewWidth * underworldmap.ViewHeight]uint32
 // drawPlayer draws a player's sprite list into sp, back to front, as their screen at camera (cx, cy) shows it. cgram
 // gives the colours of palettes the player hasn't sent; common is the common chr table for unbound chrs.
 func (sp *spritePlane) drawPlayer(p *PlayerSnapshot, cx, cy int, cgram *[0x100]uint16, common []byte) {
-	var pal [8][16]uint16
+	pal := p.palettes(cgram)
+	sp.drawList(p.Sprites, int(p.SpritesXOffs)-cx, int(p.SpritesYOffs)-cy, &pal,
+		func(c uint16) []byte { return p.chrTile(c, common) })
+}
+
+// drawOAM draws a player's whole OAM table into sp, back to front, as their screen at camera (cx, cy) shows it: chrs
+// $00-$3F as drawPlayer does, $40-$FF from the common chr table, and name table 1 from the room's or area's own
+// sprite sheets (objChr, Scene.ObjChr).
+func (sp *spritePlane) drawOAM(p *PlayerSnapshot, cx, cy int, cgram *[0x100]uint16, common, objChr []byte) {
+	pal := p.palettes(cgram)
+	sp.drawList(p.OAM, int(p.OAMXOffs)-cx, int(p.OAMYOffs)-cy, &pal, func(c uint16) []byte {
+		switch {
+		case c < 0x100:
+			return p.chrTile(c, common)
+		case int(c)*32+32 <= len(objChr):
+			return objChr[int(c)*32 : int(c)*32+32]
+		}
+		return nil
+	})
+}
+
+// palettes returns the sprite palettes of a player: those they sent, the others from cgram.
+func (p *PlayerSnapshot) palettes(cgram *[0x100]uint16) (pal [8][16]uint16) {
 	for k := 0; k < 8; k++ {
 		if p.PalMask&(1<<k) != 0 {
 			pal[k] = p.Palettes[k]
@@ -90,8 +112,19 @@ func (sp *spritePlane) drawPlayer(p *PlayerSnapshot, cx, cy int, cgram *[0x100]u
 			copy(pal[k][:], cgram[0x80+k*16:0x90+k*16])
 		}
 	}
-	for i := len(p.Sprites) - 1; i >= 0; i-- {
-		s := &p.Sprites[i]
+	return
+}
+
+// OAMFresh reports whether the player's whole OAM table is recent enough to draw at now, as their sprites are.
+func (p *PlayerSnapshot) OAMFresh(now time.Time) bool {
+	return !p.OAMAt.IsZero() && now.Sub(p.OAMAt) < remoteSpritesStale
+}
+
+// drawList draws OAM entries into sp, back to front, moved by (dx, dy) (the scroll offsets they were drawn with less
+// the camera's), with the palettes pal and the chrs tile returns (nil: not drawn).
+func (sp *spritePlane) drawList(list []Sprite, dx, dy int, pal *[8][16]uint16, tile func(c uint16) []byte) {
+	for i := len(list) - 1; i >= 0; i-- {
+		s := &list[i]
 		if s.B[1] == 0xF0 {
 			continue
 		}
@@ -103,8 +136,8 @@ func (sp *spritePlane) drawPlayer(p *PlayerSnapshot, cx, cy int, cgram *[0x100]u
 		if y >= 0xF0 {
 			y -= 0x100
 		}
-		x += int(p.SpritesXOffs) - cx
-		y += int(p.SpritesYOffs) - cy
+		x += dx
+		y += dy
 		attr := s.B[3]
 		size := 8
 		if s.B[4]&2 != 0 {
@@ -121,19 +154,19 @@ func (sp *spritePlane) drawPlayer(p *PlayerSnapshot, cx, cy int, cgram *[0x100]u
 		for ty := 0; ty < size/8; ty++ {
 			for tx := 0; tx < size/8; tx++ {
 				// the 8x8 tile at (tx, ty) of the sprite, which flips swap:
-				dx, dy := tx, ty
+				rx, ry := tx, ty
 				if hflip {
-					dx = size/8 - 1 - tx
+					rx = size/8 - 1 - tx
 				}
 				if vflip {
-					dy = size/8 - 1 - ty
+					ry = size/8 - 1 - ty
 				}
-				c := chr&0x100 | (chr+uint16(dy)*0x10)&0xF0 | (chr+uint16(dx))&0x0F
-				tile := p.chrTile(c, common)
-				if tile == nil {
+				c := chr&0x100 | (chr+uint16(ry)*0x10)&0xF0 | (chr+uint16(rx))&0x0F
+				t := tile(c)
+				if t == nil {
 					continue
 				}
-				sp.drawTile(x+tx*8, y+ty*8, tile, &pal[k], hflip, vflip, flags)
+				sp.drawTile(x+tx*8, y+ty*8, t, &pal[k], hflip, vflip, flags)
 			}
 		}
 	}
@@ -209,7 +242,7 @@ func (sp *spritePlane) drawTile(x, y int, t []byte, pal *[16]uint16, hflip, vfli
 // draw, and in the same place, or in a screen transition (they send their sprites to both places then).
 func (sp *spritePlane) drawPlayers(r *Roster, p *PlayerSnapshot, cx, cy int, cgram *[0x100]uint16, common []byte, now time.Time) {
 	clear(sp[:])
-	sp.drawPlayersOver(r, p, cx, cy, cgram, common, now)
+	sp.drawPlayersOver(r, p, cx, cy, cgram, common, nil, now)
 }
 
 // drawObjects draws a room's objects (underworldmap.ObjectSprite: crystal switches, statues, NPCs) into sp, back to
@@ -257,9 +290,14 @@ func (sp *spritePlane) drawObjects(s *underworldmap.Scene, cx, cy int, cgram *[0
 	}
 }
 
-// drawPlayersOver is drawPlayers over what sp has.
-func (sp *spritePlane) drawPlayersOver(r *Roster, p *PlayerSnapshot, cx, cy int, cgram *[0x100]uint16, common []byte, now time.Time) {
+// drawPlayersOver is drawPlayers over what sp has. While p's whole OAM table is fresh, it is drawn instead of p's
+// sprites (objChr is the room's or area's OBJ chrs it shows): everything p's screen shows, enemies and all.
+func (sp *spritePlane) drawPlayersOver(r *Roster, p *PlayerSnapshot, cx, cy int, cgram *[0x100]uint16, common, objChr []byte, now time.Time) {
 	draw := func(o *PlayerSnapshot) {
+		if o == p && o.InGame && o.OAMFresh(now) {
+			sp.drawOAM(o, cx, cy, cgram, common, objChr)
+			return
+		}
 		if !o.InGame || isBadTimeToDraw(o.Module, o.SubModule) || now.Sub(o.SpritesAt) >= remoteSpritesStale {
 			return
 		}

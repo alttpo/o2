@@ -93,6 +93,7 @@ var msgTypeNames = []struct {
 	{MsgConsumables, "consumables"},
 	{MsgSpriteTiles, "sprite tiles (alttpo)"},
 	{MsgProgressive, "progressive items"},
+	{MsgOAM, "oam (watchers)"},
 	{MsgReset, "reset"},
 	{MsgRunTiming, "run timing"},
 	{MsgRunRestore, "run restore"},
@@ -105,7 +106,7 @@ var msgTypeNames = []struct {
 
 // packetKinds are the protocol 05 packets o2 sends without game messages (see sendRaw), listed after the game
 // messages; "all" and "sector" are broadcasts that carried no game message.
-var packetKinds = []string{"join", "sector", "echo", "who-is", "fact", "all"}
+var packetKinds = []string{"join", "sector", "watch", "echo", "who-is", "fact", "all", "watchers"}
 
 // bandwidthOrder is the debug page's row order: every game message type, then the packet kinds.
 var bandwidthOrder = func() []string {

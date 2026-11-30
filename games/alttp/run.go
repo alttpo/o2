@@ -604,6 +604,7 @@ func (g *Game) readMainComplete(rsps []snes.Response) {
 			// $E0-EF:xxxx is SRAM, aka $70-7D:xxxx
 			if _, _, ok := g.isReadSRAM(rsp); ok {
 				g.readSpriteResponse(rsp)
+				g.readFullOAMResponse(rsp)
 				g.readLinkColorResponse(rsp)
 				g.readRunTimingResponse(rsp, readAt)
 				g.readRupeesResponse(rsp)

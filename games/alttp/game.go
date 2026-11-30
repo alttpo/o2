@@ -166,6 +166,8 @@ type Game struct {
 	shouldUpdatePlayersList bool
 
 	linkSprites linkSpriteSync
+	// the whole OAM table, for the players watching (see fulloam.go):
+	fullOAM fullOAMState
 	// local and queued remote sound effects (see sfx.go):
 	sfx sfxLocal
 	// the Disable BG Music setting written to the game (see music.go):

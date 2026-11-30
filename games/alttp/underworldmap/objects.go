@@ -53,6 +53,19 @@ const (
 	objectChrSize = 0x200 * 32
 )
 
+// readObjChr reads the OBJ chrs the room or area just loaded has into s.ObjChr, if readRoomObjects didn't: its sprite
+// sheets, which players' whole OAM tables show (the enemies, NPCs and items of the spectate views). A failure leaves
+// them out.
+func (e *emu) readObjChr(s *Scene) {
+	if s.ObjChr != nil || e.pcLoadSpriteSheets == 0 {
+		return
+	}
+	if err := e.call(e.pcLoadSpriteSheets); err != nil {
+		return
+	}
+	s.ObjChr = append([]byte(nil), e.ppu.VRAM[objectChrVRAM:objectChrVRAM+objectChrSize]...)
+}
+
 // readRoomObjects reads the objects of the room just loaded into s.Objects and their tiles into s.ObjChr. A failure
 // leaves the room without objects.
 func (e *emu) readRoomObjects(s *Scene) {

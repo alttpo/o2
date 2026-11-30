@@ -137,6 +137,33 @@ func (h *headless) addSprites(p *PlayerSnapshot, hub *Hub) {
 	p.SpritesAt, p.SpritesXOffs, p.SpritesYOffs = time.Now(), p.XOffs, p.YOffs
 }
 
+// addOAM gives p its whole OAM table from the PPU's OAM, as MsgOAM carries it, with chrs $00-$3F bound and the
+// common chrs and palettes as addSprites gives them; name table 1 comes from the views' loader (Scene.ObjChr).
+func (h *headless) addOAM(p *PlayerSnapshot, hub *Hub) {
+	h.addSprites(p, hub)
+	h.ignore = [256 * 224]bool{}
+	p.Sprites = nil
+	for _, l := range h.Exec(`for (uint i = 0; i < 128; i++) { auto @o = ppu::oam[i]; ` +
+		`message(fmtInt(o.x) + " " + fmtInt(o.y) + " " + fmtInt(o.character) + " " + fmtInt(o.vflip ? 1 : 0) + " " + ` +
+		`fmtInt(o.hflip ? 1 : 0) + " " + fmtInt(o.priority) + " " + fmtInt(o.palette) + " " + fmtInt(o.size)); }`) {
+		var v [8]int
+		for k, f := range strings.Fields(l) {
+			if k < 8 {
+				v[k], _ = strconv.Atoi(f)
+			}
+		}
+		x, y, chr := v[0], v[1], v[2]
+		if y == 0xF0 {
+			continue
+		}
+		p.OAM = append(p.OAM, Sprite{B: [5]uint8{
+			uint8(x), uint8(y), uint8(chr), uint8(v[3]<<7 | v[4]<<6 | v[5]<<4 | v[6]<<1 | chr>>8&1), uint8(v[7]<<1 | x>>8&1),
+		}})
+	}
+	p.OAMAt, p.OAMXOffs, p.OAMYOffs = time.Now(), p.XOffs, p.YOffs
+	p.OAMSheets = [4]uint8(h.Read(0x7EC2FC, 4))
+}
+
 // screen turns BG3 off on the main and sub screens (the game copies its TM and TS shadows to the PPU every frame),
 // the sprites too unless sprites, and with noSub the whole subscreen; runs a frame and returns the emulator's picture.
 func (h *headless) screen(dir string, noSub, sprites bool) *image.NRGBA {
@@ -239,6 +266,17 @@ func compareRendered(t *testing.T, rd *renderer, p *PlayerSnapshot, emu *image.N
 	buf := make([]byte, FrameSize)
 	// the player's own camera: the snapshot must not look stale, or the view centers on Link:
 	p.Updated = time.Now()
+	if s := rd.render(buf, r, p.Name, CameraGame, p.Updated); s != StatusOK {
+		t.Fatalf("%s: status %d", name, s)
+	}
+	// the scenes it asked for besides its own (the place a scrolling screen shows next), loaded:
+	for deadline := time.Now().Add(20 * time.Second); !rd.loader.Idle(); {
+		if time.Now().After(deadline) {
+			t.Fatalf("%s: the loader never finished", name)
+		}
+		time.Sleep(time.Millisecond)
+		rd.render(buf, r, p.Name, CameraGame, p.Updated)
+	}
 	if s := rd.render(buf, r, p.Name, CameraGame, p.Updated); s != StatusOK {
 		t.Fatalf("%s: status %d", name, s)
 	}
@@ -627,5 +665,66 @@ func TestEndToEndDarkRoom(t *testing.T) {
 		if share > 0 {
 			t.Errorf("%s: %.2f%% of pixels differ from the emulator's", name, share*100)
 		}
+	}
+}
+
+// A watched player's whole OAM table (MsgOAM): the enemies and NPCs on their screen drawn with the sprite sheets their
+// name table 1 has (OAMSheets, which depend on the areas before: in these the game keeps the sheets of where Link
+// was), compared with the emulator's frame with every sprite.
+func TestEndToEndFullOAM(t *testing.T) {
+	h := startHeadless(t)
+	hub := NewHub(testROM(t), nil)
+	dir := t.TempDir()
+	h.ALTTPPlaying()
+
+	nameTable1 := 0
+	for _, c := range []struct {
+		name     string
+		area     uint8
+		x, y     uint16
+		entrance uint8
+	}{
+		{name: "links house", area: 0x2C, x: 0x0100, y: 0x0100},
+		{name: "east of the castle", area: 0x1E, x: 0x0200, y: 0x0200},
+		{name: "desert", area: 0x30, x: 0x0200, y: 0x0200},
+		{name: "castle", entrance: 0x04},
+	} {
+		h.warpArea(0x1B, 0x200, 0x200, map[uint32]uint8{0x7EF3C5: 2})
+		if c.entrance != 0 {
+			h.Do("write $7e010e %02x00", c.entrance)
+			h.Do("write $7e010c 06")
+			h.Do("write $7e0011 00")
+			h.Do("write $7e00b0 00")
+			h.Do("write $7e0010 0f")
+			h.ALTTPWaitPlaying()
+		} else {
+			h.warpArea(c.area, c.x, c.y, map[uint32]uint8{0x7EF3C5: 2})
+		}
+		h.Do("frame 60")
+		var p *PlayerSnapshot
+		anim := 0
+		emu := h.screenAfter(dir, false, true, func() {
+			p, anim = h.snapshot(), h.animFrame()
+			p.BG1XOffs = int16(h.U16(0x7E00E0) - h.U16(0x7E011A))
+			p.BG1YOffs = int16(h.U16(0x7E00E6) - h.U16(0x7E011C))
+			p.BGOffsValid = true
+		})
+		h.addOAM(p, hub)
+		n1 := 0
+		for _, o := range p.OAM {
+			if o.B[3]&1 != 0 {
+				n1++
+			}
+		}
+		nameTable1 += n1
+		share := compareFrame(t, hub, p, emu, "full_oam_"+strings.ReplaceAll(c.name, " ", "_"), false, false, &h.ignore, anim)
+		t.Logf("%s: location $%06x, %d OAM entries (%d of name table 1): %.2f%% of pixels differ", c.name,
+			p.Location, len(p.OAM), n1, share*100)
+		if share > 0 {
+			t.Errorf("%s: %.2f%% of pixels differ from the emulator's", c.name, share*100)
+		}
+	}
+	if nameTable1 == 0 {
+		t.Errorf("no sprites of name table 1 on any screen")
 	}
 }

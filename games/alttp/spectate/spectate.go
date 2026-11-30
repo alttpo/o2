@@ -57,6 +57,13 @@ type PlayerSnapshot struct {
 	Sprites                    []Sprite
 	SpritesAt                  time.Time
 	SpritesXOffs, SpritesYOffs int16
+	// OAM is the player's whole OAM table as their screen shows it, while the spectator watches them (MsgOAM), OAMAt
+	// when it arrived, and OAMXOffs/YOffs the scroll offsets it was drawn with:
+	OAM                []Sprite
+	OAMAt              time.Time
+	OAMXOffs, OAMYOffs int16
+	// OAMSheets are the 4 sprite sheets the player's OBJ name table 1 has, which the table's chrs $100-$1FF show:
+	OAMSheets [4]uint8
 	// Chrs are the bindings of chrs $00-$3F to fact tiles, Palettes the player's sprite palettes (those in PalMask
 	// received), and LinkFact and FollowerFact the facts' contents, nil until downloaded:
 	Chrs         [0x40]Chr
@@ -133,6 +140,11 @@ type Hub struct {
 	common atomic.Pointer[[3][]byte]
 	// entrances tells the entrance the map drew a room with, set once:
 	entrances atomic.Pointer[func(room uint16) (uint8, bool)]
+	// sheets returns a sprite sheet's 64 chrs as name table 1 has them, set once (else the loader's emulator loads
+	// them); nameTable1 are the OBJ chrs with 4 of them in name table 1, by the sheets (see objChr):
+	sheets      atomic.Pointer[func(n uint8) ([]byte, error)]
+	nameTableMu sync.Mutex
+	nameTable1  map[[4]uint8][]byte
 	// doorLeft and doorRight are the map16 tiles of a wooden door opened as Link enters it (findDoorOpenTiles):
 	doorLeft, doorRight uint16
 
@@ -158,6 +170,43 @@ func (h *Hub) SetCommonChrs(t [3][]byte) { h.common.Store(&t) }
 // with (underworldmap.Room.Entrance), whose graphics and palette the map shows the room in. f returns false for a
 // room not on the map (yet); views then load it through the player's entrance.
 func (h *Hub) SetRoomEntrances(f func(room uint16) (uint8, bool)) { h.entrances.Store(&f) }
+
+// SetSpriteSheets sets where views get the chrs of the sprite sheets players' OBJ name table 1 has (OAMSheets): f
+// returns sheet n's 64 chrs, 4bpp, as LoadSpriteGraphics loads them, and is called from the views' goroutines.
+func (h *Hub) SetSpriteSheets(f func(n uint8) ([]byte, error)) { h.sheets.Store(&f) }
+
+// maxNameTables is the most name tables 1 the hub keeps; players change sheets as they go:
+const maxNameTables = 64
+
+// objChr returns the OBJ chrs $000-$1FF of a screen whose name table 1 has the sprite sheets sheets (views draw name
+// table 0 from the common chrs), or nil if the sheets can't be had: from SetSpriteSheets' function, else by the
+// game's own routine in the loader's emulator (which waits for a load in progress).
+func (h *Hub) objChr(sheets [4]uint8) []byte {
+	h.nameTableMu.Lock()
+	defer h.nameTableMu.Unlock()
+	if b, ok := h.nameTable1[sheets]; ok {
+		return b
+	}
+	var b []byte
+	if f := h.sheets.Load(); f != nil {
+		b = make([]byte, 0x200*32)
+		for k, n := range sheets {
+			chrs, err := (*f)(n)
+			if err != nil || len(chrs) < 0x40*32 {
+				b = nil
+				break
+			}
+			copy(b[(0x100+k*0x40)*32:], chrs[:0x40*32])
+		}
+	} else if chrs, err := h.loader.ObjChrOf(sheets); err == nil {
+		b = chrs
+	}
+	if h.nameTable1 == nil || len(h.nameTable1) >= maxNameTables {
+		h.nameTable1 = make(map[[4]uint8][]byte)
+	}
+	h.nameTable1[sheets] = b
+	return b
+}
 
 func (h *Hub) roomEntrance(room uint16) (uint8, bool) {
 	if f := h.entrances.Load(); f != nil {
