@@ -44,11 +44,15 @@ type screens struct {
 	// swap is set for a room, whose Layers.BG1 planes hold the PPU's BG2 (WRAM $7E2000) and Layers.BG2 the PPU's BG1
 	// ($7E4000):
 	swap bool
+	// hud is BG3, the HUD, on the main screen with its palette hudPal, if not nil:
+	hud    *hudPlane
+	hudPal *[HUDPaletteLen]uint16
 }
 
 const (
 	scrBG1 = 0x01
 	scrBG2 = 0x02
+	scrBG3 = 0x04
 	scrOBJ = 0x10
 	// mathBackdrop is CGADSUB's bit for the backdrop:
 	mathBackdrop = 0x20
@@ -86,11 +90,11 @@ func screensOf(s *underworldmap.Scene) screens {
 }
 
 // compose draws a screen into pix (RGBA). Each main screen pixel is its first opaque layer of sc.main in Mode 1's
-// order, front to back
+// order with BG3's priority tiles in front (BGMODE $09, as the game sets it), front to back
 //
-//	S3, BG1hi, BG2hi, S2, BG1lo, BG2lo, S1, S0, backdrop (CGRAM 0)
+//	BG3hi, S3, BG1hi, BG2hi, S2, BG1lo, BG2lo, S1, S0, BG3lo, backdrop (CGRAM 0)
 //
-// without BG3 (the HUD isn't drawn). Where sc.math applies to that layer, the subscreen's colour is added or
+// where BG3 is the HUD (sc.hud), drawn with its own palette. Where sc.math applies to that layer, the subscreen's colour is added or
 // subtracted, and halved if asked: its first opaque layer of sc.sub (the same order without sprites), else the fixed
 // colour, which is never halved (as the PPU does with CGWSEL's subscreen bit set, as the game has it). The math is
 // done on the 5-bit components as the PPU's, and ramp turns them into the frame's 8 bits.
@@ -113,6 +117,11 @@ func compose(pix []byte, l *underworldmap.Layers, sp *spritePlane, cgram *[0x100
 	s2l, s2h := pick(b2l, sc.sub&scrBG2 != 0), pick(b2h, sc.sub&scrBG2 != 0)
 	sprites := sc.main&scrOBJ != 0
 	sub, half := sc.math&0x80 != 0, sc.math&0x40 != 0
+	hud := zeroPlane[:]
+	var hudPal [HUDPaletteLen]uint16
+	if sc.hud != nil {
+		hud, hudPal = sc.hud[:], *sc.hudPal
+	}
 	for i := range sp {
 		s := sp[i]
 		prio := int8(-1)
@@ -122,7 +131,10 @@ func compose(pix []byte, l *underworldmap.Layers, sp *spritePlane, cgram *[0x100
 		var c uint16
 		var on bool
 		isSprite := false
+		h := hud[i]
 		switch {
+		case h&hudPrio != 0:
+			c, on = hudPal[h&^hudPrio], sc.math&scrBG3 != 0
 		case prio == 3:
 			isSprite = true
 		case m1h[i] != 0:
@@ -137,6 +149,8 @@ func compose(pix []byte, l *underworldmap.Layers, sp *spritePlane, cgram *[0x100
 			c, on = cgram[m2l[i]], sc.math&scrBG2 != 0
 		case prio >= 0:
 			isSprite = true
+		case h != 0:
+			c, on = hudPal[h], sc.math&scrBG3 != 0
 		default:
 			c, on = cgram[0], sc.math&mathBackdrop != 0
 		}

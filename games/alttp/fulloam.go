@@ -6,6 +6,7 @@ import (
 	"hash/fnv"
 	"io"
 	"o2/client/protocol05"
+	"o2/games/alttp/spectate"
 	"o2/snes"
 	"time"
 
@@ -29,7 +30,9 @@ import (
 //   - MsgOAM: the scroll offsets the entries were drawn with (BG2's less the shake, as Link's sprites are sent with),
 //     the 4 sprite sheets in OBJ name table 1 ($7EC2FC-$7EC2FF: which sheets InitializeTilesets loads depends on the
 //     areas before, since a sprite set keeps the last sheet where it has none), then the entries on screen (Y not $F0,
-//     which ClearOAMBuffer leaves), 5 bytes each as in MsgSprites: x, y, chr, attributes, (size << 1) | x bit 8. It goes with the sprite palettes its entries use, when they changed, in one
+//     which ClearOAMBuffer leaves), 5 bytes each as in MsgSprites: x, y, chr, attributes, (size << 1) | x bit 8. It
+//     goes with the sprite palettes its entries use, when they changed, and the item selected ($0202, which the copy
+//     has too) for the views' HUD as a WRAM message (MsgWRAM, which alttpo skips) when it changed, in one
 //     packet to the watchers alone (broadcast-watchers, relayed as relay-all), when it changes and every
 //     fullOAMRefresh frames. alttpo never watches, so never receives it.
 //   - A view of the local player decodes the packet into spectateSelf without sending it (see spectate.go): watching
@@ -44,12 +47,14 @@ const (
 	fullOAMAddr = uint32(0x707C20)
 	// layout of the copy: the OAM buffer's 128 entries of x, y, chr, attributes, then the extended attributes, one
 	// byte per entry (size << 1 | x bit 8), then the scroll offsets they were drawn with (x, y), the sprite sheets of
-	// name table 1 (sprite_gfx_subset_0..3), then a count of the copies:
+	// name table 1 (sprite_gfx_subset_0..3), the item selected ($0202, and $0203) for the views' HUD, then a count of
+	// the copies:
 	fullOAMEntries = 0
 	fullOAMExt     = fullOAMEntries + 0x200
 	fullOAMScroll  = fullOAMExt + 0x80
 	fullOAMSheets  = fullOAMScroll + 4
-	fullOAMCount   = fullOAMSheets + 4
+	fullOAMItem    = fullOAMSheets + 4
+	fullOAMCount   = fullOAMItem + 2
 	fullOAMSize    = fullOAMCount + 1
 	// spriteSheetsWRAM is sprite_gfx_subset_0..3, the sheets InitializeTilesets loaded into name table 1:
 	spriteSheetsWRAM = 0x7EC2FC
@@ -105,6 +110,9 @@ func emitFullOAMCopy(a *asm.Emitter) {
 	a.STA_long(fullOAMAddr + fullOAMSheets)
 	a.LDA_long(spriteSheetsWRAM + 2)
 	a.STA_long(fullOAMAddr + fullOAMSheets + 2)
+	a.Comment("the item selected, which the HUD shows:")
+	a.LDA_abs(spectate.HUDItemOffs)
+	a.STA_long(fullOAMAddr + fullOAMItem)
 	a.Comment("B bus $2180 (WMDATA) to the A bus, the entries then the extended attributes, contiguous in SRAM:")
 	a.LDA_imm16_w(0x8080)
 	a.STA_abs(0x4350)
@@ -148,6 +156,9 @@ type fullOAMState struct {
 	palettes      [8][32]byte
 	paletteSent   [8]bool
 	paletteFrames int
+	// the item selected last sent with it, if itemSent:
+	item     uint8
+	itemSent bool
 }
 
 // fullOAMWanted reports whether the patch should copy the OAM table: while other clients watch the local player, or a
@@ -254,11 +265,15 @@ func (g *Game) DeserializeOAM(p *Player, r io.Reader) (err error) {
 // player's own without sending it. Called from sendPackets once per frame.
 func (g *Game) sendFullOAM() {
 	s := &g.fullOAM
+	remote, self := g.watchedRemotely(), g.spectatesSelf()
+	if !remote && !self {
+		// whoever watches next is new (and the copy stops, so this must come before the freshness check):
+		s.audience = 0
+	}
 	if !s.fresh {
 		return
 	}
 	s.fresh = false
-	remote, self := g.watchedRemotely(), g.spectatesSelf()
 	if !remote && !self {
 		return
 	}
@@ -274,7 +289,7 @@ func (g *Game) sendFullOAM() {
 		audience++
 	}
 	if audience > s.audience {
-		s.sent, s.paletteSent = changeSender{}, [8]bool{}
+		s.sent, s.paletteSent, s.itemSent = changeSender{}, [8]bool{}, false
 	}
 	s.audience = audience
 
@@ -282,8 +297,9 @@ func (g *Game) sendFullOAM() {
 	xoffs := int16(binary.LittleEndian.Uint16(s.buf[fullOAMScroll:]))
 	yoffs := int16(binary.LittleEndian.Uint16(s.buf[fullOAMScroll+2:]))
 	sheets := [4]uint8(s.buf[fullOAMSheets : fullOAMSheets+4])
+	item := s.buf[fullOAMItem]
 	h := fnv.New64a()
-	_, _ = h.Write(s.buf[fullOAMScroll : fullOAMSheets+4])
+	_, _ = h.Write(s.buf[fullOAMScroll : fullOAMItem+1])
 	var used [8]bool
 	for _, e := range entries {
 		_, _ = h.Write(e[:])
@@ -313,6 +329,12 @@ func (g *Game) sendFullOAM() {
 	}
 	m := g.makeBroadcastMessage()
 	_ = m.add(func(w io.Writer) error { return g.SerializeSpritePalettes(w, send) })
+	if refresh || !s.itemSent || s.item != item {
+		// the item selected, for the views' HUD, as a WRAM value (which alttpo skips, as it does all but the crystal
+		// switch's):
+		s.item, s.itemSent = item, true
+		_ = m.add(func(w io.Writer) error { return SerializeWRAMValue(w, spectate.HUDItemOffs, uint16(item)) })
+	}
 	if err := m.add(func(w io.Writer) error { return SerializeOAM(w, xoffs, yoffs, sheets, entries) }); err != nil {
 		g.log.Printf("alttp: oam: %v\n", err)
 		return
@@ -334,4 +356,14 @@ func (g *Game) sendWatchers(data []byte, segs []int) {
 	pkt := protocol05.MakeBroadcastWatchers(data)
 	g.recordSent("watchers", false, data, segs, len(pkt)+udpIPv4Overhead)
 	c.Write() <- pkt
+}
+
+// SerializeWRAMValue writes a WRAM message (MsgWRAM) of one value at offs, with no timestamp.
+func SerializeWRAMValue(w io.Writer, offs uint16, value uint16) error {
+	var b [10]byte
+	b[0], b[1] = uint8(MsgWRAM), 1
+	binary.LittleEndian.PutUint16(b[2:], offs)
+	binary.LittleEndian.PutUint16(b[8:], value)
+	_, err := w.Write(b[:])
+	return err
 }

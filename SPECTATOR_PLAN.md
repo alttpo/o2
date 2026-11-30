@@ -487,8 +487,9 @@ in parallel and a slow one never holds up the others.
 ## Limitations (accepted)
 
 - Enemies, bosses, items dropped on the floor and ancillae not in a player's OAM list aren't drawn for players whose
-  client doesn't send its whole OAM table (19), nor while the server doesn't support watching; the HUD and dialogs
-  aren't drawn.
+  client doesn't send its whole OAM table (19), nor while the server doesn't support watching; dialogs, the item
+  menu and randomizers' own HUD parts aren't drawn, and the HUD's item box is empty for players who don't send their
+  selected item (20).
   A room's other objects (crystal switches, statues, NPCs, keys) are drawn as the room loads them (15), not as they
   move afterwards, and the overworld's NPCs aren't drawn.
 - Screen transitions draw the room or area being entered beside the one left once its scene has loaded (a few ms
@@ -738,3 +739,16 @@ in parallel and a slow one never holds up the others.
     (14/4/6/16/6/8 frames each, kLinkDmaCtrs0), and keep rendering while one shows. The spin's phase isn't sent, so
     it doesn't match the player's. Still drawn from nothing: the other NMI-uploaded chrs of $00-$3F that a whole OAM
     table can use, push blocks' $0C/$0D/$1C/$1D ($7EA480) and the floor items' $24/$25/$34/$35 ($7EBD40).
+- [x] 20. The vanilla HUD (`spectate/hud.go`): views build BG3's HUD tilemap as the game's `RebuildHUD` does (the
+  magic meter, half or quarter magic, the selected item's box, rupees as counted up, bombs, arrows, silver arrows,
+  keys in a dungeon, hearts) from the player's save data ($7EF340-$7EF37B, sent every 16 frames where it changed) and
+  their selected item, and draw it with the HUD's 2bpp chrs and palette from the ROM (`Hub.SetHUD`, from the debug
+  page's `hudGfx`) in front of everything, as BGMODE $09 puts BG3's priority tiles. The selected item ($0202) isn't
+  in the save data: the patch's whole-OAM copy has it (`fullOAMItem`), and the watched player sends it to its
+  watchers as a WRAM message (`MsgWRAM`, `$0202`; alttpo skips WRAM values other than the crystal switch's) with its
+  OAM table when it changes and every 64 sends. A new watcher now catches up on the palettes and item at once even
+  after the player's own view closed (`sendFullOAM` forgot its audience only while someone watched).
+  `TestEndToEndHUD` is pixel-identical to bsnes-headless's HUD rows in five states (no items; the bow; silver arrows,
+  half magic and 999 rupees; a bottle; the mirror with keys in a dungeon); `TestFullOAM_OnlyWhileWatched` checks the
+  item reaches a watcher's view and the player's own. Not drawn: the floor shown on entering a dungeon, the super
+  bomb's countdown, the hearts' refill animation, the item menu and dialogs.

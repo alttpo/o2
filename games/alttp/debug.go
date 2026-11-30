@@ -605,31 +605,35 @@ var hudPacks = [...]uint8{0x6A, 0x6B, 0x69}
 // debugGfx builds the HUD graphics from the ROM, like the game's Graphics_LoadSharedSprites does in the SNES'
 // VRAM.
 func (g *Game) debugGfx() (*debugGfx, error) {
-	if !g.swordShield.ok {
-		return nil, fmt.Errorf("the graphics routines are not in the ROM")
+	tiles, pal, err := g.hudGfx()
+	if err != nil {
+		return nil, err
 	}
+	return &debugGfx{Tiles: base64.StdEncoding.EncodeToString(tiles), Palette: pal[:]}, nil
+}
 
-	tiles := make([]byte, 0, len(hudPacks)*hudPackSize)
+// hudGfx returns the HUD's 2bpp tiles (graphics packs $6A, $6B and $69, as LoadDefaultGraphics uploads them to BG3 at
+// $7000, $7400 and $7800) and its palette (PaletteData.hud_00) from the ROM.
+func (g *Game) hudGfx() (tiles []byte, pal [hudPaletteSize]uint16, err error) {
+	if !g.swordShield.ok {
+		return nil, pal, fmt.Errorf("the graphics routines are not in the ROM")
+	}
+	tiles = make([]byte, 0, len(hudPacks)*hudPackSize)
 	for _, pack := range hudPacks {
 		bank := make([]byte, 0x10000)
-		if err := g.decompressSpriteSheet(pack, bank, 0); err != nil {
-			return nil, err
+		if err = g.decompressSpriteSheet(pack, bank, 0); err != nil {
+			return nil, pal, err
 		}
 		tiles = append(tiles, bank[:hudPackSize]...)
 	}
-
-	gfx := &debugGfx{
-		Tiles:   base64.StdEncoding.EncodeToString(tiles),
-		Palette: make([]uint16, hudPaletteSize),
-	}
-	for i := range gfx.Palette {
+	for i := range pal {
 		c, ok := g.romU16(romHudPalette + uint32(i)*2)
 		if !ok {
-			return nil, fmt.Errorf("the HUD palette is not in the ROM")
+			return nil, pal, fmt.Errorf("the HUD palette is not in the ROM")
 		}
-		gfx.Palette[i] = c
+		pal[i] = c
 	}
-	return gfx, nil
+	return tiles, pal, nil
 }
 
 type debugGfxCmd struct{ g *Game }

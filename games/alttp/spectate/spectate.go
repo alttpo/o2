@@ -45,6 +45,10 @@ type PlayerSnapshot struct {
 	// if TorchesValid:
 	TorchesLit   uint16
 	TorchesValid bool
+	// HUDItem is the item the player selected ($0202), which the HUD shows, if HUDItemValid: watched o2 players send
+	// it with their whole OAM table:
+	HUDItem      uint8
+	HUDItemValid bool
 	// Updated is when the game loop last changed the player:
 	Updated time.Time
 	// SRAM is the player's save data from $7EF000, as far as they sent it (room and area flags, progress), with their
@@ -147,6 +151,8 @@ type Hub struct {
 	sheets      atomic.Pointer[func(n uint8) ([]byte, error)]
 	nameTableMu sync.Mutex
 	nameTable1  map[[4]uint8][]byte
+	// hud is the HUD's graphics (SetHUD), set once:
+	hud atomic.Pointer[hudGfx]
 	// doorLeft and doorRight are the map16 tiles of a wooden door opened as Link enters it (findDoorOpenTiles):
 	doorLeft, doorRight uint16
 

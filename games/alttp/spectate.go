@@ -65,6 +65,11 @@ func (g *Game) SpectateHub() *spectate.Hub {
 		if g.swordShield.ok {
 			v.hub.SetSpriteSheets(g.spriteSheetChrs)
 		}
+		if tiles, pal, err := g.hudGfx(); err != nil {
+			g.log.Printf("alttp: spectate: no HUD graphics: %v\n", err)
+		} else {
+			v.hub.SetHUD(tiles, pal)
+		}
 	}
 	return v.hub
 }
@@ -292,6 +297,10 @@ func spectateSnapshot(s *spectate.PlayerSnapshot, i int, p *Player, link, follow
 	// sent while in the dungeon, and forgotten as the player enters one (DeserializeLocation):
 	if w, ok := p.WRAM[crystalSwitchOffs]; ok && w != nil {
 		s.Crystal, s.CrystalValid = uint8(w.Value), true
+	}
+	// sent with the whole OAM table (fulloam.go):
+	if w, ok := p.WRAM[spectate.HUDItemOffs]; ok && w != nil {
+		s.HUDItem, s.HUDItemValid = uint8(w.Value), true
 	}
 	if t := &p.Torches; t.valid && p.Location&0x010000 != 0 {
 		for k, timer := range t.timers {

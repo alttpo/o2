@@ -101,6 +101,7 @@ func TestFullOAM_OnlyWhileWatched(t *testing.T) {
 		h.gs[i].g.SetTTL(h.gs[i].g.local, 255)
 	}
 	g1 := h.gs[0]
+	g1item := uint8(3)
 	// g1's screen shows Link and an enemy of name table 1, and its sprite sheets:
 	g1.beforeEmulate = func() {
 		e := g1.e
@@ -111,6 +112,8 @@ func TestFullOAM_OnlyWhileWatched(t *testing.T) {
 		copy(e.WRAM[0x0800+0x40*4:], []byte{0x60, 0x70, 0x80, 0x2B})
 		e.WRAM[0x0A20+0x10], e.WRAM[0x0A20+0x40] = 0x02, 0x02
 		copy(e.WRAM[0xC2FC:], []byte{0x46, 0x47, 0x48, 0x49})
+		// the hookshot selected, for the views' HUD:
+		e.WRAM[0x0202] = g1item
 	}
 	// what g1 sends and its bytes, and the relays of g1 each client gets:
 	var watchers, watch, bytesSent int
@@ -165,7 +168,7 @@ func TestFullOAM_OnlyWhileWatched(t *testing.T) {
 	}
 	p := hub.Roster().Player("g1")
 	if p == nil || len(p.OAM) != 2 || p.OAM[1].B != [5]uint8{0x60, 0x70, 0x80, 0x2B, 0x02} ||
-		p.OAMSheets != [4]uint8{0x46, 0x47, 0x48, 0x49} {
+		p.OAMSheets != [4]uint8{0x46, 0x47, 0x48, 0x49} || !p.HUDItemValid || p.HUDItem != 3 {
 		t.Fatalf("g1's own view of its OAM: %+v", p)
 	}
 	self.Close()
@@ -183,8 +186,14 @@ func TestFullOAM_OnlyWhileWatched(t *testing.T) {
 	}
 	q := g2.SpectateHub().Roster().Player("g1")
 	if q == nil || len(q.OAM) != 2 || q.OAM[0].B != [5]uint8{0x30, 0x38, 0x00, 0x2E, 0x02} || q.OAMAt.IsZero() ||
-		q.OAMSheets != [4]uint8{0x46, 0x47, 0x48, 0x49} {
+		q.OAMSheets != [4]uint8{0x46, 0x47, 0x48, 0x49} || !q.HUDItemValid || q.HUDItem != 3 {
 		t.Fatalf("g2's view of g1's OAM: %+v", q)
+	}
+	// g1 selects the bow:
+	g1item = 1
+	h.frames(4)
+	if q := g2.SpectateHub().Roster().Player("g1"); q == nil || q.HUDItem != 1 {
+		t.Fatalf("g2's view of g1's item after it changed: %+v", q)
 	}
 	// unchanged, it's sent again every fullOAMRefresh frames:
 	n := watchers

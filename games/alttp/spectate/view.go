@@ -239,9 +239,13 @@ type renderer struct {
 	// the last frame sent (its header without seq, and its picture), which frames that show nothing new keep:
 	last    []byte
 	lastErr string
-	// noSub leaves the subscreen out (an area's overlay), and noObjects a room's objects, for tests comparing with an
-	// emulator:
-	noSub, noObjects bool
+	// noSub leaves the subscreen out (an area's overlay), noObjects a room's objects, and noHUD the HUD, for tests
+	// comparing with an emulator:
+	noSub, noObjects, noHUD bool
+	// the HUD last drawn, and what it was drawn from:
+	hudPlane *hudPlane
+	hudKey   hudKey
+	hudChr   *hudGfx
 	// ramp turns the PPU's 5-bit colours into the frame's (BsnesRamp; LinearRamp for tests comparing with an
 	// emulator's linear screenshots):
 	ramp *Ramp
@@ -409,6 +413,7 @@ func (r *renderer) draw(pix []byte, roster *Roster, name, camera string, now tim
 	if r.noSub {
 		sc.sub = 0
 	}
+	sc.hud, sc.hudPal = r.hud(p)
 	compose(pix, r.layers, &r.sprites, &r.cgram, sc, dim(r.ramp, brightness))
 	status := uint8(StatusOK)
 	if now.Sub(p.Updated) >= staleAfter {

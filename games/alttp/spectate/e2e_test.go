@@ -33,6 +33,8 @@ type headless struct {
 	t *testing.T
 	// ignore are the pixels compareFrame leaves out:
 	ignore [256 * 224]bool
+	// hud keeps BG3 (the HUD) on in the emulator's screenshots, and in the views' frames compared with them:
+	hud bool
 }
 
 func startHeadless(t *testing.T) *headless {
@@ -178,6 +180,9 @@ func (h *headless) screenAfter(dir string, noSub, sprites bool, before func()) *
 	if sprites {
 		off = 0x04
 	}
+	if h.hud {
+		off &^= 0x04
+	}
 	tm := h.Read(0x7E001C, 2)
 	ts := tm[1] &^ off
 	if noSub {
@@ -251,6 +256,8 @@ func compareFrame(t *testing.T, h *Hub, p *PlayerSnapshot, emu *image.NRGBA, nam
 	r := &Roster{Players: []*PlayerSnapshot{p}, Sectors: []uint32{p.Sector()}, MultiSector: true}
 	rd := benchRenderer(t, h, r, p.Name)
 	rd.noSub = noSub
+	// the HUD only where the test sets its graphics (SetHUD) and keeps BG3 on in the emulator:
+	rd.noHUD = h.hud.Load() == nil
 	// the room's objects are sprites, which some screenshots leave out:
 	rd.noObjects = noObjects
 	// the emulator's screenshots are linear:
@@ -726,5 +733,91 @@ func TestEndToEndFullOAM(t *testing.T) {
 	}
 	if nameTable1 == 0 {
 		t.Errorf("no sprites of name table 1 on any screen")
+	}
+}
+
+// The HUD (BG3) as the game draws it: the magic meter, the selected item, rupees, bombs, arrows, keys and hearts from
+// the player's save data and $0202, in an area and in a dungeon (where the keys show), with the HUD's chrs and
+// palette as the emulator has them.
+func TestEndToEndHUD(t *testing.T) {
+	h := startHeadless(t)
+	h.hud = true
+	hub := NewHub(testROM(t), nil)
+	dir := t.TempDir()
+	h.ALTTPPlaying()
+	// BG3's scroll in play, which views take to be 0:
+	if x, y := h.U16(0x7E00E4), h.U16(0x7E00EA); x != 0 || y != 0 {
+		t.Fatalf("BG3's scroll is (%d, %d)", x, y)
+	}
+	chr := make([]byte, 0, HUDChrSize)
+	for _, w := range h.VRAM(0x7000, HUDChrSize/2) {
+		chr = binary.LittleEndian.AppendUint16(chr, w)
+	}
+	var pal [HUDPaletteLen]uint16
+	for i, l := range h.Exec(`for (uint k = 0; k < 32; k++) message(fmtHex(ppu::cgram[k], 4));`) {
+		w, _ := strconv.ParseUint(l, 16, 16)
+		pal[i] = uint16(w)
+	}
+	hub.SetHUD(chr, pal)
+
+	for _, c := range []struct {
+		name     string
+		item     uint8
+		sram     map[uint32]uint8
+		entrance uint8
+	}{
+		{name: "start", sram: map[uint32]uint8{}},
+		{name: "bow", item: 1, sram: map[uint32]uint8{
+			0x7EF340: 2, 0x7EF377: 25, 0x7EF343: 7, 0x7EF362: 123, 0x7EF360: 123, 0x7EF36C: 0x50, 0x7EF36D: 0x2C,
+			0x7EF36E: 0x44}},
+		{name: "silver bow and half magic", item: 1, sram: map[uint32]uint8{
+			0x7EF340: 4, 0x7EF377: 70, 0x7EF371: 7, 0x7EF343: 0, 0x7EF362: 0xE7, 0x7EF363: 3, 0x7EF360: 0xE7,
+			0x7EF361: 3, 0x7EF36C: 0xA0, 0x7EF36D: 0x9C, 0x7EF36E: 0x80, 0x7EF37B: 1}},
+		{name: "bottle", item: 16, sram: map[uint32]uint8{0x7EF34F: 2, 0x7EF35C: 2, 0x7EF35D: 4, 0x7EF36E: 0x07}},
+		{name: "mirror in a dungeon", item: 20, entrance: 0x04, sram: map[uint32]uint8{0x7EF353: 2, 0x7EF36D: 0x05}},
+	} {
+		h.Do("write $7e0202 %02x", c.item)
+		// after the rain, which the game moves on its own:
+		c.sram[0x7EF3C5] = 2
+		h.warpArea(0x2C, 0x0100, 0x0100, c.sram)
+		if c.entrance != 0 {
+			h.Do("write $7e010e %02x00", c.entrance)
+			h.Do("write $7e010c 06")
+			h.Do("write $7e0011 00")
+			h.Do("write $7e00b0 00")
+			h.Do("write $7e0010 0f")
+			h.ALTTPWaitPlaying()
+			h.Do("write $7ef36f 03")
+		}
+		// the item menu opened and closed, which rebuilds the HUD with the item selected:
+		for i := 0; i < 2; i++ {
+			h.Do("input 1 start")
+			h.Do("frame 4")
+			h.Do("input 1")
+			for k := 0; k < 60; k++ {
+				h.Do("frame 4")
+				if m, _ := h.module(); (m == 0x0E) == (i == 0) && h.Read(0x7E0011, 1)[0] == 0 {
+					break
+				}
+			}
+		}
+		if m, _ := h.module(); m == 0x0E {
+			t.Fatalf("%s: the item menu didn't close", c.name)
+		}
+		h.Do("frame 30")
+		var p *PlayerSnapshot
+		anim := 0
+		emu := h.screenAfter(dir, false, false, func() { p, anim = h.snapshot(), h.animFrame() })
+		p.HUDItem, p.HUDItemValid = h.Read(0x7E0202, 1)[0], true
+		// the screen below the HUD is the other tests'; compared here are the HUD's rows:
+		for i := 64 * 256; i < len(h.ignore); i++ {
+			h.ignore[i] = true
+		}
+		share := compareFrame(t, hub, p, emu, "hud_"+strings.ReplaceAll(c.name, " ", "_"), false, true, &h.ignore, anim)
+		h.ignore = [256 * 224]bool{}
+		t.Logf("%s: item %d: %.2f%% of pixels differ", c.name, p.HUDItem, share*100)
+		if share > 0 {
+			t.Errorf("%s: %.2f%% of pixels differ from the emulator's", c.name, share*100)
+		}
 	}
 }

@@ -49,7 +49,7 @@ Values match alttpo's `GameState::deserialize`.
 | 0x01 | location | yes | yes | used |
 | 0x02 | sfx | yes | yes (own packet per sound) | played, local sounds first (see [Sound effects](#sound-effects)) |
 | 0x03/0x04 | sprites / continuation | yes | 0x03: Link's body, sword, shield, shadow, sword sparkles and dash dust | head, body, shadow, sparkles and dust used to draw one remote player |
-| 0x05 | WRAM syncables | yes (crystal switch `$C172`) | yes (`$C172`) | `$C172` used; others stored but unused |
+| 0x05 | WRAM syncables | yes (crystal switch `$C172`) | yes (`$C172`; the selected item `$0202` with the whole OAM table, to watchers only) | `$C172` used, `$0202` drawn in Spectate views' HUD; others stored but unused (alttpo skips all but `$C172`) |
 | 0x06 | SRAM | yes | yes | used |
 | 0x07 | tilemaps | no | no | retired; replaced by 0x17 and 0x18 |
 | 0x08 | objects | no | no | reserved; not parsed by either |
