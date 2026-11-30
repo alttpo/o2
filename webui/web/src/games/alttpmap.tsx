@@ -321,6 +321,8 @@ export interface WorldMapProps {
     setTarget: (t: WarpTarget | null) => void;
     // warps Link to the target, on a double click:
     warp: (t: WarpTarget) => void;
+    // a ring of a colour around the dots of these players, by name (the spectator's views):
+    highlight?: Map<string, string>;
 }
 
 // owOrigin is where an overworld area starts in the overworld's coordinates, the same in both worlds:
@@ -339,7 +341,7 @@ interface Hover {
     flipY: boolean;
 }
 
-export function WorldMap({vm, debug, target, setTarget, warp}: WorldMapProps) {
+export function WorldMap({vm, debug, target, setTarget, warp, highlight}: WorldMapProps) {
     const players = (vm["game/positions"] || []) as PlayerPosition[];
     const local = players.find(p => p.local);
 
@@ -607,7 +609,8 @@ export function WorldMap({vm, debug, target, setTarget, warp}: WorldMapProps) {
                                     class={"world-map-dot" + (p.local ? " world-map-dot-local" : "")}
                                     title={p.name}
                                     style={`left: ${x / g.width * 100}%; top: ${y / g.height * 100}%; ` +
-                                        `background-color: ${cssColor(p.color)}; border-color: ${cssColor(p.color, 0.75)}`}/>;
+                                        `background-color: ${cssColor(p.color)}; border-color: ${cssColor(p.color, 0.75)}` +
+                                        (highlight?.has(p.name) ? `; box-shadow: 0 0 0 3px ${highlight.get(p.name)}` : "")}/>;
                     })}
                 </div>
             </div>

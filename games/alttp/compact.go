@@ -13,7 +13,8 @@ import (
 // their changes instead (shared with alttpo, see its Compact.as):
 //
 //   - MsgLocationChanges: `base u8`, `mask u8`, then a u16 for each bit of mask: X ($01), Y ($02), X scroll offset
-//     ($04), Y scroll offset ($08). The values differ from those of the full location sent in the packet whose
+//     ($04), Y scroll offset ($08), and BG1's X and Y and BG3's X and Y scroll offsets ($10-$80), which older clients
+//     don't send and skip by the message's length (they read the bits in order, so the newer ones come last). The values differ from those of the full location sent in the packet whose
 //     frame number (game header) is base; the other fields are that message's. A full location goes out when any other
 //     field changes, every locationKeyRefresh frames, and when a player joins.
 //   - MsgSmallKeysChanges: `base u8`, `count u8`, then `k u8`, `net i16`, `value u8`, `ts u32` for each dungeon k
@@ -35,13 +36,20 @@ const (
 	locChangeY
 	locChangeXOffs
 	locChangeYOffs
+	locChangeBG1XOffs
+	locChangeBG1YOffs
+	locChangeBG3XOffs
+	locChangeBG3YOffs
 )
+
+// locFieldCount is the number of fields MsgLocationChanges carries:
+const locFieldCount = 8
 
 // compactRemote is the full messages a remote player's change messages are relative to.
 type compactRemote struct {
 	locOK    bool
 	locFrame uint8
-	loc      [4]uint16
+	loc      [locFieldCount]uint16
 
 	skOK      bool
 	skFrame   uint8
@@ -51,8 +59,14 @@ type compactRemote struct {
 	skTs      [smallKeyCount]uint32
 }
 
-func locFields(p *Player) [4]uint16 {
-	return [4]uint16{p.X, p.Y, uint16(p.XOffs), uint16(p.YOffs)}
+func locFields(p *Player) [locFieldCount]uint16 {
+	return [locFieldCount]uint16{p.X, p.Y, uint16(p.XOffs), uint16(p.YOffs),
+		uint16(p.BG1XOffs), uint16(p.BG1YOffs), uint16(p.BG3XOffs), uint16(p.BG3YOffs)}
+}
+
+func setLocFields(p *Player, v [locFieldCount]uint16) {
+	p.X, p.Y, p.XOffs, p.YOffs = v[0], v[1], int16(v[2]), int16(v[3])
+	p.BG1XOffs, p.BG1YOffs, p.BG3XOffs, p.BG3YOffs = int16(v[4]), int16(v[5]), int16(v[6]), int16(v[7])
 }
 
 func (c *compactRemote) noteLocation(p *Player) {
@@ -71,7 +85,7 @@ func (g *Game) DeserializeLocationChanges(p *Player, r io.Reader) (err error) {
 	}
 	base, mask := hdr[0], hdr[1]
 	v := p.Compact.loc
-	for i := 0; i < 4; i++ {
+	for i := 0; i < locFieldCount; i++ {
 		if mask&(1<<i) == 0 {
 			continue
 		}
@@ -83,7 +97,7 @@ func (g *Game) DeserializeLocationChanges(p *Player, r io.Reader) (err error) {
 		// relative to a full location we didn't get:
 		return
 	}
-	p.X, p.Y, p.XOffs, p.YOffs = v[0], v[1], int16(v[2]), int16(v[3])
+	setLocFields(p, v)
 	return
 }
 
@@ -123,8 +137,8 @@ type compactLocal struct {
 	locOK    bool
 	locFrame uint8
 	locAge   int
-	loc      [4]uint16
-	locLast  [4]uint16
+	loc      [locFieldCount]uint16
+	locLast  [locFieldCount]uint16
 	locOther []byte
 
 	skOK      bool
@@ -166,9 +180,9 @@ func (g *Game) addLocationCompact(m *gameBroadcastMessage) {
 	b := full.Bytes()
 	cur := locFields(local)
 	// the location message without the fields that changes carry:
-	local.X, local.Y, local.XOffs, local.YOffs = 0, 0, 0, 0
+	setLocFields(local, [locFieldCount]uint16{})
 	_ = g.SerializeLocation(local, &other)
-	local.X, local.Y, local.XOffs, local.YOffs = cur[0], cur[1], int16(cur[2]), int16(cur[3])
+	setLocFields(local, cur)
 
 	c.locAge++
 	if !c.locOK || c.locAge >= locationKeyRefresh || string(other.Bytes()) != string(c.locOther) {
@@ -183,7 +197,7 @@ func (g *Game) addLocationCompact(m *gameBroadcastMessage) {
 	}
 	c.locLast = cur
 	msg := []byte{uint8(MsgLocationChanges), c.locFrame, 0}
-	for i := 0; i < 4; i++ {
+	for i := 0; i < locFieldCount; i++ {
 		if cur[i] != c.loc[i] {
 			msg[2] |= 1 << i
 			msg = binary.LittleEndian.AppendUint16(msg, cur[i])

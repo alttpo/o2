@@ -290,15 +290,6 @@ func OverworldExits(rom []byte) ([]OverworldExit, error) {
 	return exits, nil
 }
 
-// areaGfx is what draws an area: its map16 tiles, BG tiles and palette.
-type areaGfx struct {
-	size  int
-	map16 [0x1000]uint16
-	chr   []byte
-	cgram [0x100]uint16
-	defs  []uint16
-}
-
 // GenerateOverworld draws every area of the overworld from rom, as Generate does the underworld.
 func GenerateOverworld(rom []byte, opts OverworldOptions) ([]*Area, error) {
 	if len(rom)&0x7FFF == 0x200 {
@@ -338,7 +329,7 @@ func GenerateOverworld(rom []byte, opts OverworldOptions) ([]*Area, error) {
 
 	draws := make(chan struct {
 		area *Area
-		gfx  *areaGfx
+		gfx  *Scene
 	}, runtime.GOMAXPROCS(0))
 	var drawing sync.WaitGroup
 	for i := 0; i < cap(draws); i++ {
@@ -346,7 +337,7 @@ func GenerateOverworld(rom []byte, opts OverworldOptions) ([]*Area, error) {
 		go func() {
 			defer drawing.Done()
 			for d := range draws {
-				img := d.gfx.render()
+				img := d.gfx.renderImage()
 				if opts.OnArea != nil {
 					opts.OnArea(d.area, img)
 				}
@@ -372,15 +363,7 @@ func GenerateOverworld(rom []byte, opts OverworldOptions) ([]*Area, error) {
 			logf("area $%02x: loaded at %+v; placed at %+v\n", area, ar.Loaded, p)
 		}
 
-		g := &areaGfx{size: size, defs: defs}
-		w := e.sys.WRAM[:]
-		for i := range g.map16 {
-			g.map16[i] = binary.LittleEndian.Uint16(w[0x2000+i*2:])
-		}
-		for i := range g.cgram {
-			g.cgram[i] = binary.LittleEndian.Uint16(w[0xC300+i*2:])
-		}
-		g.chr = append([]byte(nil), e.ppu.VRAM[0x4000:]...)
+		g := e.readAreaScene(area, size, defs)
 
 		var seeds []areaSeed
 		ox, oy := AreaOrigin(area)
@@ -389,12 +372,12 @@ func GenerateOverworld(rom []byte, opts OverworldOptions) ([]*Area, error) {
 				seeds = append(seeds, areaSeed{x: x.X - ox, y: x.Y - oy})
 			}
 		}
-		ar.Walk = computeAreaWalk(size, &g.map16, defs, &attrs, seeds)
+		ar.Walk = computeAreaWalk(size, (*[0x1000]uint16)(g.Map16), defs, &attrs, seeds)
 		logf("area $%02x: %d exits\n", area, len(seeds))
 		areas = append(areas, ar)
 		draws <- struct {
 			area *Area
-			gfx  *areaGfx
+			gfx  *Scene
 		}{ar, g}
 	}
 	return areas, nil
@@ -404,6 +387,8 @@ func GenerateOverworld(rom []byte, opts OverworldOptions) ([]*Area, error) {
 // cave, by module $08.
 func (e *emu) loadArea(p AreaPlacement) error {
 	e.restore()
+	e.overlayUpload, e.watchOverlay, e.palSet = nil, true, 0
+	defer func() { e.watchOverlay = false }()
 	w := e.sys.WRAM[:]
 	offs, vals := p.CacheWords()
 	for i, o := range offs {
@@ -414,6 +399,77 @@ func (e *emu) loadArea(p AreaPlacement) error {
 	e.setWRAM16(0x0698, 0)
 	w[0xF3CA] = p.Area & 0x40
 	return e.call(e.pcLoadArea)
+}
+
+// SpecialArea is one of the overworld's special areas ($8A $80 and up), which the game enters from an area when Link
+// walks onto one of its tiles (CheckForSpecialOverworldTrigger): it loads them as it loads the area an underworld exit
+// leads to, from a room ($A0) of $0180 and up (Overworld_EnterSpecialArea), with its graphics and palettes from the
+// room's entry in LoadSpecialOverworld's tables and the rest of its graphics (the main tileset) from the area Link
+// came from.
+type SpecialArea struct {
+	Room uint16
+	Area uint8
+	// From is the area the game enters it from, or FromRoom the special area's room:
+	From     uint8
+	FromRoom uint16
+	// MinX, MaxX are the part of Area it's in: an area can have two side by side ($80 has the Master Sword's grove
+	// and the place under the bridge):
+	MinX, MaxX uint16
+	Size       int
+}
+
+// specialAreas are the special areas CheckForSpecialOverworldTrigger enters:
+var specialAreas = []SpecialArea{
+	{Room: 0x180, Area: 0x80, From: 0x00, MinX: 0x000, MaxX: 0x100, Size: AreaPixels},     // the Master Sword's grove
+	{Room: 0x181, Area: 0x80, From: 0x2D, MinX: 0x100, MaxX: 0x200, Size: AreaPixels},     // under the bridge
+	{Room: 0x182, Area: 0x81, From: 0x0F, MinX: 0x200, MaxX: 0x600, Size: 2 * AreaPixels}, // Zora's waterfall
+	{Room: 0x189, Area: 0x88, FromRoom: 0x182, MinX: 0x000, MaxX: 0x200, Size: AreaPixels},
+}
+
+// SpecialAreaAt returns the special area Link is in at x in the overworld's coordinates when $8A is area.
+func SpecialAreaAt(area uint8, x uint16) (SpecialArea, bool) {
+	for _, sa := range specialAreas {
+		if sa.Area == area && x >= sa.MinX && x < sa.MaxX {
+			return sa, true
+		}
+	}
+	return SpecialArea{}, false
+}
+
+func specialAreaOfRoom(room uint16) (SpecialArea, bool) {
+	for _, sa := range specialAreas {
+		if sa.Room == room {
+			return sa, true
+		}
+	}
+	return SpecialArea{}, false
+}
+
+// loadSpecialArea loads the special area as the game enters it: the area it's entered from, then module $0B from
+// Overworld_EnterSpecialArea on (see pcLoadSpecialArea).
+func (e *emu) loadSpecialArea(sa SpecialArea) error {
+	if sa.FromRoom != 0 {
+		from, ok := specialAreaOfRoom(sa.FromRoom)
+		if !ok {
+			return fmt.Errorf("no special area for room $%03x", sa.FromRoom)
+		}
+		if err := e.loadSpecialArea(from); err != nil {
+			return err
+		}
+	} else if err := e.loadArea(PlaceInArea(sa.From, AreaPixels/2, AreaPixels/2)); err != nil {
+		return err
+	}
+	// what the special area's load writes, as loadArea does:
+	e.overlayUpload, e.watchOverlay, e.palSet = nil, true, 0
+	defer func() { e.watchOverlay = false }()
+	e.setWRAM16(0xA0, sa.Room)
+	if err := e.call(e.pcLoadSpecialArea); err != nil {
+		return err
+	}
+	if a := e.wram8(0x8A); a != sa.Area {
+		return fmt.Errorf("room $%03x loaded area $%02x, not $%02x", sa.Room, a, sa.Area)
+	}
+	return nil
 }
 
 // areaPlacement reads where the game put Link and the screen.
@@ -432,66 +488,34 @@ func (e *emu) areaPlacement() AreaPlacement {
 	}
 }
 
-// render draws the area's map16 tiles, which are BG2's in the overworld.
-func (g *areaGfx) render() *image.NRGBA {
-	n := g.size / 8
-	tiles := make([]uint16, n*n)
-	for row := 0; row < n/2; row++ {
-		for col := 0; col < n/2; col++ {
-			m := int(g.map16[row*64+col])
-			for k := 0; k < 4; k++ {
-				tiles[(row*2+k>>1)*n+col*2+k&1] = g.defs[(m*4+k)&0x3FFF]
-			}
-		}
-	}
-	var pal [0x100][4]uint8
-	for i, c := range g.cgram {
-		p := bgr15(c)
-		pal[i] = [4]uint8{p.R, p.G, p.B, 0xFF}
-	}
-	idx := make([]uint8, g.size*g.size)
-	for _, prio := range []bool{false, true} {
-		drawTiles(idx, g.size, tiles, n, g.chr, prio)
-	}
-	img := image.NewNRGBA(image.Rect(0, 0, g.size, g.size))
-	for i, c := range idx {
-		copy(img.Pix[i*4:], pal[c][:])
-	}
-	return img
-}
+// The overworld's BG palette selectors, which Overworld_LoadPalettes sets from the area's palette set unless its
+// entry is negative, and the groups of CGRAM they pick (Palette_Load_OWBG1..3):
+const (
+	palAux1Selector = 0x0AB4 // rows 2-4, colours 9-15
+	palAux2Selector = 0x0AB5 // rows 5-7, colours 9-15
+	palAux3Selector = 0x0AB8 // row 7, colours 1-7
+)
 
-// drawTiles draws the n x n 8x8 tiles (vhopppcc cccccccc) of priority prio into the size x size palette indices.
-func drawTiles(dst []uint8, size int, tiles []uint16, n int, chr []byte, prio bool) {
-	for t, z := range tiles {
-		if (z&0x2000 != 0) != prio {
-			continue
+const (
+	PalAux1 = 1 << iota
+	PalAux2
+	PalAux3
+)
+
+// CarryPalette copies into cgram, from the CGRAM from shown before s, the groups of s's BG palette that s's load
+// leaves as they were (PalKept).
+func (s *Scene) CarryPalette(cgram, from *[0x100]uint16) {
+	if s.PalKept&PalAux1 != 0 {
+		for r := 2; r <= 4; r++ {
+			copy(cgram[r*16+9:r*16+16], from[r*16+9:r*16+16])
 		}
-		c := int(z & 0x03FF)
-		pal := uint8(z>>10&7) << 4
-		tx, ty := (t%n)<<3, (t/n)<<3
-		base := c << 5
-		if base+32 > len(chr) {
-			continue
+	}
+	if s.PalKept&PalAux2 != 0 {
+		for r := 5; r <= 7; r++ {
+			copy(cgram[r*16+9:r*16+16], from[r*16+9:r*16+16])
 		}
-		for y := 0; y < 8; y++ {
-			p0, p1 := chr[base+y*2], chr[base+y*2+1]
-			p2, p3 := chr[base+16+y*2], chr[base+16+y*2+1]
-			fy := y
-			if z&0x8000 != 0 {
-				fy = 7 - y
-			}
-			row := (ty + fy) * size
-			for x := 0; x < 8; x++ {
-				i := (p0>>x)&1 | ((p1>>x)&1)<<1 | ((p2>>x)&1)<<2 | ((p3>>x)&1)<<3
-				if i == 0 {
-					continue
-				}
-				fx := 7 - x
-				if z&0x4000 != 0 {
-					fx = x
-				}
-				dst[row+tx+fx] = pal | i
-			}
-		}
+	}
+	if s.PalKept&PalAux3 != 0 {
+		copy(cgram[7*16+1:7*16+8], from[7*16+1:7*16+8])
 	}
 }

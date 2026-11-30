@@ -433,7 +433,7 @@ func (g *Game) DeserializeMap16(p *Player, r io.Reader) (err error) {
 	}
 
 	rm := &p.Map16
-	if hdr != rm.lastHdr {
+	if hdr != rm.lastHdr && !p.shadow {
 		// diagnostics: log only when the header changes, so the periodic whole-log resends don't spam:
 		rm.lastHdr = hdr
 		g.log.Printf("alttp: map16: from '%s': location $%06x count %d start %d len %d\n", p.Name(), hdr.Loc, hdr.Count, hdr.Start, hdr.Len)

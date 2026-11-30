@@ -93,3 +93,79 @@ func TestHubFacts(t *testing.T) {
 		t.Fatalf("chunk %+v", m)
 	}
 }
+
+func TestSpectatorEncoding(t *testing.T) {
+	b, _ := MakeJoin(&Join{JoinSeq: 1, Group: "g", Flags: JoinSpectator})
+	q, err := DecodeRequest(b)
+	if err != nil || q.Join.Flags != JoinSpectator || len(q.Join.Auth) != 0 {
+		t.Fatalf("join %+v %v", q, err)
+	}
+	m, err := Decode(MakeJoinAck(1, SpectatorIndex, time.Unix(1, 0), AckSpectator|AckMultiSector))
+	if err != nil || m.AckFlags != AckSpectator|AckMultiSector || m.PlayerIndex != SpectatorIndex {
+		t.Fatalf("ack %+v %v", m, err)
+	}
+	q, err = DecodeRequest(MakeSetSectors(4, []uint32{1, 2}))
+	if err != nil || q.SectorSeq != 4 || len(q.Sectors) != 2 || q.Sectors[1] != 2 {
+		t.Fatalf("set-sectors %+v %v", q, err)
+	}
+	q, err = DecodeRequest(MakeBroadcastSectors([]uint32{5, 6}, []byte{9}))
+	if err != nil || len(q.Sectors) != 2 || q.Sectors[0] != 5 || !bytes.Equal(q.Data, []byte{9}) {
+		t.Fatalf("broadcast-sectors %+v %v", q, err)
+	}
+}
+
+func TestHubSpectator(t *testing.T) {
+	h := NewHub(func() time.Time { return time.Unix(1, 0) })
+	join := func(conn int, session uint64, flags uint8) []Delivery {
+		b, _ := MakeJoin(&Join{JoinSeq: 1, SessionID: session, Group: "g", Name: "p", Flags: flags})
+		return h.Handle(conn, b)
+	}
+	if out := join(9, 9, JoinSpectator); len(out) != 1 {
+		t.Fatalf("no-group %d", len(out))
+	} else if m, _ := Decode(out[0].Pkt); m.Kind != JoinNak || m.Reason != NakNoGroup {
+		t.Fatalf("no-group %+v", m)
+	}
+	join(1, 1, 0)
+	join(2, 2, 0)
+	out := join(9, 9, JoinSpectator)
+	if m, _ := Decode(out[0].Pkt); m.Kind != JoinAck || m.AckFlags != AckSpectator|AckMultiSector {
+		t.Fatalf("spectator ack %+v", m)
+	}
+	for _, d := range out {
+		if d.To != 9 {
+			t.Fatalf("spectator join told %d", d.To)
+		}
+	}
+	h.Handle(1, MakeJoinSector(1, 10))
+	h.Handle(2, MakeSetSectors(1, []uint32{20, 30}))
+	h.Handle(9, MakeSetSectors(1, []uint32{10, 20}))
+	if s := h.Sectors(9); len(s) != 2 {
+		t.Fatalf("spectator sectors %v", s)
+	}
+	if out := h.Handle(9, MakeBroadcastAll([]byte{1})); len(out) != 0 {
+		t.Fatalf("spectator broadcast relayed")
+	}
+	out = h.Handle(2, MakeBroadcastSectors([]uint32{30, 10, 20}, []byte{1}))
+	got := map[int]uint32{}
+	for _, d := range out {
+		m, _ := Decode(d.Pkt)
+		if _, dup := got[d.To]; dup || m.Kind != RelaySector {
+			t.Fatalf("relay %+v", d)
+		}
+		got[d.To] = m.Sector
+	}
+	if len(got) != 2 || got[1] != 10 || got[9] != 10 {
+		t.Fatalf("relays %v", got)
+	}
+
+	// a legacy hub sends no ack flags and drops set-sectors:
+	l := NewHub(func() time.Time { return time.Unix(1, 0) })
+	l.Legacy = true
+	b, _ := MakeJoin(&Join{JoinSeq: 1, SessionID: 1, Group: "g", Name: "p", Flags: JoinSpectator})
+	if m, _ := Decode(l.Handle(1, b)[0].Pkt); m.Kind != JoinAck || m.AckFlags != 0 || m.PlayerIndex != 0 {
+		t.Fatalf("legacy ack %+v", m)
+	}
+	if out := l.Handle(1, MakeSetSectors(1, []uint32{1})); len(out) != 0 {
+		t.Fatalf("legacy set-sectors answered")
+	}
+}

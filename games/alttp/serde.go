@@ -60,7 +60,7 @@ const (
 	MsgSMSRAM           MessageType = 0x22 // alttpo only
 	MsgSMEnemies        MessageType = 0x23 // alttpo only
 	MsgConsumables      MessageType = 0x24 // rupees, bombs and arrows; see syncconsumables.go and Consumables.as
-	MsgSpriteTiles      MessageType = 0x25 // alttpo only
+	MsgSpriteTiles      MessageType = 0x25 // sprites that carry their own tiles (items held up and rising); see sprites.go
 	MsgProgressive      MessageType = 0x26 // progressive sword, shield, mail and gloves levels; see syncprogressive.go
 )
 
@@ -107,6 +107,7 @@ func (g *Game) initSerde() {
 		MsgSprites:          g.DeserializeSprites,
 		MsgSpriteChrs:       g.DeserializeSpriteChrs,
 		MsgSpritePalettes:   g.DeserializeSpritePalettes,
+		MsgSpriteTiles:      g.DeserializeSpriteTiles,
 		MsgWRAM:             g.DeserializeWRAM,
 		MsgSRAM:             g.DeserializeSRAM,
 		MsgAncillae:         g.DeserializeAncillae,
@@ -167,6 +168,12 @@ func (g *Game) Deserialize(r io.Reader, p *Player) (err error) {
 	if err != nil {
 		return
 	}
+	return g.deserializeWith(g.deserTable, data, p)
+}
+
+// deserializeWith parses a game packet with the deserializers of table. A shadow player (see spectate.go) is given a
+// table of only some messages, and skips the others without logging them.
+func (g *Game) deserializeWith(table map[MessageType]DeserializeFunc, data []byte, p *Player) (err error) {
 	if len(data) < 1 {
 		return fmt.Errorf("alttp: deserialize: empty packet")
 	}
@@ -195,7 +202,10 @@ func (g *Game) Deserialize(r io.Reader, p *Player) (err error) {
 		body := data[o : o+n]
 		o += n
 
-		deser, ok := g.deserTable[msgType]
+		deser, ok := table[msgType]
+		if !ok && p.shadow {
+			continue
+		}
 		if !ok {
 			// a message type o2 doesn't implement (SM, enemy data) or a newer one; skipped by its length:
 			key := uint32(p.Index())<<8 | uint32(msgType)
@@ -281,10 +291,13 @@ func (g *Game) DeserializeLocation(p *Player, r io.Reader) (err error) {
 	}
 
 	if p.Location != lastLocation {
-		g.shouldUpdatePlayersList = true
-		if p.Location&(1<<16) != 0 {
+		switch {
+		case p.shadow:
+		case p.Location&(1<<16) != 0:
+			g.shouldUpdatePlayersList = true
 			g.log.Printf("alttp: player '%s': entered room $%03x\n", p.Name(), p.DungeonRoom)
-		} else {
+		default:
+			g.shouldUpdatePlayersList = true
 			g.log.Printf("alttp: player '%s': entered area $%02x\n", p.Name(), p.OverworldArea)
 		}
 		// room and area specific state received so far belongs to the previous location:
@@ -314,7 +327,7 @@ func (g *Game) DeserializeLocation(p *Player, r io.Reader) (err error) {
 	if err = binary.Read(r, binary.LittleEndian, &p.DungeonEntrance); err != nil {
 		panic(fmt.Errorf("error deserializing location: %w", err))
 	}
-	if p.Dungeon != lastDungeon {
+	if p.Dungeon != lastDungeon && !p.shadow {
 		g.shouldUpdatePlayersList = true
 		g.log.Printf("alttp: player '%s': entered %s\n", p.Name(), describeDungeon(p.Dungeon, p.DungeonEntrance))
 	}
@@ -344,6 +357,18 @@ func (g *Game) DeserializeLocation(p *Player, r io.Reader) (err error) {
 	var inSM uint8
 	if err = binary.Read(r, binary.LittleEndian, &inSM); err != nil {
 		panic(fmt.Errorf("error deserializing location: %w", err))
+	}
+
+	// BG1's and BG3's scroll offsets, which older clients don't send:
+	var bg [8]byte
+	if _, rerr := io.ReadFull(r, bg[:]); rerr == nil {
+		p.BG1XOffs = int16(binary.LittleEndian.Uint16(bg[0:]))
+		p.BG1YOffs = int16(binary.LittleEndian.Uint16(bg[2:]))
+		p.BG3XOffs = int16(binary.LittleEndian.Uint16(bg[4:]))
+		p.BG3YOffs = int16(binary.LittleEndian.Uint16(bg[6:]))
+		p.BGOffsValid = true
+	} else {
+		p.BGOffsValid = false
 	}
 
 	//log.Printf("[%02x]: %04x, %04x\n", uint8(p.Index), p.X, p.Y)
@@ -545,6 +570,13 @@ func (g *Game) SerializeLocation(p *Player, w io.Writer) (err error) {
 	var inSM uint8 = 0
 	if err = binary.Write(w, binary.LittleEndian, &inSM); err != nil {
 		panic(fmt.Errorf("error serializing location: %w", err))
+	}
+
+	// appended fields, which older clients skip by the message's length: BG1's and BG3's scroll offsets:
+	for _, v := range [4]int16{p.BG1XOffs, p.BG1YOffs, p.BG3XOffs, p.BG3YOffs} {
+		if err = binary.Write(w, binary.LittleEndian, v); err != nil {
+			panic(fmt.Errorf("error serializing location: %w", err))
+		}
 	}
 
 	return

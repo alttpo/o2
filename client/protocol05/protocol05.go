@@ -29,6 +29,10 @@ const (
 	FactGet         = Kind(0x08)
 	BroadcastAll    = Kind(0x09)
 	BroadcastSector = Kind(0x0A)
+	// SetSectors replaces the client's whole sector set (at most MaxSectors):
+	SetSectors = Kind(0x0B)
+	// BroadcastSectors sends data once to every client in any of 1..MaxSectors sectors; each gets a RelaySector:
+	BroadcastSectors = Kind(0x0C)
 )
 
 // server → client:
@@ -49,8 +53,8 @@ const (
 var kindNames = map[Kind]string{
 	JoinGroup: "joinGroup", LeaveGroup: "leaveGroup", JoinSector: "joinSector", LeaveSector: "leaveSector",
 	Echo: "echo", WhoIs: "whoIs", FactPut: "factPut", FactGet: "factGet", BroadcastAll: "broadcastAll",
-	BroadcastSector: "broadcastSector",
-	JoinAck:         "joinAck", JoinNak: "joinNak", SectorAck: "sectorAck", EchoReply: "echoReply", PlayerInfo: "playerInfo",
+	BroadcastSector: "broadcastSector", SetSectors: "setSectors", BroadcastSectors: "broadcastSectors",
+	JoinAck: "joinAck", JoinNak: "joinNak", SectorAck: "sectorAck", EchoReply: "echoReply", PlayerInfo: "playerInfo",
 	PlayerLeft: "playerLeft", FactStatus: "factStatus", FactList: "factList", FactData: "factData",
 	RelayAll: "relayAll", RelaySector: "relaySector",
 }
@@ -66,6 +70,31 @@ func (k Kind) String() string {
 const (
 	NakNotJoined = 0
 	NakGroupFull = 1
+	// NakNoGroup: a spectator joined a group with no players (2-4 are auth.go's):
+	NakNoGroup = 5
+)
+
+// join-group flags:
+const (
+	// JoinSpectator joins hidden and receive-only:
+	JoinSpectator = 1 << 0
+)
+
+// join-ack flags:
+const (
+	// AckSpectator: accepted as a spectator; the index is SpectatorIndex:
+	AckSpectator = 1 << 0
+	// AckMultiSector: the server supports set-sectors and broadcast-sectors:
+	AckMultiSector = 1 << 1
+)
+
+const (
+	// SpectatorIndex is the index in a spectator's join-ack:
+	SpectatorIndex = 0xFFFF
+	// MaxSectors is the most sectors a client can be in, and the most one broadcast-sectors can list:
+	MaxSectors = 8
+	// MaxSpectators is the most spectators a group can have:
+	MaxSpectators = 16
 )
 
 // player-left reasons:
@@ -219,13 +248,15 @@ type Join struct {
 	Info      []byte
 	// Auth is the optional auth field, the password's AuthToken:
 	Auth []byte
+	// Flags is the optional u8 after Auth (JoinSpectator); a zero-length Auth is written before it when there's none:
+	Flags uint8
 }
 
 func MakeJoin(j *Join) ([]byte, error) {
 	if len(j.Group) > 0xFF || len(j.Name) > 0xFF || len(j.Info) > 0xFF || len(j.Auth) > 0xFF {
 		return nil, ErrTooLong
 	}
-	b := start(JoinGroup, 13+len(j.Group)+len(j.Name)+len(j.Info)+len(j.Auth))
+	b := start(JoinGroup, 15+len(j.Group)+len(j.Name)+len(j.Info)+len(j.Auth))
 	b = append(b, j.JoinSeq)
 	b = binary.LittleEndian.AppendUint64(b, j.SessionID)
 	b = append(b, uint8(len(j.Group)))
@@ -234,9 +265,12 @@ func MakeJoin(j *Join) ([]byte, error) {
 	b = append(b, j.Name...)
 	b = append(b, uint8(len(j.Info)))
 	b = append(b, j.Info...)
-	if len(j.Auth) > 0 {
+	if len(j.Auth) > 0 || j.Flags != 0 {
 		b = append(b, uint8(len(j.Auth)))
 		b = append(b, j.Auth...)
+	}
+	if j.Flags != 0 {
+		b = append(b, j.Flags)
 	}
 	return b, nil
 }
@@ -249,6 +283,15 @@ func MakeJoinSector(seq uint8, sector uint32) []byte {
 }
 
 func MakeLeaveSector(seq uint8) []byte { return append(start(LeaveSector, 1), seq) }
+
+// MakeSetSectors replaces the client's sector set with sectors (at most MaxSectors; none leaves every sector).
+func MakeSetSectors(seq uint8, sectors []uint32) []byte {
+	b := append(start(SetSectors, 2+4*len(sectors)), seq, uint8(len(sectors)))
+	for _, s := range sectors {
+		b = binary.LittleEndian.AppendUint32(b, s)
+	}
+	return b
+}
 
 func MakeEcho(clientTime int64) []byte {
 	return binary.LittleEndian.AppendUint64(start(Echo, 8), uint64(clientTime))
@@ -298,6 +341,15 @@ func MakeBroadcastSector(sector uint32, data []byte) []byte {
 	return append(b, data...)
 }
 
+// MakeBroadcastSectors sends data to every client in any of sectors (1..MaxSectors).
+func MakeBroadcastSectors(sectors []uint32, data []byte) []byte {
+	b := append(start(BroadcastSectors, 1+4*len(sectors)+len(data)), uint8(len(sectors)))
+	for _, s := range sectors {
+		b = binary.LittleEndian.AppendUint32(b, s)
+	}
+	return append(b, data...)
+}
+
 // Server → client packets:
 
 // PlayerInfoEntry is one player in a player-info.
@@ -319,6 +371,7 @@ type Message struct {
 	Kind Kind
 
 	JoinSeq     uint8     // JoinAck
+	AckFlags    uint8     // JoinAck (AckSpectator, AckMultiSector); 0 from a server that sends none
 	PlayerIndex uint16    // JoinAck, PlayerLeft, FactList, FactData, RelayAll, RelaySector
 	ServerTime  time.Time // JoinAck, EchoReply
 	Reason      uint8     // JoinNak, PlayerLeft
@@ -350,6 +403,9 @@ func Decode(pkt []byte) (m Message, err error) {
 		m.JoinSeq = r.u8()
 		m.PlayerIndex = r.u16()
 		m.ServerTime = time.Unix(0, int64(r.u64()))
+		if r.err == nil && len(r.b) > 0 {
+			m.AckFlags = r.u8()
+		}
 	case JoinNak:
 		m.Reason = r.u8()
 	case SectorAck:
@@ -403,10 +459,12 @@ func Decode(pkt []byte) (m Message, err error) {
 
 // Encoders of server → client packets, for test servers:
 
-func MakeJoinAck(seq uint8, index uint16, serverTime time.Time) []byte {
-	b := append(start(JoinAck, 11), seq)
+// MakeJoinAck makes a join-ack; flags are left out when none are given, as an older server does.
+func MakeJoinAck(seq uint8, index uint16, serverTime time.Time, flags ...uint8) []byte {
+	b := append(start(JoinAck, 12), seq)
 	b = binary.LittleEndian.AppendUint16(b, index)
-	return binary.LittleEndian.AppendUint64(b, uint64(serverTime.UnixNano()))
+	b = binary.LittleEndian.AppendUint64(b, uint64(serverTime.UnixNano()))
+	return append(b, flags...)
 }
 
 func MakeJoinNak(reason uint8) []byte { return append(start(JoinNak, 1), reason) }
@@ -471,8 +529,9 @@ type Request struct {
 	Kind Kind
 
 	Join       Join          // JoinGroup
-	SectorSeq  uint8         // JoinSector, LeaveSector
+	SectorSeq  uint8         // JoinSector, LeaveSector, SetSectors
 	Sector     uint32        // JoinSector, BroadcastSector (target)
+	Sectors    []uint32      // SetSectors, BroadcastSectors; JoinSector and BroadcastSector as one, LeaveSector as none
 	ClientTime int64         // Echo
 	Indexes    []uint16      // WhoIs
 	FactNum    uint8         // FactPut
@@ -499,12 +558,30 @@ func DecodeRequest(pkt []byte) (q Request, err error) {
 		if len(r.b) > 0 {
 			q.Join.Auth = r.tiny()
 		}
+		if r.err == nil && len(r.b) > 0 {
+			q.Join.Flags = r.u8()
+		}
 	case LeaveGroup:
 	case JoinSector:
 		q.SectorSeq = r.u8()
 		q.Sector = r.u32()
+		q.Sectors = []uint32{q.Sector}
 	case LeaveSector:
 		q.SectorSeq = r.u8()
+		q.Sectors = []uint32{}
+	case SetSectors:
+		q.SectorSeq = r.u8()
+		n := int(r.u8())
+		q.Sectors = []uint32{}
+		for i := 0; i < n && r.err == nil; i++ {
+			q.Sectors = append(q.Sectors, r.u32())
+		}
+	case BroadcastSectors:
+		n := int(r.u8())
+		for i := 0; i < n && r.err == nil; i++ {
+			q.Sectors = append(q.Sectors, r.u32())
+		}
+		q.Data = r.rest()
 	case Echo:
 		q.ClientTime = int64(r.u64())
 	case WhoIs:
@@ -524,6 +601,7 @@ func DecodeRequest(pkt []byte) (q Request, err error) {
 		q.Data = r.rest()
 	case BroadcastSector:
 		q.Sector = r.u32()
+		q.Sectors = []uint32{q.Sector}
 		q.Data = r.rest()
 	default:
 		return q, ErrUnexpected

@@ -17,6 +17,7 @@ function ServerView({ch, server}: ServerProps) {
     const [password, setPassword] = useState('');
     const [playerName, setPlayerName] = useState('');
     const [team, setTeam] = useState(0);
+    const [spectator, setSpectator] = useState(false);
 
     useEffect(() => {
         setHostName(server?.hostName);
@@ -24,6 +25,7 @@ function ServerView({ch, server}: ServerProps) {
         setPassword(server?.password ?? '');
         setPlayerName(server?.playerName);
         setTeam(server?.team);
+        setSpectator(!!server?.spectator);
     }, [server]);
 
     // NOTE: `ch` can be null during app init
@@ -55,6 +57,7 @@ function ServerView({ch, server}: ServerProps) {
 
     const getTargetValueString = (e: Event) => (e.target as HTMLInputElement).value;
     const getTargetValueInt = (e: Event) => parseInt((e.target as HTMLInputElement).value, 10);
+    const getTargetChecked = (e: Event) => (e.target as HTMLInputElement).checked;
     return <div class={"grid collapsible" + (collapsed ? " collapsed" : "")} style="grid-template-columns: max-content minmax(0, 1fr)">
         <h5 style="grid-column: 1 / span 2">
             <span data-rh-at="left" data-rh="To play online with other players, connect to a server
@@ -102,6 +105,15 @@ and enter a group name you wish to join. Groups are created on the fly by whoeve
                title="The team number within the group you wish to sync with; default is 0 to sync with all players, max 255"
                id="team"
                onInput={setField.bind(this, sendServerCommand, setTeam, "team", getTargetValueInt)}/>
+        <label for="spectator">Spectator:</label>
+        <label style="white-space: nowrap"
+               title="Join the group to watch its players without playing: the others don't see you, nothing is sent to them, and the SNES isn't used. Changing it while connected rejoins the group.">
+            <input type="checkbox"
+                   id="spectator"
+                   checked={spectator}
+                   onChange={setField.bind(this, sendServerCommand, setSpectator, "spectator", getTargetChecked)}/>
+            &nbsp;Join as spectator
+        </label>
 
         {connectButtons()}
     </div>;

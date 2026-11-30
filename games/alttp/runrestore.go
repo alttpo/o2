@@ -273,7 +273,8 @@ func (g *Game) keepRunAcrossAbsence(p *Player, old, m *runTimingRemote, startAt,
 // requestRunRestore sends the player its run in message 0x85, at most once in a while.
 func (g *Game) requestRunRestore(p *Player, m *runTimingRemote, startAt, finishAt time.Time) {
 	now := time.Now()
-	if now.Sub(p.restoreSent) < runRestoreResend || g.IsResetting() || g.LocalPlayer().Index() < 0 || p.Index() < 0 {
+	if now.Sub(p.restoreSent) < runRestoreResend || g.IsResetting() || g.LocalPlayer().Index() < 0 || p.Index() < 0 ||
+		g.spectating() {
 		return
 	}
 	p.restoreSent = now

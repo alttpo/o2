@@ -5,6 +5,7 @@ import (
 	"log"
 	"o2/engine"
 	"o2/games"
+	"o2/games/alttp/spectate"
 	"o2/interfaces"
 	"o2/snes"
 	"o2/util"
@@ -72,7 +73,18 @@ type Game struct {
 	lastServerSentTime time.Time // our local clock when we sent the echo message
 
 	// protocol 0x05 state (see net.go) and facts (see facts.go):
-	net                netState
+	net netState
+	// the location the game is in, which during a screen transition is the one being entered, while Player.Location
+	// stays on the one being left:
+	actualLocation uint32
+	// the spectator's views (see spectate.go), and the snapshot of each player last published to them:
+	spectate     spectateViews
+	spectateSnap [MaxPlayers]*spectate.PlayerSnapshot
+	// the local player as others see it, while a view shows it, and its snapshot (see spectate.go):
+	spectateSelf       *Player
+	spectateSelfSnap   *spectate.PlayerSnapshot
+	spectateSelfTable  map[MessageType]DeserializeFunc
+	spectateSelfDirty  bool
 	facts              factsState
 	lastServerRecvTime time.Time // our local clock when we received the last message
 	// the offset of the server's clock from ours, from echo round trips; see clock.go:
@@ -405,6 +417,10 @@ func (g *Game) FirstFrame() {
 }
 
 func (g *Game) getQueue() snes.Queue {
+	if g.spectating() {
+		// a spectator never reads or writes the SNES:
+		return nil
+	}
 	g.queueLock.Lock()
 	defer g.queueLock.Unlock()
 	return g.queue

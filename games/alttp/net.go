@@ -8,6 +8,8 @@ import (
 	"io"
 	"o2/client/protocol05"
 	"o2/games"
+	"slices"
+	"sync/atomic"
 	"time"
 )
 
@@ -19,6 +21,11 @@ import (
 // resent until acked. Other players' names and info come in player-info; a relay from a player whose player-info
 // hasn't arrived asks for it with who-is. A player that left (player-left) keeps its slot for playerGrace, during
 // which late relays from it are dropped.
+//
+// A spectator (games.Client.Spectator) joins with protocol05.JoinSpectator: the server hides it and drops anything it
+// would relay. o2 doesn't rely on that alone: in spectator mode every outbound packet passes spectatorAllowed in
+// sendRaw, and game broadcasts aren't sent at all (see spectate.go). A spectator is in the sectors of the players it
+// watches, with set-sectors; a server that supports it says so in the join-ack (AckMultiSector).
 
 const (
 	// netResend is how often unacked joins and sectors are resent:
@@ -31,6 +38,8 @@ const (
 	playerGrace = 10 * time.Second
 	// echoFastSamples is how many echoes are sent every 500 ms after a join, before slowing down to every 2 s:
 	echoFastSamples = 30
+	// spectatorNoGroupRetry is how long a spectator waits to join again after a join-nak saying there's no group:
+	spectatorNoGroupRetry = 3 * time.Second
 )
 
 type gameMessage interface {
@@ -50,19 +59,30 @@ type netState struct {
 	sentInfo  string
 	// the password the join was made with, see protocol05's auth.go:
 	sentPassword string
-	// the server refused the password (or lack of one); no more joins until the group or password changes:
+	// whether the join last sent asked to be a spectator, and whether the server took it as one:
+	sentSpectator bool
+	spectator     bool
+	// the server supports set-sectors and broadcast-sectors (the join-ack's AckMultiSector):
+	multiSector bool
+	// a spectator join found no group; the next one waits until then:
+	noGroupUntil time.Time
+	// the server refused the password (or lack of one), or can't take a spectator; no more joins until the group,
+	// password or spectator setting changes:
 	authBlocked bool
 	// what to tell the player about it, and when it was last told:
 	authMsg      string
 	authNotified time.Time
 
-	// the sector last sent (inSector false: leave-sector), and whether it was acked:
+	// the sectors last sent (none: leave-sector), and whether they were acked:
 	sectorSeq   uint8
 	sectorSet   bool
-	inSector    bool
-	sector      uint32
+	sectors     []uint32
 	sectorSent  time.Time
 	sectorAcked bool
+
+	// the packets the spectator gate refused, by kind and in all (see sendRaw):
+	refused      [256]atomic.Int64
+	refusedTotal atomic.Int64
 
 	// echoes received since the last join, and slowbeats since the last echo sent:
 	echoes     int
@@ -106,14 +126,54 @@ func (g *Game) joinInfo() []byte {
 	return []byte{SerializationVersion, g.LocalPlayer().Team}
 }
 
-// sendRaw sends a complete packet to the server.
+// sendRaw sends a complete packet to the server. In spectator mode only the kinds spectatorAllowed lists go out.
 func (g *Game) sendRaw(kind string, pkt []byte) {
 	c := g.client
 	if c == nil || !c.IsConnected() {
 		return
 	}
+	if g.spectating() {
+		k, _, err := protocol05.Header(pkt)
+		if err != nil || !spectatorAllowed(k) {
+			g.refuse(k)
+			return
+		}
+	}
 	g.recordSent(kind, false, nil, nil, len(pkt)+udpIPv4Overhead)
 	c.Write() <- pkt
+}
+
+// spectatorAllowed reports whether a spectator may send a packet of kind: only the control packets that keep it in
+// the group and its sectors, and fact downloads.
+func spectatorAllowed(kind protocol05.Kind) bool {
+	switch kind {
+	case protocol05.JoinGroup, protocol05.LeaveGroup, protocol05.JoinSector, protocol05.LeaveSector,
+		protocol05.SetSectors, protocol05.Echo, protocol05.WhoIs, protocol05.FactGet:
+		return true
+	}
+	return false
+}
+
+// refuse counts a packet the spectator gate didn't send, and logs the first of each kind.
+func (g *Game) refuse(kind protocol05.Kind) {
+	ns := &g.net
+	if ns.refused[kind].Add(1) == 1 {
+		g.log.Printf("alttp: spectator: refused to send %s\n", kind)
+	}
+	ns.refusedTotal.Add(1)
+}
+
+// spectating reports whether o2 is in spectator mode: it joins as a spectator, never sends anything the players see
+// and doesn't use the SNES.
+func (g *Game) spectating() bool {
+	c := g.client
+	return c != nil && c.Spectator()
+}
+
+// netJoined reports whether the server acked our current join, as a player or as a spectator.
+func (g *Game) netJoined() bool {
+	ns := &g.net
+	return ns.joinAcked && (ns.spectator || g.local.Index() >= 0)
 }
 
 // tickNet resends the join and the sector until they are acked, and starts a new join when the group, name or team
@@ -125,15 +185,18 @@ func (g *Game) tickNet(now time.Time) {
 	}
 	ns := &g.net
 	local := g.LocalPlayer()
-	group, info, password := string(c.Group()), string(g.joinInfo()), c.Password()
-	if group != ns.sentGroup || local.NameF != ns.sentName || info != ns.sentInfo || password != ns.sentPassword {
+	group, info, password, spectator := string(c.Group()), string(g.joinInfo()), c.Password(), c.Spectator()
+	if group != ns.sentGroup || local.NameF != ns.sentName || info != ns.sentInfo || password != ns.sentPassword ||
+		spectator != ns.sentSpectator {
 		ns.joinSeq++
 		ns.joinAcked = false
 		ns.joinSent = time.Time{}
-		if group != ns.sentGroup || password != ns.sentPassword {
+		ns.noGroupUntil = time.Time{}
+		if group != ns.sentGroup || password != ns.sentPassword || spectator != ns.sentSpectator {
 			ns.authBlocked = false
 		}
 		ns.sentGroup, ns.sentName, ns.sentInfo, ns.sentPassword = group, local.NameF, info, password
+		ns.sentSpectator = spectator
 	}
 	if group != ns.infoGroup {
 		// the players listed as incompatible were in the other group:
@@ -149,8 +212,12 @@ func (g *Game) tickNet(now time.Time) {
 		ns.authNotified = now
 		g.PushNotification(ns.authMsg)
 	}
-	if !ns.joinAcked && !ns.authBlocked && now.Sub(ns.joinSent) >= netResend {
+	if !ns.joinAcked && !ns.authBlocked && now.Sub(ns.joinSent) >= netResend && !now.Before(ns.noGroupUntil) {
 		ns.joinSent = now
+		var flags uint8
+		if spectator {
+			flags |= protocol05.JoinSpectator
+		}
 		pkt, err := protocol05.MakeJoin(&protocol05.Join{
 			JoinSeq:   ns.joinSeq,
 			SessionID: ns.sessionID,
@@ -158,6 +225,7 @@ func (g *Game) tickNet(now time.Time) {
 			Name:      local.NameF,
 			Info:      []byte(info),
 			Auth:      protocol05.AuthToken(password),
+			Flags:     flags,
 		})
 		if err != nil {
 			g.log.Printf("alttp: join: %v\n", err)
@@ -166,6 +234,9 @@ func (g *Game) tickNet(now time.Time) {
 		g.sendRaw("join", pkt)
 	}
 	g.tickSector(now)
+	if h := g.spectateHubIfAny(); ns.spectator || (h != nil && h.HasViews()) {
+		g.spectateFetchFacts(now)
+	}
 	g.tickFacts(now)
 }
 
@@ -189,25 +260,59 @@ func (g *Game) netJoinRefused(m *protocol05.Message) {
 	g.net.authBlocked = true
 }
 
-// localSector returns the sector the local player is in, if any: none before a game is loaded and while resetting.
-func (g *Game) localSector() (uint32, bool) {
-	local := g.LocalPlayer()
-	if local.Index() < 0 || g.IsResetting() || preGameModule(local.Module) {
-		return 0, false
+// localSectors returns the sectors to be in, sorted and without duplicates. A player is in the sector of its location
+// (none before a game is loaded and while resetting), and with a server that takes several, in those of the players
+// its Spectate views show, in the views' order, up to protocol05.MaxSectors. A spectator is in the sectors of the
+// players its views show (see spectate.go). Against a server without set-sectors it is cut to the first.
+func (g *Game) localSectors() []uint32 {
+	var sectors []uint32
+	if g.net.spectator {
+		sectors = g.spectatedSectors()
+	} else {
+		local := g.LocalPlayer()
+		if local.Index() < 0 || g.IsResetting() || preGameModule(local.Module) {
+			return nil
+		}
+		own := broadcastSector(local.Location)
+		if !g.net.multiSector {
+			return []uint32{own}
+		}
+		// a player watching others in the Spectate views is in their sectors too, after its own, as many as the
+		// server takes:
+		sectors = []uint32{own}
+		for _, s := range g.spectatedSectors() {
+			if len(sectors) >= protocol05.MaxSectors {
+				break
+			}
+			if s != own {
+				sectors = append(sectors, s)
+			}
+		}
+		slices.Sort(sectors)
+		return sectors
 	}
-	return broadcastSector(local.Location), true
+	if !g.net.multiSector && len(sectors) > 1 {
+		sectors = sectors[:1]
+	}
+	return sectors
 }
 
-// tickSector sends join-sector or leave-sector when the local player's sector changed, and resends it until acked.
+// inLocalSector reports whether sector is one of localSectors.
+func (g *Game) inLocalSector(sector uint32) bool {
+	return slices.Contains(g.localSectors(), sector)
+}
+
+// tickSector sends the sector set when it changed, and resends it until acked: set-sectors when the server supports
+// it, else join-sector or leave-sector.
 func (g *Game) tickSector(now time.Time) {
 	ns := &g.net
-	if g.LocalPlayer().Index() < 0 {
+	if !g.netJoined() {
 		return
 	}
-	sector, in := g.localSector()
-	if !ns.sectorSet || in != ns.inSector || (in && sector != ns.sector) {
+	sectors := g.localSectors()
+	if !ns.sectorSet || !slices.Equal(sectors, ns.sectors) {
 		ns.sectorSeq++
-		ns.sectorSet, ns.inSector, ns.sector = true, in, sector
+		ns.sectorSet, ns.sectors = true, sectors
 		ns.sectorAcked = false
 		ns.sectorSent = time.Time{}
 	}
@@ -215,9 +320,12 @@ func (g *Game) tickSector(now time.Time) {
 		return
 	}
 	ns.sectorSent = now
-	if ns.inSector {
-		g.sendRaw("sector", protocol05.MakeJoinSector(ns.sectorSeq, ns.sector))
-	} else {
+	switch {
+	case ns.multiSector:
+		g.sendRaw("sector", protocol05.MakeSetSectors(ns.sectorSeq, ns.sectors))
+	case len(ns.sectors) > 0:
+		g.sendRaw("sector", protocol05.MakeJoinSector(ns.sectorSeq, ns.sectors[0]))
+	default:
 		g.sendRaw("sector", protocol05.MakeLeaveSector(ns.sectorSeq))
 	}
 }
@@ -228,6 +336,7 @@ func (g *Game) netDisconnected() {
 	ns.joinAcked, ns.joinSent = false, time.Time{}
 	ns.sentGroup, ns.sentName, ns.sentInfo = "", "", ""
 	ns.authBlocked = false
+	ns.sentSpectator, ns.spectator = false, false
 	ns.sectorSet, ns.sectorAcked = false, false
 }
 
@@ -244,21 +353,38 @@ func (g *Game) sendEcho() {
 	g.sendRaw("echo", protocol05.MakeEcho(time.Now().UnixNano()))
 }
 
-// sendBroadcast sends a game packet to all players, or to those in sector. segs are where the game messages in data
-// start, for the bandwidth counters (see bandwidth.go).
-func (g *Game) sendBroadcast(c games.Client, sector bool, target uint32, data []byte, kind string, segs []int) {
+// sendBroadcast sends a game packet to all players (targets nil), or to those in any of the target sectors: one
+// broadcast-sectors when the server supports it and there are several, else one broadcast-sector per sector. segs
+// are where the game messages in data start, for the bandwidth counters (see bandwidth.go).
+func (g *Game) sendBroadcast(c games.Client, targets []uint32, data []byte, kind string, segs []int) {
+	if g.spectating() {
+		if targets != nil {
+			g.refuse(protocol05.BroadcastSector)
+		} else {
+			g.refuse(protocol05.BroadcastAll)
+		}
+		return
+	}
 	if g.LocalPlayer().Index() < 0 {
 		// the server drops broadcasts from clients it hasn't joined:
 		return
 	}
-	var pkt []byte
-	if sector {
-		pkt = protocol05.MakeBroadcastSector(target, data)
-	} else {
-		pkt = protocol05.MakeBroadcastAll(data)
+	var pkts [][]byte
+	switch {
+	case targets == nil:
+		pkts = [][]byte{protocol05.MakeBroadcastAll(data)}
+	case len(targets) > 1 && g.net.multiSector:
+		pkts = [][]byte{protocol05.MakeBroadcastSectors(targets, data)}
+	default:
+		for _, t := range targets {
+			pkts = append(pkts, protocol05.MakeBroadcastSector(t, data))
+		}
 	}
-	g.recordSent(kind, sector, data, segs, len(pkt)+udpIPv4Overhead)
-	c.Write() <- pkt
+	for _, pkt := range pkts {
+		g.recordSent(kind, targets != nil, data, segs, len(pkt)+udpIPv4Overhead)
+		c.Write() <- pkt
+	}
+	g.spectateSelfSent(targets, data)
 }
 
 // gameBroadcastMessage carries game state broadcast to all other clients in the group, both o2 and alttpo.
@@ -274,7 +400,7 @@ type gameBroadcastMessage struct {
 const gameHeaderSize = 1
 
 func (m *gameBroadcastMessage) SendToClient(c games.Client) {
-	m.g.sendBroadcast(c, false, 0, m.Bytes(), "all", m.segs)
+	m.g.sendBroadcast(c, nil, m.Bytes(), "all", m.segs)
 }
 
 // add writes a game message with f (its type byte, then its body), inserting its length after the type and recording
@@ -316,24 +442,24 @@ func (m *gameBroadcastMessage) empty() bool {
 	return m.Len() <= gameHeaderSize
 }
 
-// gameSectorMessage carries game state broadcast only to the clients in the same sector as the local player (see
-// broadcastSector), both o2 and alttpo.
+// gameSectorMessage carries game state broadcast only to the clients in some sectors (see broadcastSector): the local
+// player's, or the ones it was made for. Both o2 and alttpo read it.
 type gameSectorMessage struct {
 	gameBroadcastMessage
-	// sector is the sector to send to, if not the local player's:
-	sector    uint32
-	hasSector bool
+	// targets are the sectors to send to, sorted and without duplicates; nil for the local player's:
+	targets []uint32
 }
 
 func (m *gameSectorMessage) SendToClient(c games.Client) {
-	m.g.sendBroadcast(c, true, m.targetSector(), m.Bytes(), "sector", m.segs)
+	m.g.sendBroadcast(c, m.targetSectors(), m.Bytes(), "sector", m.segs)
 }
 
-func (m *gameSectorMessage) targetSector() uint32 {
-	if m.hasSector {
-		return m.sector
+// targetSectors returns the sectors m goes to.
+func (m *gameSectorMessage) targetSectors() []uint32 {
+	if m.targets != nil {
+		return m.targets
 	}
-	return broadcastSector(m.g.LocalPlayer().Location)
+	return []uint32{broadcastSector(m.g.LocalPlayer().Location)}
 }
 
 func (g *Game) makeBroadcastMessage() (m *gameBroadcastMessage) {
@@ -351,11 +477,16 @@ func (g *Game) makeSectorMessage() (m *gameSectorMessage) {
 	return
 }
 
-// makeSectorMessageTo creates a packet sent to the clients in the sector of location, e.g. to the players of a room
-// the local player left.
-func (g *Game) makeSectorMessageTo(location uint32) (m *gameSectorMessage) {
+// makeSectorMessageTo creates a packet sent to the clients in the sectors of locations, e.g. to the players of a room
+// the local player left, or to both rooms of a screen transition.
+func (g *Game) makeSectorMessageTo(locations ...uint32) (m *gameSectorMessage) {
 	m = g.makeSectorMessage()
-	m.sector, m.hasSector = broadcastSector(location), true
+	m.targets = make([]uint32, 0, len(locations))
+	for _, l := range locations {
+		m.targets = append(m.targets, broadcastSector(l))
+	}
+	slices.Sort(m.targets)
+	m.targets = slices.Compact(m.targets)
 	return
 }
 
@@ -365,6 +496,11 @@ func (g *Game) send(m gameMessage) {
 		return
 	}
 	if !c.IsConnected() {
+		return
+	}
+	if g.spectating() {
+		// counted by sendBroadcast:
+		m.SendToClient(c)
 		return
 	}
 
@@ -377,11 +513,12 @@ func (g *Game) send(m gameMessage) {
 // maxGamePacket is the most game data merged into one packet; MaxPacketSize less the p5 envelope, with room to spare:
 const maxGamePacket = 1400
 
-// frameBatch merges the messages a frame sends to all players, and to the local player's own sector, into as few
-// packets as fit maxGamePacket. Messages to another sector (makeSectorMessageTo) go in packets of their own.
+// frameBatch merges the messages a frame sends to all players, and to each set of sectors, into as few packets as fit
+// maxGamePacket.
 type frameBatch struct {
-	all    *gameBroadcastMessage
-	sector *gameSectorMessage
+	all *gameBroadcastMessage
+	// the sector messages by target set, in the order the sets first came:
+	sectors []*gameSectorMessage
 }
 
 // add merges m into the batch, sending the batch's packet first if m doesn't fit; false if m can't be merged.
@@ -401,17 +538,23 @@ func (b *frameBatch) add(g *Game, m gameMessage) bool {
 		b.all.merge(m)
 		return true
 	case *gameSectorMessage:
-		if m.hasSector || m.Len() > maxGamePacket {
+		if m.Len() > maxGamePacket {
 			return false
 		}
-		if b.sector != nil && b.sector.Len()+m.Len()-gameHeaderSize > maxGamePacket {
-			b.sector.SendToClient(g.client)
-			b.sector = nil
+		targets := m.targetSectors()
+		i := slices.IndexFunc(b.sectors, func(o *gameSectorMessage) bool { return slices.Equal(o.targets, targets) })
+		if i >= 0 && b.sectors[i].Len()+m.Len()-gameHeaderSize > maxGamePacket {
+			b.sectors[i].SendToClient(g.client)
+			b.sectors = slices.Delete(b.sectors, i, i+1)
+			i = -1
 		}
-		if b.sector == nil {
-			b.sector = g.makeSectorMessage()
+		if i < 0 {
+			o := g.makeSectorMessage()
+			o.targets = targets
+			b.sectors = append(b.sectors, o)
+			i = len(b.sectors) - 1
 		}
-		b.sector.merge(&m.gameBroadcastMessage)
+		b.sectors[i].merge(&m.gameBroadcastMessage)
 		return true
 	}
 	return false
@@ -421,14 +564,16 @@ func (b *frameBatch) add(g *Game, m gameMessage) bool {
 func (g *Game) flushBatch() {
 	b := g.batch
 	g.batch = nil
-	if b == nil || g.client == nil || !g.client.IsConnected() {
+	if b == nil || g.client == nil || !g.client.IsConnected() || g.spectating() {
 		return
 	}
 	if b.all != nil && !b.all.empty() {
 		b.all.SendToClient(g.client)
 	}
-	if b.sector != nil && !b.sector.empty() {
-		b.sector.SendToClient(g.client)
+	for _, m := range b.sectors {
+		if !m.empty() {
+			m.SendToClient(g.client)
+		}
 	}
 }
 
@@ -461,6 +606,9 @@ func (g *Game) assignLocalIndex(index int) {
 	g.local = p
 	g.activePlayersClean = false
 	p.IndexF = index
+	// listed under its index: after losing the server, the SNES read that made it active again came while it had none,
+	// so that list update left it out:
+	g.shouldUpdatePlayersList = true
 }
 
 func (g *Game) handleNetMessage(msg []byte) (err error) {
@@ -485,13 +633,38 @@ func (g *Game) handleNetMessage(msg []byte) (err error) {
 		if m.JoinSeq != ns.joinSeq {
 			return
 		}
+		ns.multiSector = m.AckFlags&protocol05.AckMultiSector != 0
+		ns.noGroupUntil = time.Time{}
+		if ns.sentSpectator {
+			if m.AckFlags&protocol05.AckSpectator == 0 {
+				// an older server made us a player the others can see; leave at once:
+				g.sendRaw("leave", protocol05.MakeLeave())
+				g.log.Println("alttp: server: no spectator support")
+				ns.authMsg, ns.authNotified = "this server doesn't support spectators", time.Time{}
+				ns.authBlocked, ns.joinAcked = true, false
+				return
+			}
+			wasJoined := ns.joinAcked && ns.spectator
+			ns.joinAcked, ns.spectator = true, true
+			g.lastServerTime, g.lastServerRecvTime = m.ServerTime, now
+			if !wasJoined {
+				ns.echoes = 0
+				ns.sectorSet, ns.sectorAcked = false, false
+				g.factsJoined()
+				// we were a player until now:
+				g.detachLocal()
+			}
+			g.noteServerBack()
+			g.tickSector(now)
+			return
+		}
 		if int(m.PlayerIndex) >= MaxPlayers {
 			g.log.Printf("alttp: server gave us index %d; this o2 version holds %d players\n", m.PlayerIndex, MaxPlayers)
 			g.PushNotification(fmt.Sprintf("group too large for this o2 version (index %d)", m.PlayerIndex))
 			return
 		}
-		wasJoined := g.local.Index() >= 0 && ns.joinAcked
-		ns.joinAcked = true
+		wasJoined := g.local.Index() >= 0 && ns.joinAcked && !ns.spectator
+		ns.joinAcked, ns.spectator = true, false
 		g.lastServerTime, g.lastServerRecvTime = m.ServerTime, now
 		if !wasJoined {
 			ns.echoes = 0
@@ -503,6 +676,15 @@ func (g *Game) handleNetMessage(msg []byte) (err error) {
 		g.noteServerBack()
 		g.tickSector(now)
 	case protocol05.JoinNak:
+		if m.Reason == protocol05.NakNoGroup {
+			// a spectator can't create the group; try again in a while:
+			if ns.noGroupUntil.IsZero() {
+				g.log.Println("alttp: server: group has no players yet")
+				g.PushNotification("group has no players yet")
+			}
+			ns.noGroupUntil = now.Add(spectatorNoGroupRetry)
+			return
+		}
 		if m.Reason >= protocol05.NakAuthRequired {
 			g.netJoinRefused(&m)
 			return
@@ -542,8 +724,8 @@ func (g *Game) handleNetMessage(msg []byte) (err error) {
 			return
 		}
 		if m.Kind == protocol05.RelaySector {
-			// the server routed it by the sector it last heard us join; drop it if we moved since:
-			if sector, in := g.localSector(); !in || sector != m.Sector {
+			// the server routed it by the sectors it last heard us join; drop it if we moved since:
+			if !g.inLocalSector(m.Sector) {
 				return
 			}
 		}
@@ -564,6 +746,7 @@ func (g *Game) handleNetMessage(msg []byte) (err error) {
 		if err = g.Deserialize(bytes.NewReader(m.Data), p); err != nil {
 			g.log.Printf("alttp: net: deserialize: %v\n", err)
 		}
+		p.spectateChanged = now
 		// reset player Ttl:
 		g.SetTTL(p, 255)
 		g.announceJoined(p)
@@ -571,6 +754,11 @@ func (g *Game) handleNetMessage(msg []byte) (err error) {
 
 	if g.shouldUpdatePlayersList {
 		g.updatePlayersList()
+	}
+	switch m.Kind {
+	case protocol05.RelayAll, protocol05.RelaySector, protocol05.PlayerInfo, protocol05.PlayerLeft, protocol05.SectorAck,
+		protocol05.FactData:
+		g.spectatePublish(now)
 	}
 
 	return

@@ -115,13 +115,17 @@ func (g *Game) factsJoined() {
 
 // tickFacts sends the chunks of the local facts the server lacks and asks for the chunks of the downloads in progress.
 func (g *Game) tickFacts(now time.Time) {
-	if g.LocalPlayer().Index() < 0 || !g.net.joinAcked {
+	if !g.netJoined() {
 		return
 	}
 	g.buildLocalFacts()
 	f := &g.facts
 
 	budget := factPutPerTick
+	if g.spectating() {
+		// a spectator uploads nothing; it only downloads:
+		budget = 0
+	}
 	for n := 0; n < 256 && budget > 0; n++ {
 		lf := f.local[uint8(n)]
 		if lf == nil || lf.complete || lf.rejected {

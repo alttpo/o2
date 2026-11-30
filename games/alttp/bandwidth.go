@@ -53,6 +53,8 @@ type bandwidthState struct {
 	SectorPackets float64        `json:"sectorPackets"`
 	Wire          float64        `json:"wire"`
 	Rows          []bandwidthRow `json:"rows"`
+	// SpectatorRefused is how many packets the spectator gate refused since o2 started (see net.go's sendRaw):
+	SpectatorRefused int64 `json:"spectatorRefused,omitempty"`
 }
 
 // msgTypeNames names every game message type for the debug page, in the order of their numbers (see serde.go). The
@@ -189,6 +191,7 @@ func (g *Game) notifyBandwidth() {
 		SectorPackets: float64(s.sector) / secs,
 		Wire:          float64(s.wire) / secs,
 	}
+	st.SpectatorRefused = g.net.refusedTotal.Load()
 	row := func(name string, c *bandwidthCounter) bandwidthRow {
 		r := bandwidthRow{Name: name}
 		if c != nil {

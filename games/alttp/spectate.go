@@ -1,0 +1,479 @@
+package alttp
+
+import (
+	"encoding/binary"
+	"fmt"
+	"o2/client/protocol05"
+	"o2/games/alttp/spectate"
+	"o2/games/alttp/underworldmap"
+	"slices"
+	"sync"
+	"time"
+)
+
+// Spectator mode (see SPECTATOR_PLAN.md).
+//
+// A spectator joins the group hidden and receive-only (net.go), never uses the SNES (getQueue) and sends nothing the
+// players see: sendRaw lets only control packets and fact downloads out, and game broadcasts are dropped. It watches
+// the players its views name: it is in each of their sectors, so it receives their sector messages (sprites, room
+// state) as the players in the same room do.
+
+// spectateMaxViews is the most views a spectator has, one sector each at most:
+const spectateMaxViews = protocol05.MaxSectors
+
+// spectateViews is the set of views, by the name of the player each one shows. It's set from the web UI's goroutines
+// and read on the game loop.
+type spectateViews struct {
+	mu      sync.Mutex
+	players []string
+	// hub draws the views (see the spectate package); made when the web UI first asks for it:
+	hub *spectate.Hub
+}
+
+// SpectateHub returns the hub the web server opens views with, making it the first time.
+func (g *Game) SpectateHub() *spectate.Hub {
+	v := &g.spectate
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.hub == nil {
+		rom := g.unpatchedROM
+		if rom == nil {
+			rom = g.rom.Contents
+		}
+		v.hub = spectate.NewHub(rom, g.SetSpectatedPlayers)
+		if g.unpatchedROM != nil {
+			// rooms load with the graphics and palette the underworld map draws them with:
+			m := underworldmap.Shared(g.unpatchedROM)
+			v.hub.SetRoomEntrances(func(room uint16) (uint8, bool) {
+				if r := m.Room(room); r != nil {
+					return r.Entrance, true
+				}
+				return 0, false
+			})
+		}
+		if t, err := g.commonSpriteChrs(); err != nil {
+			g.log.Printf("alttp: spectate: no common sprite chrs: %v\n", err)
+		} else {
+			v.hub.SetCommonChrs(t)
+		}
+	}
+	return v.hub
+}
+
+// the sheets of the misc sprites ($40-$7F) the game loads in the underworld, the light world and the dark world
+// (LoadCommonSprites with misc_sprites_graphics_index), and of chrs $80-$BF and $C0-$FF everywhere:
+var commonSpriteSheets = [3]uint8{0x0A, 0x01, 0x0B}
+
+const (
+	commonSheet00 = 0x00
+	commonSheet80 = 0x06
+	commonSheetC0 = 0x07
+)
+
+// commonSpriteChrs builds the chrs $40-$FF of sprite name table 0 as LoadCommonSprites loads them into VRAM, for the
+// spectator's views to draw the chrs players send without a tile (shadows, sparkles, dust, carried objects).
+func (g *Game) commonSpriteChrs() (t [3][]byte, err error) {
+	if !g.swordShield.ok {
+		return t, fmt.Errorf("sprite sheet routines not found in ROM")
+	}
+	// these sheets are stored as they are (0x600 bytes of 3bpp), which LoadCommonSprites converts straight from ROM:
+	sheet := func(n uint8) ([]byte, error) {
+		ss := &g.swordShield
+		b, ok1 := g.romU8(uint32(ss.sheetBank) + uint32(n))
+		h, ok2 := g.romU8(uint32(ss.sheetHigh) + uint32(n))
+		l, ok3 := g.romU8(uint32(ss.sheetLow) + uint32(n))
+		if !(ok1 && ok2 && ok3) {
+			return nil, fmt.Errorf("sprite sheet $%02x pointer not in ROM", n)
+		}
+		src := uint32(b)<<16 | uint32(h)<<8 | uint32(l)
+		buf := make([]byte, 0x600)
+		for i := range buf {
+			v, ok := g.romU8(src)
+			if !ok {
+				return nil, fmt.Errorf("sprite sheet $%02x data at $%06x not in ROM", n, src)
+			}
+			buf[i] = v
+			if src&0xFFFF == 0xFFFF {
+				src = (src&0xFF0000 + 0x010000) | 0x8000
+			} else {
+				src++
+			}
+		}
+		return buf, nil
+	}
+	low80, err := sheet(commonSheet80)
+	if err != nil {
+		return t, err
+	}
+	lowC0, err := sheet(commonSheetC0)
+	if err != nil {
+		return t, err
+	}
+	// chrs $00-$3F, which LoadDefaultGraphics loads at startup; views only draw the static ones from it (see
+	// spectate.IsStaticChr), as NMI_DoUpdates uploads the others every frame:
+	first, err := sheet(commonSheet00)
+	if err != nil {
+		return t, err
+	}
+	for k, n := range commonSpriteSheets {
+		misc, err := sheet(n)
+		if err != nil {
+			return t, err
+		}
+		b := make([]byte, spectate.CommonChrSize)
+		do3To4(b, first, true)
+		do3To4(b[0x40*32:], misc, true)
+		do3To4(b[0x80*32:], low80, false)
+		do3To4(b[0xC0*32:], lowC0, false)
+		t[k] = b
+	}
+	return t, nil
+}
+
+// do3To4 is the game's Do3To4High (high: the 4th bitplane set where a pixel is opaque, palette colours 8-15) or
+// Do3To4Low (4th bitplane clear): 64 tiles of a 3bpp sheet (24 bytes each) to 4bpp tiles.
+func do3To4(dst, src []byte, high bool) {
+	for tile := 0; tile < 64; tile++ {
+		s, d := src[tile*24:], dst[tile*32:]
+		for row := 0; row < 8; row++ {
+			lo, hi, b2 := s[row*2], s[row*2+1], s[16+row]
+			d[row*2], d[row*2+1] = lo, hi
+			d[16+row*2] = b2
+			if high {
+				d[16+row*2+1] = lo | hi | b2
+			}
+		}
+	}
+}
+
+func (g *Game) spectateHubIfAny() *spectate.Hub {
+	v := &g.spectate
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.hub
+}
+
+// spectatePublish publishes the players to the views. Called on the game loop after anything a view draws changed.
+func (g *Game) spectatePublish(now time.Time) {
+	h := g.spectateHubIfAny()
+	if h == nil || !h.HasViews() {
+		return
+	}
+	r := &spectate.Roster{Sectors: g.net.sectors, MultiSector: g.net.multiSector}
+	var watched []*Player
+	for _, name := range g.spectatedPlayerNames() {
+		if p := g.spectatedPlayer(name); p != nil {
+			watched = append(watched, p)
+		}
+	}
+	for i := range g.players {
+		p := &g.players[i]
+		if p == g.local || p.Index() < 0 || p.Ttl <= 0 || !g.net.info[i].compatible {
+			continue
+		}
+		s := g.spectateSnap[i]
+		// the facts of the players a view may draw, those in a watched player's place:
+		var link, follower []byte
+		if slices.ContainsFunc(watched, func(w *Player) bool { return locationsEqual(w.Location, p.Location) }) {
+			link, follower = g.remoteLinkFact(p, now).data, g.remoteFollowerFact(p, now).data
+		} else if s != nil {
+			link, follower = s.LinkFact, s.FollowerFact
+		}
+		g.spectateSnap[i] = spectateSnapshot(s, i, p, link, follower)
+		r.Players = append(r.Players, g.spectateSnap[i])
+	}
+	if self := g.spectateSelf; self != nil && slices.Contains(watched, self) {
+		// the local player, with the facts it uploads, which are those others download:
+		g.facts.init()
+		g.buildLocalFacts()
+		fact := func(n uint8) []byte {
+			if lf := g.facts.local[n]; lf != nil {
+				return lf.data
+			}
+			return nil
+		}
+		g.spectateSelfSnap = spectateSnapshot(g.spectateSelfSnap, self.Index(), self,
+			fact(factLinkGraphics), fact(factFollowerGraphics))
+		r.Players = append(r.Players, g.spectateSelfSnap)
+	}
+	h.Publish(r)
+}
+
+// spectateSnapshot returns the snapshot of player p (index i) for the views: s, the last one, if p hasn't changed
+// since, else a new one.
+func spectateSnapshot(s *spectate.PlayerSnapshot, i int, p *Player, link, follower []byte) *spectate.PlayerSnapshot {
+	if s != nil && !s.Updated.Before(p.spectateChanged) && s.Name == p.Name() && s.Index == i &&
+		len(s.LinkFact) == len(link) && len(s.FollowerFact) == len(follower) {
+		return s
+	}
+	s = &spectate.PlayerSnapshot{
+		Index:           i,
+		Name:            p.Name(),
+		InGame:          !preGameModule(p.Module),
+		Module:          uint8(p.Module),
+		SubModule:       p.SubModule,
+		SubSubModule:    p.SubSubModule,
+		Location:        p.Location,
+		DungeonEntrance: p.DungeonEntrance,
+		X:               p.X,
+		Y:               p.Y,
+		XOffs:           p.XOffs,
+		YOffs:           p.YOffs,
+		BG1XOffs:        p.BG1XOffs,
+		BG1YOffs:        p.BG1YOffs,
+		BG3XOffs:        p.BG3XOffs,
+		BG3YOffs:        p.BG3YOffs,
+		BGOffsValid:     p.BGOffsValid,
+		Updated:         p.spectateChanged,
+		SRAM:            spectateSRAM(p),
+		SpritesAt:       p.Sprites.received,
+		SpritesXOffs:    p.Sprites.xoffs,
+		SpritesYOffs:    p.Sprites.yoffs,
+		Palettes:        p.Sprites.palettes,
+		PalMask:         p.Sprites.palMask,
+		LinkFact:        link,
+		FollowerFact:    follower,
+	}
+	// sent while in the dungeon, and forgotten as the player enters one (DeserializeLocation):
+	if w, ok := p.WRAM[crystalSwitchOffs]; ok && w != nil {
+		s.Crystal, s.CrystalValid = uint8(w.Value), true
+	}
+	if p.Room.valid {
+		s.ShuttersOpen, s.ShuttersRoom, s.ShuttersValid = p.Room.door == 0, p.Room.room, true
+	}
+	// the sprites with their own tiles (the item held up or rising from a chest) in front of the others:
+	s.Sprites = make([]spectate.Sprite, 0, len(p.Sprites.tiled)+len(p.Sprites.list))
+	for k := range p.Sprites.tiled {
+		s.Sprites = append(s.Sprites, spectate.Sprite{B: p.Sprites.tiled[k].b})
+	}
+	for k := range p.Sprites.list {
+		s.Sprites = append(s.Sprites, spectate.Sprite{B: p.Sprites.list[k].b})
+	}
+	for c, b := range p.Sprites.chrs {
+		s.Chrs[c] = spectate.Chr{OK: b.ok, Fact: b.fact, Tile: b.tile}
+	}
+	if len(p.Sprites.tiled) > 0 {
+		for c, t := range p.Sprites.tiles {
+			if t != nil {
+				s.Chrs[c] = spectate.Chr{OK: true, Data: t}
+			}
+		}
+	}
+	s.Map16Loc = p.Map16.loc
+	for k := 0; k < p.Map16.count && k < map16LogMax; k++ {
+		if p.Map16.have[k] {
+			e := p.Map16.entries[k]
+			s.Map16 = append(s.Map16, spectate.Map16Entry{Pos: e.Pos, Tile: e.Tile})
+		}
+	}
+	s.ManipRoom = p.Manip.room
+	for k := 0; k < p.Manip.n; k++ {
+		m := &p.Manip.slots[k]
+		s.Manip = append(s.Manip, underworldmap.ManipState{
+			Type: m.Type, ObjX: m.ObjX, Pos: m.Pos, Revealed: m.Flags&manipFlagRevealed != 0,
+			Tiles: m.Tiles, HasTiles: m.Flags&manipFlagTiles != 0,
+		})
+	}
+	return s
+}
+
+// spectateSRAM returns a copy of player p's save data with their current room's flags as they are now. The game
+// writes a room's flags to the save data when Link leaves it (Dung_SaveDataForCurrentRoom: the chests, keys and boss
+// of $0402-$0403 shifted down 4 bits, and the doors opened in the top 4 bits of $0400-$0401), and the room state
+// messages carry them meanwhile, so the views load the room with the chests opened, the walls bombed and the doors
+// unlocked in it as soon as the player did it.
+func spectateSRAM(p *Player) []byte {
+	sram := append([]byte(nil), p.SRAM.data[:]...)
+	if p.Location&0x010000 == 0 {
+		return sram
+	}
+	room := p.DungeonRoom
+	o := int(room) * 2
+	if o+2 > underworldmapRoomFlagsSize {
+		return sram
+	}
+	w := binary.LittleEndian.Uint16(sram[o:])
+	if p.Room.valid && p.Room.room == room {
+		w |= uint16(p.Room.flags) << 4
+	}
+	if p.Doors.valid && p.Doors.room == room {
+		w |= uint16(p.Doors.doors&0xF0) << 8
+	}
+	binary.LittleEndian.PutUint16(sram[o:], w)
+	return sram
+}
+
+const underworldmapRoomFlagsSize = underworldmap.RoomFlagsOffs + underworldmap.RoomFlagsSize
+
+// A player's views can show the player itself, drawn the way the other clients' views draw it: from what it sends.
+// Each game packet it sends to all players, and each it sends to the sector of its place (as the spectators watching
+// it are in), is decoded into spectateSelf, a copy of the local player that no game sync reads, with only the
+// messages the views draw from (spectateSelfMessages, which change nothing but the player decoded into).
+
+// spectateSelfMessages are the messages decoded into spectateSelf:
+var spectateSelfMessages = []MessageType{
+	MsgLocation, MsgLocationChanges, MsgSprites, MsgSpriteChrs, MsgSpritePalettes, MsgSRAM, MsgMap16, MsgManip,
+	MsgWRAM, MsgRoomState, MsgRoomDoors, MsgSpriteTiles,
+}
+
+// spectateSelfPlayer returns spectateSelf, making it the first time a view shows the local player, and catching it up
+// as players are caught up when one arrives. It keeps the local player's index and name.
+func (g *Game) spectateSelfPlayer() *Player {
+	p := g.spectateSelf
+	if p == nil {
+		p = &Player{shadow: true, PlayerColor: 0x12ef}
+		p.SRAM.data = new([0x500]byte)
+		p.SRAM.fresh = new([0x500]bool)
+		g.spectateSelf, g.spectateSelfSnap = p, nil
+		// what is sent only when it changes or now and then, sent again for it:
+		g.sendState.catchUp = true
+	}
+	p.IndexF, p.NameF, p.Team = g.local.Index(), g.local.Name(), g.local.Team
+	return p
+}
+
+// spectateSelfSent decodes a game packet the local player sends (targets nil: to all players) into spectateSelf while
+// a view shows the local player, and drops spectateSelf once none does.
+func (g *Game) spectateSelfSent(targets []uint32, data []byte) {
+	if g.spectateSelf == nil {
+		return
+	}
+	if !g.spectatesSelf() {
+		g.spectateSelf, g.spectateSelfSnap = nil, nil
+		return
+	}
+	p := g.spectateSelfPlayer()
+	if targets != nil && (preGameModule(p.Module) || !slices.Contains(targets, broadcastSector(p.Location))) {
+		// sent to sectors that the spectators watching it aren't in:
+		return
+	}
+	if g.spectateSelfTable == nil {
+		g.spectateSelfTable = make(map[MessageType]DeserializeFunc)
+		for _, t := range spectateSelfMessages {
+			g.spectateSelfTable[t] = g.deserTable[t]
+		}
+	}
+	if err := g.deserializeWith(g.spectateSelfTable, data, p); err != nil {
+		g.log.Printf("alttp: spectate: own packet: %v\n", err)
+	}
+	p.spectateChanged = time.Now()
+	g.spectateSelfDirty = true
+}
+
+// spectatesSelf reports whether a view shows the local player.
+func (g *Game) spectatesSelf() bool {
+	name := g.local.Name()
+	return !g.net.spectator && g.local.Index() >= 0 && name != "" && slices.Contains(g.spectatedPlayerNames(), name)
+}
+
+// spectateSelfFlush publishes the players to the views if spectateSelf changed. Called after a frame's packets went
+// out.
+func (g *Game) spectateSelfFlush() {
+	if g.spectateSelfDirty {
+		g.spectateSelfDirty = false
+		g.spectatePublish(time.Now())
+	}
+}
+
+// SetSpectatedPlayers sets the players the spectator's views show, by name (at most spectateMaxViews; the same player
+// may be named twice). The sector set follows on the next tick.
+func (g *Game) SetSpectatedPlayers(names []string) {
+	if len(names) > spectateMaxViews {
+		names = names[:spectateMaxViews]
+	}
+	v := &g.spectate
+	v.mu.Lock()
+	v.players = append([]string(nil), names...)
+	v.mu.Unlock()
+}
+
+// spectatedPlayerNames returns the names of the players the views show.
+func (g *Game) spectatedPlayerNames() []string {
+	v := &g.spectate
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return append([]string(nil), v.players...)
+}
+
+// spectatedPlayer returns the player of the group named name, or nil; for the local player, spectateSelf. Views are
+// bound by name, so a player that rejoins under another index is found again.
+func (g *Game) spectatedPlayer(name string) *Player {
+	if !g.net.spectator && g.local.Index() >= 0 && name != "" && name == g.local.Name() {
+		return g.spectateSelfPlayer()
+	}
+	for i := range g.players {
+		p := &g.players[i]
+		if p.Index() < 0 || p.Ttl <= 0 || p.Name() != name || p == g.local {
+			continue
+		}
+		if pi := &g.net.info[i]; !pi.known || !pi.compatible {
+			continue
+		}
+		return p
+	}
+	return nil
+}
+
+// spectatedSectors returns the sectors of the players the views show that are in a game, in the views' order and
+// without duplicates: two views of players in the same room share one sector. A spectator's are sorted (see
+// localSectors); a player's are cut to what the server takes after its own first.
+func (g *Game) spectatedSectors() []uint32 {
+	var sectors []uint32
+	for _, name := range g.spectatedPlayerNames() {
+		p := g.spectatedPlayer(name)
+		if p == nil || preGameModule(p.Module) {
+			continue
+		}
+		if s := broadcastSector(p.Location); !slices.Contains(sectors, s) {
+			sectors = append(sectors, s)
+		}
+	}
+	if g.net.spectator {
+		slices.Sort(sectors)
+	}
+	return sectors
+}
+
+// spectateFetchFacts starts downloading the Link and follower graphics facts of the players the views show and of the
+// others in the same rooms or areas, which a view draws too. A fact the same as the one o2 builds from the ROM isn't
+// downloaded. Called on the game loop.
+func (g *Game) spectateFetchFacts(now time.Time) {
+	var watched []*Player
+	for _, name := range g.spectatedPlayerNames() {
+		if p := g.spectatedPlayer(name); p != nil {
+			watched = append(watched, p)
+		}
+	}
+	if len(watched) == 0 {
+		return
+	}
+	for i := range g.players {
+		p := &g.players[i]
+		if p.Index() < 0 || p.Ttl <= 0 || !g.net.info[i].compatible {
+			continue
+		}
+		if !slices.ContainsFunc(watched, func(w *Player) bool { return locationsEqual(w.Location, p.Location) }) {
+			continue
+		}
+		g.remoteLinkFact(p, now)
+		g.remoteFollowerFact(p, now)
+	}
+}
+
+// detachLocal takes the local player out of the players array when it becomes a spectator, so that the index it had
+// is free for the player the server gives it next.
+func (g *Game) detachLocal() {
+	idx := g.local.Index()
+	if idx < 0 || idx >= MaxPlayers || g.local != &g.players[idx] {
+		return
+	}
+	local := new(Player)
+	*local = *g.local
+	local.IndexF = -1
+	g.players[idx] = Player{IndexF: -1, PlayerColor: 0x12ef}
+	g.players[idx].SRAM.data = new([0x500]byte)
+	g.players[idx].SRAM.fresh = new([0x500]bool)
+	g.local = local
+	g.activePlayersClean = false
+	g.shouldUpdatePlayersList = true
+}

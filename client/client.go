@@ -5,6 +5,7 @@ import (
 	"o2/client/protocol05"
 	"o2/udpclient"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -15,6 +16,8 @@ type Client struct {
 	group    string
 	password string
 	hostName string
+	// spectator is read by the game loop and set by the web UI:
+	spectator atomic.Bool
 }
 
 func NewClient() *Client {
@@ -42,6 +45,12 @@ func (c *Client) Password() string { return c.password }
 // SetPassword sets the password of the group to join: it's set on the group if this player is the first to join it,
 // and proven otherwise.
 func (c *Client) SetPassword(password string) { c.password = password }
+
+// Spectator reports whether to join the group as a spectator; see games.Client.
+func (c *Client) Spectator() bool { return c.spectator.Load() }
+
+// SetSpectator sets whether to join as a spectator. The game rejoins when it changes.
+func (c *Client) SetSpectator(spectator bool) { c.spectator.Store(spectator) }
 
 func (c *Client) SetHostName(hostName string) { c.hostName = hostName }
 func (c *Client) HostName() string            { return c.hostName }

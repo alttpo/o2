@@ -2,6 +2,7 @@ package alttp
 
 import (
 	"fmt"
+	"o2/games/alttp/spectate"
 	"o2/interfaces"
 	"o2/util"
 	"slices"
@@ -84,7 +85,9 @@ func (g *Game) PushNotification(notification string) {
 }
 
 type PlayerViewModel struct {
-	Index int    `json:"index"`
+	Index int `json:"index"`
+	// Local is set for this client's own player:
+	Local bool   `json:"local,omitempty"`
 	Team  int    `json:"team"`
 	Name  string `json:"name"`
 	Color uint16 `json:"color"`
@@ -282,6 +285,7 @@ func (g *Game) updatePlayersList() {
 
 		playerViewModels = append(playerViewModels, &PlayerViewModel{
 			Index: p.Index(),
+			Local: p == g.local,
 			Team:  int(p.Team),
 			Name:  name,
 			Color: p.PlayerColor,
@@ -371,6 +375,8 @@ func (g *Game) CommandFor(command string) (interfaces.Command, error) {
 		return &debugCmd{g}, nil
 	case "debugGfx":
 		return &debugGfxCmd{g}, nil
+	case "spectate":
+		return &spectateCmd{g}, nil
 	default:
 		return nil, fmt.Errorf("no handler for command=%s", command)
 	}
@@ -627,4 +633,18 @@ func (g *Game) notifyPositions(now time.Time) {
 	g.positionsSent = positions
 	g.positionsSentTime = now
 	g.viewModels.NotifyView("game/positions", positions)
+}
+
+// spectateCmd gives the web server the spectator's views: Execute(**spectate.Hub).
+type spectateCmd struct{ g *Game }
+
+func (c *spectateCmd) CreateArgs() interfaces.CommandArgs { return nil }
+
+func (c *spectateCmd) Execute(args interfaces.CommandArgs) error {
+	h, ok := args.(**spectate.Hub)
+	if !ok {
+		return fmt.Errorf("spectate: want a **spectate.Hub")
+	}
+	*h = c.g.SpectateHub()
+	return nil
 }

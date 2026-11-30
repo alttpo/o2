@@ -80,6 +80,8 @@ export interface ServerViewModel {
     password: string;
     playerName: string;
     team: number;
+    // join hidden and receive-only, to watch the players; the SNES isn't used meanwhile:
+    spectator?: boolean;
 }
 
 export interface GameViewModel {
@@ -120,6 +122,8 @@ export interface GameALTTPViewModel extends GameViewModel {
 export type GameViewProps = {
     ch: CommandHandler;
     vm: ViewModel;
+    // the players the page's Spectate views show, by name, with their views' colours, for the map to ring:
+    highlight?: Map<string, string>;
 };
 
-export type GameViewComponent = ({ch, vm}: GameViewProps) => JSX.Element;
+export type GameViewComponent = ({ch, vm, highlight}: GameViewProps) => JSX.Element;

@@ -184,6 +184,20 @@ func (m trackedWRAM) Write(address uint32, value byte) {
 	if r := m.e.recording; r != nil {
 		r.mark(i)
 	}
+	if m.e.watchOverlay {
+		switch i {
+		case nmiSubroutineIndex:
+			if value == nmiUpdateSubscreenOverlay {
+				m.e.captureOverlayUpload()
+			}
+		case palAux1Selector:
+			m.e.palSet |= PalAux1
+		case palAux2Selector:
+			m.e.palSet |= PalAux2
+		case palAux3Selector:
+			m.e.palSet |= PalAux3
+		}
+	}
 }
 
 var _ memory.Direct = trackedWRAM{}

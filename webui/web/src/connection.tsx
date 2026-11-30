@@ -18,7 +18,9 @@ export class CommandHandler {
     private ws: WebSocket | null = null;
 
     // a handler for one local player sends through the page's handler, prefixing the view names:
-    constructor(private readonly parent: CommandHandler | null = null, private readonly prefix: string = "") {
+    // sessionId is the id of the local player whose commands the handler sends, or "" for the page's handler:
+    constructor(private readonly parent: CommandHandler | null = null, private readonly prefix: string = "",
+                readonly sessionId: string = "") {
     }
 
     // setSocket changes the websocket that commands are sent to; the web UI reconnects with a new one:
@@ -29,7 +31,7 @@ export class CommandHandler {
     // forSession returns a handler that sends the commands of the local player with the given id:
     forSession(id: string): CommandHandler {
         const root = this.parent ?? this;
-        return new CommandHandler(root, sessionPrefix(id));
+        return new CommandHandler(root, sessionPrefix(id), id);
     }
 
     private send(data: string | Uint8Array) {

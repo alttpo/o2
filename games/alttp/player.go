@@ -154,6 +154,11 @@ type Player struct {
 
 	XOffs int16
 	YOffs int16
+	// BG1's and BG3's scroll offsets as XOffs and YOffs are BG2's: BG1 ($E0 - $011A, $E6 - $011C) and BG3 ($E4, $EA),
+	// sent at the end of the location message by newer clients; BGOffsValid is false for a player that doesn't:
+	BG1XOffs, BG1YOffs int16
+	BG3XOffs, BG3YOffs int16
+	BGOffsValid        bool
 
 	PlayerColor uint16
 
@@ -196,6 +201,11 @@ type Player struct {
 	OwEvents owEventsRemote
 
 	showJoinMessage bool
+	// when a message from the player last arrived, for the spectator's snapshots (see spectate.go):
+	spectateChanged time.Time
+	// shadow is set on the copy of the local player that the Spectate views draw it from, decoded from the packets it
+	// sends (see spectate.go); it logs nothing:
+	shadow bool
 
 	GameStartTime  time.Time
 	GameFinishTime time.Time

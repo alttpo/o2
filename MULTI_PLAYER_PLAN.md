@@ -157,6 +157,8 @@ Phases 1–5 are implemented:
 - Each player connects to the server on their own, with their own host, group, password, name and team (since
   2026-11-30; before, Connect/Disconnect acted on every player and host/group/password were shared). Debug mode is
   shared (root view `debug`).
+- Spectating (the `spectate` branch) is per player: the spectator setting is in each player's server settings, and
+  `/ws/spectate/{view}` takes `?p=<id>` like the other endpoints.
 - `Root.UpdateAndNotifyView` holds a lock: commands and the SNES/server disconnect callbacks ran the view models'
   `Update` at the same time (a race in single-player too, found by the per-player connect test).
 - Devices: one detector for everyone, which stops detecting only once every player is connected; a device held by

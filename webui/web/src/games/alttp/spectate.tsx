@@ -1,0 +1,356 @@
+import {useEffect, useRef, useState} from "preact/hooks";
+import {Fragment} from "preact";
+import {ViewModel} from "../../viewmodel";
+import {sessionViewModel} from "../../connection";
+
+// The Spectate views (see games/alttp/spectate): a 4x2 grid of the group's players in index order, left to right and
+// top to bottom, starting from the player the offset picks. Each view is a tile with its camera and canvas. A view's
+// frames come over a websocket of its own, /ws/spectate/{id}?p=<player>, which a Web Worker reads and draws into the canvas
+// (transferControlToOffscreen), so that 8 views at 60 frames a second never run on the page's main thread. The views
+// are one section of the page, below the selected player's tab, served by one local player's game (SpectateSection):
+// a view's socket is open once, rather than once per player tab, where a second socket for the same view was refused
+// and the views stayed black.
+
+// the views, as the server can put a client in 8 sectors:
+const maxViews = 8;
+const gridCols = 4;
+// localStorage keys of the first player shown, and of each view's camera:
+const offsetKey = "o2.spectate.offset";
+const camerasKey = "o2.spectate.cameras";
+
+// frame statuses, the same as spectate's view.go:
+const statusOK = 0, statusLoading = 1, statusNotInGame = 2, statusNoPlayer = 3, statusNeedsMultiSector = 4,
+    statusError = 5, statusTooManyPlaces = 6, statusStale = 0x80;
+
+// each view's colour, by its id, for its tile and its player's dot on the map:
+export const viewColors = ["", "#e6194b", "#3cb44b", "#ffe119", "#4363d8", "#f58231", "#911eb4", "#46f0f0", "#f032e6"];
+
+export type ViewState = {
+    id: number;
+    player: string;
+    camera: "game" | "centered";
+};
+
+type Camera = "game" | "centered";
+
+function loadOffset(): number {
+    const n = parseInt(localStorage.getItem(offsetKey) || "0", 10);
+    return isFinite(n) && n >= 0 ? n : 0;
+}
+
+function loadCameras(): Camera[] {
+    let v: any[] = [];
+    try {
+        v = JSON.parse(localStorage.getItem(camerasKey) || "[]");
+    } catch (e) {
+    }
+    const out: Camera[] = [];
+    for (let i = 0; i < maxViews; i++) {
+        out.push(Array.isArray(v) && v[i] === "centered" ? "centered" : "game");
+    }
+    return out;
+}
+
+// the worker's source: it connects to the view's socket (reconnecting with backoff, and sending the view's player
+// and camera again), draws every frame into the canvas, and tells the page the frame's status when it changes.
+const workerSource = `
+let ctx = null, img = null, ws = null, url = null, ctl = {}, backoff = 250, closed = false;
+let last = {status: -1, n: -1, module: -1, connected: false};
+function tell(m) {
+    let changed = false;
+    for (const k in m) { if (last[k] !== m[k]) { changed = true; last[k] = m[k]; } }
+    if (changed) postMessage(Object.assign({}, last));
+}
+function connect() {
+    if (closed) return;
+    ws = new WebSocket(url);
+    ws.binaryType = "arraybuffer";
+    ws.onopen = () => { backoff = 250; ws.send(JSON.stringify(ctl)); tell({connected: true}); };
+    ws.onmessage = (e) => {
+        if (!(e.data instanceof ArrayBuffer) || e.data.byteLength < 8 + 256 * 224 * 4) return;
+        const dv = new DataView(e.data);
+        const status = dv.getUint8(4), n = dv.getUint16(5, true), module = dv.getUint8(7);
+        if (ctx) {
+            img.data.set(new Uint8ClampedArray(e.data, 8, 256 * 224 * 4));
+            ctx.putImageData(img, 0, 0);
+        }
+        tell({status, n, module});
+    };
+    ws.onclose = () => {
+        tell({connected: false});
+        if (closed) return;
+        setTimeout(connect, backoff);
+        backoff = Math.min(backoff * 2, 5000);
+    };
+}
+onmessage = (e) => {
+    const m = e.data;
+    if (m.canvas) { ctx = m.canvas.getContext("2d"); img = ctx.createImageData(256, 224); }
+    if (m.control) {
+        Object.assign(ctl, m.control);
+        if (ws && ws.readyState === 1) ws.send(JSON.stringify(m.control));
+    }
+    if (m.url) { url = m.url; connect(); }
+    if (m.close) { closed = true; if (ws) ws.close(); close(); }
+};
+`;
+
+let workerURL: string | null = null;
+
+function newViewWorker(): Worker {
+    if (!workerURL) {
+        workerURL = URL.createObjectURL(new Blob([workerSource], {type: "text/javascript"}));
+    }
+    return new Worker(workerURL);
+}
+
+type FrameInfo = {
+    status: number;
+    n: number;
+    module: number;
+    connected: boolean;
+};
+
+type SpectateViewProps = {
+    // the local player watching, whose game serves the view; "" for the first:
+    session: string;
+    view: ViewState;
+    // the player, from the players list:
+    p: any;
+    expanded: boolean;
+    hidden: boolean;
+    onCamera: (c: Camera) => void;
+    onExpand: () => void;
+};
+
+function SpectateView({session, view, p, expanded, hidden, onCamera, onExpand}: SpectateViewProps) {
+    const canvasRef = useRef<HTMLCanvasElement>(null);
+    const tileRef = useRef<HTMLDivElement>(null);
+    const workerRef = useRef<Worker | null>(null);
+    const [info, setInfo] = useState<FrameInfo>({status: -1, n: 0, module: 0, connected: false});
+    // the canvas's width: a whole multiple of 256 when the tile fits one, so pixels stay square and sharp:
+    const [canvasWidth, setCanvasWidth] = useState("100%");
+    useEffect(() => {
+        const tile = tileRef.current;
+        if (!tile || typeof ResizeObserver === "undefined") {
+            return;
+        }
+        const ro = new ResizeObserver(() => {
+            const w = tile.clientWidth - 8;
+            setCanvasWidth(w >= 256 ? `${Math.floor(w / 256) * 256}px` : "100%");
+        });
+        ro.observe(tile);
+        return () => ro.disconnect();
+    }, []);
+
+    // one worker and socket for the life of the tile:
+    useEffect(() => {
+        const canvas = canvasRef.current as any;
+        if (!canvas || !canvas.transferControlToOffscreen) {
+            return;
+        }
+        const w = newViewWorker();
+        workerRef.current = w;
+        w.onmessage = (e: MessageEvent) => setInfo(e.data as FrameInfo);
+        const off = canvas.transferControlToOffscreen();
+        w.postMessage({canvas: off}, [off]);
+        w.postMessage({control: {player: view.player, camera: view.camera}});
+        const proto = location.protocol === "https:" ? "wss:" : "ws:";
+        // the views of the local player whose page this is:
+        const q = session ? `?p=${encodeURIComponent(session)}` : "";
+        w.postMessage({url: `${proto}//${location.host}/ws/spectate/${view.id}${q}`});
+        return () => {
+            w.postMessage({close: true});
+            workerRef.current = null;
+        };
+    }, [view.id, session]);
+
+    // the player and camera follow the picker:
+    useEffect(() => {
+        workerRef.current?.postMessage({control: {player: view.player, camera: view.camera}});
+    }, [view.player, view.camera]);
+
+    const status = info.status & ~statusStale;
+    const where = p ? (((p.location & 0x10000) != 0) ? p.underworld : p.overworld) : "";
+    let badge = "";
+    if (!info.connected) {
+        badge = "connecting…";
+    } else if (status === statusLoading) {
+        badge = "loading…";
+    } else if (status === statusNotInGame) {
+        badge = "not in a game";
+    } else if (status === statusNoPlayer) {
+        badge = view.player ? `${view.player} left` : "pick a player";
+    } else if (status === statusNeedsMultiSector) {
+        badge = "this server can't show more than one location at a time";
+    } else if (status === statusTooManyPlaces) {
+        badge = "the other views' players are in as many places as the server allows";
+    } else if (status === statusError) {
+        badge = "couldn't load this place";
+    } else if (status === statusOK && (info.status & statusStale) != 0) {
+        badge = "stale";
+    }
+
+    return <div class="spectate-view" ref={tileRef}
+                style={`display: ${hidden ? "none" : "flex"}; flex-direction: column; min-width: 0; ` +
+                    `border: 2px solid ${viewColors[view.id]}; padding: 0.25em`}>
+        <div style="display: flex; gap: 0.25em; align-items: center">
+            <span class="mono" title="Player index">{p ? ("00" + p.index.toString(16).toUpperCase()).slice(-3) : ""}</span>
+            <span style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap"
+                  title={p?.local ? "You, drawn from what o2 sends the others" : "The player this view shows"}>
+                {view.player}{p?.local ? " (you)" : ""}</span>
+            <select value={view.camera}
+                    title="Game: the player's own screen. Centered: Link in the middle, within the room or area."
+                    onChange={e => onCamera((e.currentTarget as HTMLSelectElement).value as Camera)}>
+                <option value="game">Game</option>
+                <option value="centered">Centered</option>
+            </select>
+            <button type="button" title={expanded ? "Show all views" : "Show this view alone"}
+                    onClick={onExpand}>{expanded ? "⤡" : "⤢"}</button>
+        </div>
+        <canvas ref={canvasRef} width={256} height={224}
+                style={`width: ${canvasWidth}; align-self: center; aspect-ratio: 256 / 224; image-rendering: pixelated; ` +
+                    `background: #000; margin-top: 0.25em`}/>
+        <div style="display: flex; gap: 0.5em; font-size: 0.85em; min-height: 1.3em">
+            <span style="flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{where}</span>
+            {info.connected && status !== statusNoPlayer ? <span class="mono" title="Module">
+                ${("0" + info.module.toString(16).toUpperCase()).slice(-2)}</span> : null}
+            {badge ? <span class="spectate-badge" style="color: #fc6">{badge}</span> : null}
+        </div>
+    </div>;
+}
+
+// the group's players a view can show, in index order: the server hides spectators. A player's own view is drawn
+// from what it sends, as the others' views draw it:
+function watchable(vm: ViewModel): any[] {
+    return ((vm["game/players"] || []) as any[])
+        .filter((p: any) => p.index >= 0 && !p.incompatible && p.name)
+        .sort((a: any, b: any) => a.index - b.index);
+}
+
+export function SpectatePage({vm, session, onViews}: {
+    vm: ViewModel,
+    // the local player watching; "" for the first:
+    session: string,
+    onViews?: (views: ViewState[]) => void
+}) {
+    const [offset, setOffset] = useState<number>(loadOffset);
+    const [cameras, setCameras] = useState<Camera[]>(loadCameras);
+    const [expanded, setExpanded] = useState<number | null>(null);
+
+    const players = watchable(vm);
+    // the first player shown, kept within the list:
+    const first = Math.max(0, Math.min(offset, players.length - 1));
+    const views: ViewState[] = [];
+    for (let i = 0; i < maxViews; i++) {
+        const p = players[first + i];
+        views.push({id: i + 1, player: p ? p.name : "", camera: cameras[i]});
+    }
+    const key = views.map(v => v.player).join("\n");
+    useEffect(() => {
+        onViews?.(views.filter(v => v.player));
+    }, [key]);
+    useEffect(() => localStorage.setItem(offsetKey, String(offset)), [offset]);
+    useEffect(() => localStorage.setItem(camerasKey, JSON.stringify(cameras)), [cameras]);
+
+    const step = (d: number) => setOffset(Math.max(0, Math.min(first + d, players.length - 1)));
+    const shown = views.filter(v => v.player).length;
+    // the view shown alone, while it has a player:
+    const exp = expanded !== null && views[expanded - 1]?.player ? expanded : null;
+    const cols = exp !== null ? 1 : gridCols;
+
+    return <div>
+        <div style="display: flex; align-items: center; gap: 0.5em">
+            <h5 style="flex: 1">Spectate</h5>
+            <span title="The players shown, in player index order">
+                {players.length === 0 ? "no players" : `players ${first + 1}–${first + shown} of ${players.length}`}
+            </span>
+            <button type="button" disabled={first <= 0} title="Start a page of players earlier"
+                    onClick={() => step(-maxViews)}>«</button>
+            <button type="button" disabled={first <= 0} title="Start one player earlier"
+                    onClick={() => step(-1)}>‹</button>
+            <label title="The first player shown, by their place in the list of players">
+                first:&nbsp;<input type="number" min={1} max={Math.max(1, players.length)} value={first + 1}
+                                   style="width: 4em"
+                                   onInput={e => {
+                                       const n = parseInt((e.currentTarget as HTMLInputElement).value, 10);
+                                       if (isFinite(n)) setOffset(Math.max(0, n - 1));
+                                   }}/>
+            </label>
+            <button type="button" disabled={first + 1 >= players.length} title="Start one player later"
+                    onClick={() => step(1)}>›</button>
+            <button type="button" disabled={first + maxViews >= players.length} title="Start a page of players later"
+                    onClick={() => step(maxViews)}>»</button>
+        </div>
+        <div style={`display: grid; gap: 0.5em; grid-template-columns: repeat(${cols}, minmax(0, 1fr))`}>
+            {views.map(v => {
+                const hidden = exp !== null && exp !== v.id;
+                if (!v.player) {
+                    // no player for this place: an empty tile, without a socket:
+                    return <div key={v.id} style={`display: ${hidden ? "none" : "flex"}; ` +
+                        `align-items: center; justify-content: center; aspect-ratio: 256 / 224; ` +
+                        `border: 2px dashed ${viewColors[v.id]}; opacity: 0.4`}>no player</div>;
+                }
+                return <SpectateView key={v.id} session={session} view={v} p={players[first + v.id - 1]}
+                                     hidden={hidden}
+                                     expanded={exp === v.id}
+                                     onCamera={c => setCameras(cameras.map((o, i) => i === v.id - 1 ? c : o))}
+                                     onExpand={() => setExpanded(exp === v.id ? null : v.id)}/>;
+            })}
+        </div>
+    </div>;
+}
+
+// localStorage key of whether the page shows the Spectate views:
+const watchOthersKey = "o2.alttp.watchOthers";
+
+// watcherOf picks the local player whose game serves the views: a spectator first, then a player connected to the
+// server, then any, among those with ALTTP loaded; null when none has:
+function watcherOf(vm: ViewModel, ids: string[]): { id: string, vm: ViewModel } | null {
+    const all = ids.map(id => ({id, vm: sessionViewModel(vm, id)}))
+        .filter(w => w.vm.game?.isCreated && w.vm.game?.gameName === "ALTTP");
+    return all.find(w => w.vm.server?.spectator)
+        ?? all.find(w => w.vm.server?.isConnected)
+        ?? all[0]
+        ?? null;
+}
+
+// SpectateSection is the page's Spectate views, below the player tabs: one set of views for the page whichever tab
+// is selected, served by the game of the local player watcherOf picks. A spectator always shows them; a player opens
+// them with "Watch players". onViews gets the views with a player, for the map to ring their players.
+export function SpectateSection({vm, ids, onViews}: {
+    vm: ViewModel,
+    ids: string[],
+    onViews: (views: ViewState[]) => void
+}) {
+    const [watchOthers, setWatchOthers] = useState(() => localStorage.getItem(watchOthersKey) === "1");
+    useEffect(() => localStorage.setItem(watchOthersKey, watchOthers ? "1" : "0"), [watchOthers]);
+
+    const watcher = watcherOf(vm, ids);
+    const spectator = !!watcher?.vm.server?.spectator;
+    const open = !!watcher && (spectator || watchOthers);
+    useEffect(() => {
+        if (!open) onViews([]);
+    }, [open]);
+    if (!watcher) {
+        return null;
+    }
+    const name = watcher.vm.server?.playerName?.trim() || `Player ${watcher.id}`;
+
+    return <div class="content" style="width: 100%; box-sizing: border-box">
+        {!spectator && <label for="watchOthers"
+                              title="Show the players' screens in a 4x2 grid, yours too as the others see it. While it's open, o2 also receives the room and sprite updates of the places they're in.">
+            <input type="checkbox"
+                   id="watchOthers"
+                   checked={watchOthers}
+                   onChange={e => setWatchOthers((e.target as HTMLInputElement).checked)}
+            />Watch players
+        </label>}
+        {open && ids.length > 1 &&
+            <div class="hint" title="The views' rooms and areas are received over this player's server connection">
+                watching through {name}
+            </div>}
+        {/* a different watcher is a different game's views: new sockets for it */}
+        {open && <SpectatePage key={watcher.id} vm={watcher.vm} session={watcher.id} onViews={onViews}/>}
+    </div>;
+}

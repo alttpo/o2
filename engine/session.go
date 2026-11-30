@@ -446,6 +446,7 @@ func (s *Session) connectServer() error {
 	s.logf("client: set group '%s'\n", groupName)
 	s.client.SetGroup(groupName)
 	s.client.SetPassword(password)
+	s.client.SetSpectator(s.serverViewModel.Spectator)
 
 	s.client.SetHostName(hostName)
 
