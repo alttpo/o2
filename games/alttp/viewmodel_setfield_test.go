@@ -24,6 +24,9 @@ func TestSetFieldAcceptsEveryToggle(t *testing.T) {
 		switch name {
 		case "isCreated", "romVerified":
 			continue
+		case "debugMode":
+			// the engine's, shared by every local player; set with Notify("debugMode"):
+			continue
 		}
 		if !args[name] {
 			t.Errorf("setFieldArgs does not accept the %q setting", name)

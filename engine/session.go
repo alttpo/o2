@@ -142,7 +142,7 @@ func (s *Session) loadConfiguration(config *SessionConfiguration) {
 // that are not running.
 func (s *Session) saveConfiguration(config *SessionConfiguration) bool {
 	config.SNES = new(SNESConfiguration)
-	config.Server = new(PlayerServerConfiguration)
+	config.Server = new(ServerConfiguration)
 	s.snesViewModel.SaveConfiguration(config.SNES)
 	s.serverViewModel.SaveConfiguration(config.Server)
 
@@ -221,6 +221,8 @@ func (s *Session) createGame(rom *snes.ROM, factory games.Factory, unpatched []b
 		s.logf("session: createGame: %s: %s\n", game.Name(), gameConfig)
 		game.LoadConfiguration(gameConfig)
 	}
+	// debug mode is every player's, whatever the game's configuration says:
+	game.Notify("debugMode", s.root.DebugMode())
 
 	go func() {
 		defer func() {
@@ -407,13 +409,13 @@ func (s *Session) SNESDisconnected() {
 
 // Server:
 
-// connectServer connects the session's client to the shared server and joins the shared group.
+// connectServer connects the session's client to its server and joins its group.
 func (s *Session) connectServer() error {
 	if s.client.IsConnected() {
 		return nil
 	}
 
-	hostName, groupName, password := s.root.serverSettings()
+	hostName, groupName, password := s.serverViewModel.settings()
 
 	host, port, err := net.SplitHostPort(hostName)
 	if err != nil {
@@ -455,7 +457,7 @@ func (s *Session) disconnectServer() {
 	s.serverViewModel.MarkDirty()
 }
 
-// serverSettingsChanged passes on the shared group or password, where not nil, to the session's client.
+// serverSettingsChanged passes on the session's group or password, where not nil, to the session's client.
 func (s *Session) serverSettingsChanged(groupName, password *string) {
 	if groupName != nil {
 		s.client.SetGroup(*groupName)

@@ -3,7 +3,6 @@
 
 import {Fragment, h} from "preact";
 import {ConnectionLost, sessionIds, sessionViewModel, useConnection} from "../../connection";
-import {GameALTTPViewModel} from "../../viewmodel";
 import {Section} from "./debugsections";
 
 // the "game/bandwidth" view model: what o2 sent in the last second, per game message type (see bandwidth.go):
@@ -72,8 +71,8 @@ export default function DebugApp() {
 
     const created = vm.game?.isCreated || false;
     const alttp = created && vm.game.gameName === "ALTTP";
-    const game = vm.game as GameALTTPViewModel;
-    const debugMode = alttp && !!game.debugMode;
+    // debug mode is every local player's:
+    const debugMode = alttp && !!rootVm.debug?.debugMode;
     const bw = vm["game/bandwidth"] as BandwidthState | undefined;
 
     let status = "";
@@ -112,10 +111,10 @@ export default function DebugApp() {
 
                         <div class="dbg-columns">
                             <Section title="Debug Mode"
-                                     note="In debug mode the game view on the main page changes what the player has when its items, equipment and hearts are clicked, and shows the progression, enemies and warp tools. Otherwise it only shows what the player has.">
+                                     note="Debug mode is on or off for every player. In debug mode the game view on the main page changes what the player has when its items, equipment and hearts are clicked, and shows the progression, enemies and warp tools. Otherwise it only shows what the player has.">
                                 <label for="dbg-mode">
                                     <input type="checkbox" id="dbg-mode" checked={debugMode} disabled={!alttp}
-                                           onChange={e => ch.command("game", "setField",
+                                           onChange={e => rootCh.command("debug", "setField",
                                                {debugMode: (e.target as HTMLInputElement).checked})}/>
                                     Debug mode
                                 </label>

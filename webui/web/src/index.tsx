@@ -156,7 +156,7 @@ function PlayerTabs({ch, vm, ids, selected, select}: {
                     </div>
                 ))}
                 <div class="player-tab player-tab-add"
-                     title="Add a player on another SNES; they join the same server and group with the same ROM"
+                     title="Add a player on another SNES, with the same ROM; they start with the first player's server and group and connect on their own"
                      onClick={() => ch.command("sessions", "add", {})}>+ Add player</div>
             </div>
         </Fragment>

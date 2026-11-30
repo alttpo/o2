@@ -18,10 +18,11 @@ import (
 // sessionViewPrefix starts the view names of a session's view models: "p/2/snes" is the "snes" view of session 2.
 const sessionViewPrefix = "p/"
 
-// Root is the engine of the o2 process: it detects SNES devices, holds the ROM and the server settings that every
-// local player shares, loads and saves the configuration, and runs a Session for each local player.
+// Root is the engine of the o2 process: it detects SNES devices, holds the ROM and the debug mode that every local
+// player shares, loads and saves the configuration, and runs a Session for each local player. Each session connects to
+// a server of its own.
 //
-// View models of the root have plain names ("o2", "sessions"); those of a session are prefixed with "p/<id>/". A view
+// View models of the root have plain names ("o2", "sessions", "debug"); those of a session are prefixed with "p/<id>/". A view
 // name without a prefix that isn't one of the root's (e.g. "snes" or "game") is taken for the first session's, so
 // that the debug page and anything else written for a single player keep working.
 type Root struct {
@@ -31,6 +32,9 @@ type Root struct {
 	// every view model, of the root and of all sessions, by view name:
 	viewModels     map[string]interface{}
 	viewModelsLock sync.Mutex
+	// held while the view models are updated: commands, the SNES and the server's disconnect callbacks update them
+	// from their own goroutines, and the view models' Update methods aren't safe to run at the same time:
+	updateLock sync.Mutex
 
 	sessionsLock  sync.Mutex
 	sessions      []*Session
@@ -54,11 +58,10 @@ type Root struct {
 	romFolder   string
 	romFilename string
 
-	// the server and group shared by all sessions:
-	serverLock sync.Mutex
-	hostName   string
-	groupName  string
-	password   string
+	// debug mode, shared by all sessions:
+	debugLock      sync.Mutex
+	debugMode      bool
+	debugViewModel *DebugViewModel
 
 	configLock      sync.Mutex
 	config          Config
@@ -69,12 +72,12 @@ type Root struct {
 func NewRoot() *Root {
 	r := &Root{
 		viewModels: make(map[string]interface{}),
-		hostName:   "alttp.online",
-		groupName:  "group",
 	}
 	r.devices = NewDeviceDetector(r)
 	r.sessionsViewModel = NewSessionsViewModel(r)
 	r.viewModels["sessions"] = r.sessionsViewModel
+	r.debugViewModel = NewDebugViewModel(r)
+	r.viewModels[debugView] = r.debugViewModel
 	return r
 }
 
@@ -127,14 +130,21 @@ func (r *Root) addSession(config *SessionConfiguration) *Session {
 	return s
 }
 
-// AddSession adds a local player, which starts with the first player's game settings and joins the server if the
-// others are connected to it.
+// AddSession adds a local player, which starts with the first player's game settings and server, group and password;
+// it connects to the server on its own.
 func (r *Root) AddSession() *Session {
 	var config *SessionConfiguration
 	if sessions := r.Sessions(); len(sessions) > 0 {
 		first := &SessionConfiguration{}
 		sessions[0].saveConfiguration(first)
 		config = &SessionConfiguration{Games: first.Games}
+		if first.Server != nil {
+			config.Server = &ServerConfiguration{
+				HostName:  first.Server.HostName,
+				GroupName: first.Server.GroupName,
+				Password:  first.Server.Password,
+			}
+		}
 	}
 	s := r.addSession(config)
 
@@ -143,11 +153,6 @@ func (r *Root) AddSession() *Session {
 	r.romLock.Unlock()
 	if rom != nil {
 		s.createGame(rom, factory, unpatched)
-	}
-	if r.anyServerConnected() {
-		if err := s.connectServer(); err != nil {
-			s.logf("session: connect to server: %v\n", err)
-		}
 	}
 
 	r.UpdateAndNotifyView()
@@ -286,6 +291,9 @@ func (r *Root) NotifyViewTo(viewNotifier interfaces.ViewNotifier) {
 
 // UpdateAndNotifyView updates all view models, of every session, and notifies the view of them.
 func (r *Root) UpdateAndNotifyView() {
+	r.updateLock.Lock()
+	defer r.updateLock.Unlock()
+
 	for view, model := range r.snapshot() {
 		if i, ok := model.(interfaces.Updateable); ok {
 			i.Update()
@@ -312,6 +320,8 @@ func (r *Root) CommandFor(view, command string) (ce interfaces.Command, err erro
 	var model interface{}
 	if view == "sessions" {
 		model = r.sessionsViewModel
+	} else if view == debugView {
+		model = r.debugViewModel
 	} else {
 		s, name, ok := r.sessionFor(view)
 		if !ok {
@@ -433,58 +443,26 @@ func (r *Root) setStatus(msg string) {
 	}
 }
 
-// Server:
+// Debug mode:
 
-// serverSettings returns the server and group all sessions play in.
-func (r *Root) serverSettings() (hostName, groupName, password string) {
-	r.serverLock.Lock()
-	defer r.serverLock.Unlock()
-	return r.hostName, r.groupName, r.password
+// DebugMode is whether debug mode is on; it is on or off for every local player.
+func (r *Root) DebugMode() bool {
+	r.debugLock.Lock()
+	defer r.debugLock.Unlock()
+	return r.debugMode
 }
 
-// setServerSettings changes those of the settings that aren't nil, for every session.
-func (r *Root) setServerSettings(hostName, groupName, password *string) {
-	r.serverLock.Lock()
-	if hostName != nil {
-		r.hostName = *hostName
-	}
-	if groupName != nil {
-		r.groupName = *groupName
-	}
-	if password != nil {
-		r.password = *password
-	}
-	r.serverLock.Unlock()
+// SetDebugMode switches debug mode on or off for every local player's game.
+func (r *Root) SetDebugMode(on bool) {
+	r.debugLock.Lock()
+	r.debugMode = on
+	r.debugLock.Unlock()
+	r.debugViewModel.MarkDirty()
 
 	for _, s := range r.Sessions() {
-		s.serverSettingsChanged(groupName, password)
-	}
-}
-
-func (r *Root) anyServerConnected() bool {
-	for _, s := range r.Sessions() {
-		if s.client.IsConnected() {
-			return true
+		if game := s.getGame(); game != nil {
+			game.Notify("debugMode", on)
 		}
-	}
-	return false
-}
-
-// ConnectServer connects every session to the server, each as its own player.
-func (r *Root) ConnectServer() error {
-	var first error
-	for _, s := range r.Sessions() {
-		if err := s.connectServer(); err != nil && first == nil {
-			first = err
-		}
-	}
-	return first
-}
-
-// DisconnectServer disconnects every session from the server.
-func (r *Root) DisconnectServer() {
-	for _, s := range r.Sessions() {
-		s.disconnectServer()
 	}
 }
 
@@ -561,8 +539,8 @@ func (r *Root) LoadConfiguration() bool {
 	r.config = config
 	r.configLock.Unlock()
 
-	if s := config.Shared.Server; s != nil {
-		r.setServerSettings(&s.HostName, &s.GroupName, &s.Password)
+	if d := config.Shared.DebugMode; d != nil {
+		r.SetDebugMode(*d)
 	}
 
 	n := len(config.Sessions)
@@ -641,10 +619,8 @@ func (r *Root) SaveConfiguration() bool {
 
 	log.Printf("root: saveConfiguration: saving configuration...\n")
 
-	config := Config{Version: configVersion, Shared: &SharedConfiguration{}}
-
-	hostName, groupName, password := r.serverSettings()
-	config.Shared.Server = &SharedServerConfiguration{HostName: hostName, GroupName: groupName, Password: password}
+	debugMode := r.DebugMode()
+	config := Config{Version: configVersion, Shared: &SharedConfiguration{DebugMode: &debugMode}}
 
 	romConfig, ok := r.saveROMConfiguration()
 	if !ok {

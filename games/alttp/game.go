@@ -272,8 +272,9 @@ type Game struct {
 	SyncTunicColor bool `json:"syncTunicColor"`
 	// SyncSprites draws remote players in the same room or area; see remotesprites.go:
 	SyncSprites bool `json:"syncSprites"`
-	// DebugMode is switched on the /debug page: the game view's items, equipment and hearts can then be changed, and
-	// its progression, enemies and warp sections are shown. While it is off the debug command does nothing:
+	// DebugMode is switched on the /debug page, for every local player at once; the engine passes it on with
+	// Notify("debugMode"). The game view's items, equipment and hearts can then be changed, and its progression,
+	// enemies and warp sections are shown. While it is off the debug command does nothing:
 	DebugMode bool `json:"debugMode"`
 }
 
@@ -478,6 +479,11 @@ func (g *Game) Notify(key string, value interface{}) {
 		g.local.NameF = value.(string)
 		g.updatePlayersList()
 		break
+	case "debugMode":
+		// debug mode is the engine's, shared by every local player:
+		g.DebugMode = value.(bool)
+		g.clean = false
+		g.NotifyView()
 	}
 }
 

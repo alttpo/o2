@@ -7,6 +7,7 @@ import (
 	"net"
 	"o2/util"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -18,7 +19,8 @@ type UDPClient struct {
 
 	muteLog bool
 
-	isConnected bool
+	// read by the read loop while Disconnect clears it:
+	isConnected atomic.Bool
 	read        chan []byte
 	write       chan []byte
 
@@ -105,7 +107,7 @@ func (c *UDPClient) Unlock() {
 func (c *UDPClient) SetReadDeadline(t time.Time) error  { return c.c.SetReadDeadline(t) }
 func (c *UDPClient) SetWriteDeadline(t time.Time) error { return c.c.SetWriteDeadline(t) }
 
-func (c *UDPClient) IsConnected() bool { return c.isConnected }
+func (c *UDPClient) IsConnected() bool { return c.isConnected.Load() }
 
 // SetOnDisconnected sets a function to call whenever the connection is closed, by Disconnect or by a network error.
 func (c *UDPClient) SetOnDisconnected(f func()) { c.onDisconnected = f }
@@ -120,7 +122,7 @@ func (c *UDPClient) log(fmt string, args ...interface{}) {
 func (c *UDPClient) Connect(addr *net.UDPAddr) (err error) {
 	c.log("%s: connect to server '%s'\n", c.name, addr)
 
-	if c.isConnected {
+	if c.isConnected.Load() {
 		return fmt.Errorf("%s: already connected", c.name)
 	}
 
@@ -131,7 +133,7 @@ func (c *UDPClient) Connect(addr *net.UDPAddr) (err error) {
 		return
 	}
 
-	c.isConnected = true
+	c.isConnected.Store(true)
 	c.log("%s: connected to server '%s'\n", c.name, addr)
 
 	go c.readLoop()
@@ -143,11 +145,10 @@ func (c *UDPClient) Connect(addr *net.UDPAddr) (err error) {
 func (c *UDPClient) Disconnect() {
 	c.log("%s: disconnect from server '%s'\n", c.name, c.addr)
 
-	if !c.isConnected {
+	// a network error and the player can both disconnect; only one of them closes the connection:
+	if !c.isConnected.CompareAndSwap(true, false) {
 		return
 	}
-
-	c.isConnected = false
 	err := c.c.SetReadDeadline(time.Now())
 	if err != nil {
 		c.log("%s: setreaddeadline: %v\n", c.name, err)
@@ -213,7 +214,7 @@ func (c *UDPClient) readLoop() {
 	// we only need a single receive buffer:
 	b := make([]byte, 65536)
 
-	for c.isConnected {
+	for c.isConnected.Load() {
 		// wait for a packet from UDP socket:
 		var n, _, err = c.c.ReadFromUDP(b)
 		if err != nil {

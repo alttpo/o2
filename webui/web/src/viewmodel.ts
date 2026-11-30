@@ -7,10 +7,16 @@ export interface ViewModel {
 
     status?: string;
     sessions?: SessionsViewModel;
+    debug?: DebugViewModel;
     snes?: SNESViewModel;
     rom?: ROMViewModel;
     server?: ServerViewModel;
     game?: GameViewModel;
+}
+
+// debug mode, switched on the /debug page for every local player at once:
+export interface DebugViewModel {
+    debugMode: boolean;
 }
 
 export interface TimestampedNotification {

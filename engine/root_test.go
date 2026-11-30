@@ -2,6 +2,7 @@ package engine
 
 import (
 	"encoding/json"
+	"net"
 	"o2/games"
 	"o2/interfaces"
 	"o2/snes"
@@ -164,6 +165,7 @@ type testGame struct {
 	lock       sync.Mutex
 	queue      snes.Queue
 	playerName string
+	debugMode  bool
 	stopOnce   sync.Once
 	stopped    chan struct{}
 
@@ -194,11 +196,19 @@ func (g *testGame) ProvideViewModelContainer(container interfaces.ViewModelConta
 	container.NotifyView("game", map[string]interface{}{"isCreated": true})
 }
 func (g *testGame) Notify(key string, value interface{}) {
-	if key == "playerName" {
-		g.lock.Lock()
+	g.lock.Lock()
+	defer g.lock.Unlock()
+	switch key {
+	case "playerName":
 		g.playerName = value.(string)
-		g.lock.Unlock()
+	case "debugMode":
+		g.debugMode = value.(bool)
 	}
+}
+func (g *testGame) getDebugMode() bool {
+	g.lock.Lock()
+	defer g.lock.Unlock()
+	return g.debugMode
 }
 func (g *testGame) getPlayerName() string {
 	g.lock.Lock()
@@ -300,8 +310,11 @@ func TestConfigUpgrade(t *testing.T) {
 	if string(s.Games["ALTTP"]) != `{"syncItems": true}` {
 		t.Errorf("player 1 games = %s", s.Games["ALTTP"])
 	}
-	if c.Shared.ROM.Name != "z3.sfc" || c.Shared.Server.GroupName != "g" || c.Shared.Server.Password != "pw" {
-		t.Errorf("shared = %+v %+v", c.Shared.ROM, c.Shared.Server)
+	if s.Server.HostName != "alttp.online" || s.Server.GroupName != "g" || s.Server.Password != "pw" {
+		t.Errorf("player 1 server = %+v", s.Server)
+	}
+	if c.Shared.ROM.Name != "z3.sfc" {
+		t.Errorf("shared rom = %+v", c.Shared.ROM)
 	}
 
 	// the version 1 fields written back are the same as those read:
@@ -355,13 +368,13 @@ func TestTwoLocalPlayers(t *testing.T) {
 		t.Fatalf("player 2 did not connect to device b")
 	}
 
-	// the shared group, and each player's own name:
-	command(t, r, "p/2/server", "setField", map[string]string{"groupName": "together"})
+	// each player's own group and name:
+	command(t, r, "p/1/server", "setField", map[string]string{"groupName": "together"})
+	command(t, r, "p/2/server", "setField", map[string]string{"groupName": "apart"})
 	command(t, r, "p/1/server", "setField", map[string]string{"playerName": "alice"})
 	command(t, r, "p/2/server", "setField", map[string]string{"playerName": "bob"})
-	p1.serverViewModel.Update()
-	if g := p1.serverViewModel.GroupName; g != "together" {
-		t.Errorf("player 1's group = %q, want the one player 2 set", g)
+	if g1, g2 := p1.serverViewModel.GroupName, p2.serverViewModel.GroupName; g1 != "together" || g2 != "apart" {
+		t.Errorf("groups = %q, %q; want each player's own", g1, g2)
 	}
 	if p1.serverViewModel.PlayerName != "alice" || p2.serverViewModel.PlayerName != "bob" {
 		t.Errorf("player names = %q, %q", p1.serverViewModel.PlayerName, p2.serverViewModel.PlayerName)
@@ -379,6 +392,28 @@ func TestTwoLocalPlayers(t *testing.T) {
 	}
 	if g1.getPlayerName() != "alice" || g2.getPlayerName() != "bob" {
 		t.Errorf("game player names = %q, %q", g1.getPlayerName(), g2.getPlayerName())
+	}
+
+	// each player connects to the server on their own:
+	server, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	command(t, r, "p/1/server", "setField", map[string]string{"hostName": server.LocalAddr().String()})
+	command(t, r, "p/1/server", "connect", nil)
+	if !p1.client.IsConnected() || p2.client.IsConnected() {
+		t.Errorf("connected to the server: player 1 %v, player 2 %v; want only player 1", p1.client.IsConnected(), p2.client.IsConnected())
+	}
+	command(t, r, "p/1/server", "disconnect", nil)
+	if p1.client.IsConnected() {
+		t.Errorf("player 1 is still connected to the server")
+	}
+
+	// debug mode is every player's:
+	command(t, r, "debug", "setField", map[string]bool{"debugMode": true})
+	if !g1.getDebugMode() || !g2.getDebugMode() {
+		t.Errorf("debug mode: player 1 %v, player 2 %v; want both on", g1.getDebugMode(), g2.getDebugMode())
 	}
 	if _, ok := r.GetViewModel("p/2/game"); !ok {
 		t.Errorf("no view model p/2/game")
@@ -398,8 +433,12 @@ func TestTwoLocalPlayers(t *testing.T) {
 	if c.Version != 2 || len(c.Sessions) != 2 {
 		t.Fatalf("saved version %d with %d sessions:\n%s", c.Version, len(c.Sessions), b)
 	}
-	if c.Sessions[0].SNES.Device != "a" || c.Sessions[1].SNES.Device != "b" || c.Sessions[1].Server.PlayerName != "bob" {
+	if c.Sessions[0].SNES.Device != "a" || c.Sessions[1].SNES.Device != "b" || c.Sessions[1].Server.PlayerName != "bob" ||
+		c.Sessions[0].Server.GroupName != "together" || c.Sessions[1].Server.GroupName != "apart" {
 		t.Errorf("saved sessions:\n%s", b)
+	}
+	if c.Shared.DebugMode == nil || !*c.Shared.DebugMode {
+		t.Errorf("saved debug mode:\n%s", b)
 	}
 	if c.SNES.Device != "a" || c.Server.PlayerName != "alice" || c.Server.GroupName != "together" || c.ROM.Name != "test.sfc" {
 		t.Errorf("saved version 1 fields:\n%s", b)
@@ -435,8 +474,8 @@ func TestLoadTwoLocalPlayers(t *testing.T) {
   "version": 2,
   "shared": {"rom": {"name": "test.sfc"}, "server": {"hostName": "localhost", "groupName": "g", "password": ""}},
   "sessions": [
-    {"snes": {"driver": "enginetest", "device": "a"}, "server": {"playerName": "alice"}, "games": {"ENGINETEST": {"setting": "one"}}},
-    {"snes": {"driver": "enginetest", "device": "b"}, "server": {"playerName": "bob"}, "games": {"ENGINETEST": {"setting": "two"}}}
+    {"snes": {"driver": "enginetest", "device": "a"}, "server": {"playerName": "alice"}, "games": {"ENGINETEST": {"setting": "one", "debugMode": true}}},
+    {"snes": {"driver": "enginetest", "device": "b"}, "server": {"playerName": "bob", "hostName": "elsewhere", "groupName": "h"}, "games": {"ENGINETEST": {"setting": "two"}}}
   ]
 }`
 	if err := os.WriteFile(filepath.Join(home, ".o2", "config.json"), []byte(config), 0644); err != nil {
@@ -459,7 +498,14 @@ func TestLoadTwoLocalPlayers(t *testing.T) {
 			t.Errorf("player %s: game setting %q name %q, want %q %q", s.id, g.Setting, g.getPlayerName(), want.setting, want.name)
 		}
 	}
-	if host, group, _ := r.serverSettings(); host != "localhost" || group != "g" {
-		t.Errorf("server = %q, group %q", host, group)
+	// a player saved without a server of their own takes the one that was shared:
+	for i, want := range []struct{ host, group string }{{"localhost", "g"}, {"elsewhere", "h"}} {
+		if host, group, _ := sessions[i].serverViewModel.settings(); host != want.host || group != want.group {
+			t.Errorf("player %s: server %q, group %q; want %q, %q", sessions[i].id, host, group, want.host, want.group)
+		}
+	}
+	// debug mode, which was the first player's game setting, is now everyone's:
+	if !r.DebugMode() || !sessionGame(t, sessions[1]).getDebugMode() {
+		t.Errorf("debug mode %v, player 2's game %v; want both on", r.DebugMode(), sessionGame(t, sessions[1]).getDebugMode())
 	}
 }

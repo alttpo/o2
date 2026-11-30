@@ -130,6 +130,18 @@ Sync options (`syncItems`, ...) follow the game config: per player under 1 and 3
   `shared`, and `snes`, `playerName`, `team` and `playerColor` in each session.
 - **C. Logging:** 1, one log file with a `[pN]` prefix on each line.
 
+## Decisions (2026-11-30)
+
+- **Server connection per player** (replaces part of B): each player has their own host, group and password and their
+  own Connect/Disconnect; connecting one player no longer connects the others. A new player starts with player 1's
+  host, group and password and doesn't connect until told to. In `config.json` each session's `server` holds all five
+  fields; `shared.server` is still written from player 1 for an older o2, and a session saved without a host (by the
+  o2 of 2026-11-28) takes it from `shared.server` on load.
+- **Debug mode shared:** one switch on the /debug page for every player. The root holds it (root view `debug`, command
+  `setField {debugMode}`), saves it as `shared.debugMode` and passes it to each game with `Notify("debugMode", on)`;
+  the alttp game's own `setField` no longer takes `debugMode`. A configuration without `shared.debugMode` takes player
+  1's game setting.
+
 ## Status (2026-11-28)
 
 Phases 1–5 are implemented:
@@ -142,7 +154,11 @@ Phases 1–5 are implemented:
 - Root views: `o2`, `sessions` (commands `add`, `remove {id}`).
 - `config.json` version 2 (`engine/config.go`), with the version 1 fields still written from player 1 so an older o2
   keeps working with it.
-- Server Connect/Disconnect act on every player; host, group and password are shared; name and team per player.
+- Each player connects to the server on their own, with their own host, group, password, name and team (since
+  2026-11-30; before, Connect/Disconnect acted on every player and host/group/password were shared). Debug mode is
+  shared (root view `debug`).
+- `Root.UpdateAndNotifyView` holds a lock: commands and the SNES/server disconnect callbacks ran the view models'
+  `Update` at the same time (a race in single-player too, found by the per-player connect test).
 - Devices: one detector for everyone, which stops detecting only once every player is connected; a device held by
   one player is listed as "(player N)" and disabled for the others, and the engine refuses to open it twice.
 - Web UI: player tabs, a summary strip of every player's GO lights when there are several, ✕ then "Remove?" on a tab.
