@@ -727,3 +727,9 @@ in parallel and a slow one never holds up the others.
     the loader's, `Loader.ObjChrOf`). The sheets depend on the areas before (a sprite set keeps the last sheets where
     it names none), which is why they're sent rather than loaded with the scene. `TestEndToEndFullOAM` is
     pixel-identical to bsnes-headless with every sprite, enemies included, in three areas and a castle room.
+  - Rupees are chrs $0B/$1B, which NMI_DoUpdates uploads every frame from the 3 frames of their spin at $7EB280
+    (sprite sheet $60, tiles 0-2 and 16-18, high), so they aren't in the common chrs. Views draw them from those
+    frames (`Hub.SetRupeeChrs`, `Game.rupeeChrs`), timed by the view's game frame as the animated BG tiles are
+    (14/4/6/16/6/8 frames each, kLinkDmaCtrs0), and keep rendering while one shows. The spin's phase isn't sent, so
+    it doesn't match the player's. Still drawn from nothing: the other NMI-uploaded chrs of $00-$3F that a whole OAM
+    table can use, push blocks' $0C/$0D/$1C/$1D ($7EA480) and the floor items' $24/$25/$34/$35 ($7EBD40).

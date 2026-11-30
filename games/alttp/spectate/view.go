@@ -245,7 +245,8 @@ type renderer struct {
 	// ramp turns the PPU's 5-bit colours into the frame's (BsnesRamp; LinearRamp for tests comparing with an
 	// emulator's linear screenshots):
 	ramp *Ramp
-	// animated is whether the last frame drawn has animated BG tiles, which change without the player changing:
+	// animated is whether the last frame drawn has animated BG tiles or rupees, which change without the player
+	// changing:
 	animated bool
 	// frameAt is the game frame shown at a time, which picks the animated tiles' frame (gameFrame; tests comparing
 	// with an emulator use its own):
@@ -395,7 +396,10 @@ func (r *renderer) draw(pix []byte, roster *Roster, name, camera string, now tim
 			objChr = b
 		}
 	}
-	r.sprites.drawPlayersOver(roster, p, x, y, &r.cgram, r.h.commonChrs(p), objChr, now)
+	// rupees spin by themselves, as the animated BG tiles change:
+	if r.sprites.drawPlayersOver(roster, p, x, y, &r.cgram, r.h.commonChrs(p), objChr, r.h.rupeeTiles(r.layers.Frame), now) {
+		r.animated = true
+	}
 	sc := screensOf(screen)
 	if screen == scene {
 		sc = dark.apply(sc, screen.Effect)

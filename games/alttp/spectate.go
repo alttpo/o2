@@ -57,6 +57,11 @@ func (g *Game) SpectateHub() *spectate.Hub {
 		} else {
 			v.hub.SetCommonChrs(t)
 		}
+		if b, err := g.rupeeChrs(); err != nil {
+			g.log.Printf("alttp: spectate: no rupee chrs: %v\n", err)
+		} else {
+			v.hub.SetRupeeChrs(b)
+		}
 		if g.swordShield.ok {
 			v.hub.SetSpriteSheets(g.spriteSheetChrs)
 		}
@@ -132,6 +137,30 @@ func (g *Game) commonSpriteChrs() (t [3][]byte, err error) {
 		t[k] = b
 	}
 	return t, nil
+}
+
+// rupeeSheet is the sprite sheet LoadItemGFXIntoWRAM4BPPBuffer decompresses the rupees' 3 frames from: tiles 0-2
+// the top halves, 16-18 the bottom halves.
+const rupeeSheet = 0x60
+
+// rupeeChrs builds the rupees' chrs $0B and $1B as LoadItemGFXIntoWRAM4BPPBuffer leaves them at $7EB280 for
+// NMI_DoUpdates to cycle through, in the order spectate.SetRupeeChrs takes them.
+func (g *Game) rupeeChrs() ([]byte, error) {
+	if !g.swordShield.ok {
+		return nil, fmt.Errorf("sprite sheet routines not found in ROM")
+	}
+	sheet, err := g.spriteSheet(rupeeSheet)
+	if err != nil {
+		return nil, err
+	}
+	chrs := make([]byte, 0x40*32)
+	do3To4(chrs, sheet, true)
+	b := make([]byte, 0, spectate.RupeeChrsSize)
+	for f := 0; f < 3; f++ {
+		b = append(b, chrs[f*32:f*32+32]...)
+		b = append(b, chrs[(0x10+f)*32:(0x10+f)*32+32]...)
+	}
+	return b, nil
 }
 
 // spriteSheetChrs returns the 64 chrs of sprite sheet n as LoadSpriteGraphics loads them into OBJ name table 1, for

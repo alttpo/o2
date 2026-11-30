@@ -138,6 +138,8 @@ type Hub struct {
 	roster atomic.Pointer[Roster]
 	// common are the common sprite chr tables (CommonUnderworld...), set once:
 	common atomic.Pointer[[3][]byte]
+	// rupees are the rupees' chrs (RupeeChrsSize), set once:
+	rupees atomic.Pointer[[]byte]
 	// entrances tells the entrance the map drew a room with, set once:
 	entrances atomic.Pointer[func(room uint16) (uint8, bool)]
 	// sheets returns a sprite sheet's 64 chrs as name table 1 has them, set once (else the loader's emulator loads
@@ -165,6 +167,18 @@ func NewHub(rom []byte, onViews func(players []string)) *Hub {
 // SetCommonChrs sets the common sprite chr tables, CommonChrSize bytes each, by CommonUnderworld, CommonLightWorld
 // and CommonDarkWorld.
 func (h *Hub) SetCommonChrs(t [3][]byte) { h.common.Store(&t) }
+
+// SetRupeeChrs sets the 3 frames of the rupees' spinning chrs $0B and $1B, RupeeChrsSize bytes: the top and bottom
+// tiles of each frame in turn, 4bpp, as LoadItemGFXIntoWRAM4BPPBuffer leaves them at $7EB280.
+func (h *Hub) SetRupeeChrs(b []byte) { h.rupees.Store(&b) }
+
+// rupeeTiles returns the rupees' tiles at game frame n (RupeeTiles), or nil without SetRupeeChrs.
+func (h *Hub) rupeeTiles(n int) []byte {
+	if b := h.rupees.Load(); b != nil {
+		return RupeeTiles(*b, n)
+	}
+	return nil
+}
 
 // SetRoomEntrances sets where views find the entrance a room is loaded through: the one the underworld map drew it
 // with (underworldmap.Room.Entrance), whose graphics and palette the map shows the room in. f returns false for a

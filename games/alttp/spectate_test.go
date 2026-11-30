@@ -493,6 +493,25 @@ func TestSpectator_CommonChrsMatchGame(t *testing.T) {
 	}
 	compare("underworld", tables[spectate.CommonUnderworld])
 
+	// the rupees' chrs $0B and $1B are one of the frames built from the ROM:
+	rupees, err := g.rupeeChrs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	vram := emu.VRAM(0x4000+0x0B*16, 0x110)
+	var top, bottom []byte
+	for i := 0; i < 16; i++ {
+		top = binary.LittleEndian.AppendUint16(top, vram[i])
+		bottom = binary.LittleEndian.AppendUint16(bottom, vram[0x100+i])
+	}
+	found := false
+	for f := 0; f < 3; f++ {
+		found = found || bytes.Equal(rupees[f*64:f*64+32], top) && bytes.Equal(rupees[f*64+32:f*64+64], bottom)
+	}
+	if !found {
+		t.Errorf("the rupees' chrs in VRAM are none of the 3 frames built from the ROM")
+	}
+
 	// out of the house:
 	walk := func(button string, done func() bool) {
 		emu.Do("input 1 %s", button)

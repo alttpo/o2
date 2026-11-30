@@ -88,12 +88,22 @@ func (sp *spritePlane) drawPlayer(p *PlayerSnapshot, cx, cy int, cgram *[0x100]u
 }
 
 // drawOAM draws a player's whole OAM table into sp, back to front, as their screen at camera (cx, cy) shows it: chrs
-// $00-$3F as drawPlayer does, $40-$FF from the common chr table, and name table 1 from the room's or area's own
-// sprite sheets (objChr, Scene.ObjChr).
-func (sp *spritePlane) drawOAM(p *PlayerSnapshot, cx, cy int, cgram *[0x100]uint16, common, objChr []byte) {
+// $00-$3F as drawPlayer does, the rupees' chrs $0B and $1B (unless bound) from rupee (their tiles of the frame shown,
+// RupeeTiles), $40-$FF from the common chr table, and name table 1 from the room's or area's own sprite sheets
+// (objChr, Scene.ObjChr). It reports whether it drew a rupee, which animates.
+func (sp *spritePlane) drawOAM(p *PlayerSnapshot, cx, cy int, cgram *[0x100]uint16, common, objChr, rupee []byte) (rupees bool) {
 	pal := p.palettes(cgram)
 	sp.drawList(p.OAM, int(p.OAMXOffs)-cx, int(p.OAMYOffs)-cy, &pal, func(c uint16) []byte {
 		switch {
+		case (c == rupeeTop || c == rupeeBottom) && !p.Chrs[c].OK:
+			if len(rupee) < 64 {
+				return nil
+			}
+			rupees = true
+			if c == rupeeTop {
+				return rupee[:32]
+			}
+			return rupee[32:64]
 		case c < 0x100:
 			return p.chrTile(c, common)
 		case int(c)*32+32 <= len(objChr):
@@ -101,6 +111,43 @@ func (sp *spritePlane) drawOAM(p *PlayerSnapshot, cx, cy int, cgram *[0x100]uint
 		}
 		return nil
 	})
+	return
+}
+
+// The rupees' chrs, which NMI_DoUpdates uploads every frame from the 3 frames of their spin that
+// LoadItemGFXIntoWRAM4BPPBuffer decompresses to $7EB280 (top halves, then bottom halves at $7EB2E0):
+const (
+	rupeeTop    = 0x0B
+	rupeeBottom = 0x1B
+	// RupeeChrsSize is the size of the rupees' chrs (SetRupeeChrs): for each of the 3 frames, the top tile, then the
+	// bottom tile, 4bpp.
+	RupeeChrsSize = 3 * 2 * 32
+)
+
+// rupeeSpin is how long each of the rupees' frames shows, in turn, as the game's frame counter ($7EC013) and its
+// step ($7EC015) cycle them (kLinkDmaCtrs0 and kLinkDmaSources9):
+var rupeeSpin = [6]struct{ frames, frame int }{{14, 0}, {4, 1}, {6, 2}, {16, 0}, {6, 1}, {8, 2}}
+
+// RupeeTiles returns the rupees' top and bottom tiles (64 bytes) of chrs, RupeeChrsSize bytes, at game frame n.
+func RupeeTiles(chrs []byte, n int) []byte {
+	if len(chrs) < RupeeChrsSize {
+		return nil
+	}
+	period := 0
+	for _, s := range rupeeSpin {
+		period += s.frames
+	}
+	n %= period
+	if n < 0 {
+		n += period
+	}
+	for _, s := range rupeeSpin {
+		if n < s.frames {
+			return chrs[s.frame*64 : s.frame*64+64]
+		}
+		n -= s.frames
+	}
+	return nil
 }
 
 // palettes returns the sprite palettes of a player: those they sent, the others from cgram.
@@ -242,7 +289,7 @@ func (sp *spritePlane) drawTile(x, y int, t []byte, pal *[16]uint16, hflip, vfli
 // draw, and in the same place, or in a screen transition (they send their sprites to both places then).
 func (sp *spritePlane) drawPlayers(r *Roster, p *PlayerSnapshot, cx, cy int, cgram *[0x100]uint16, common []byte, now time.Time) {
 	clear(sp[:])
-	sp.drawPlayersOver(r, p, cx, cy, cgram, common, nil, now)
+	sp.drawPlayersOver(r, p, cx, cy, cgram, common, nil, nil, now)
 }
 
 // drawObjects draws a room's objects (underworldmap.ObjectSprite: crystal switches, statues, NPCs) into sp, back to
@@ -291,11 +338,12 @@ func (sp *spritePlane) drawObjects(s *underworldmap.Scene, cx, cy int, cgram *[0
 }
 
 // drawPlayersOver is drawPlayers over what sp has. While p's whole OAM table is fresh, it is drawn instead of p's
-// sprites (objChr is the room's or area's OBJ chrs it shows): everything p's screen shows, enemies and all.
-func (sp *spritePlane) drawPlayersOver(r *Roster, p *PlayerSnapshot, cx, cy int, cgram *[0x100]uint16, common, objChr []byte, now time.Time) {
+// sprites (objChr is the room's or area's OBJ chrs it shows, rupee the rupees' tiles it shows, RupeeTiles):
+// everything p's screen shows, enemies and all. It reports whether it drew a rupee.
+func (sp *spritePlane) drawPlayersOver(r *Roster, p *PlayerSnapshot, cx, cy int, cgram *[0x100]uint16, common, objChr, rupee []byte, now time.Time) (rupees bool) {
 	draw := func(o *PlayerSnapshot) {
 		if o == p && o.InGame && o.OAMFresh(now) {
-			sp.drawOAM(o, cx, cy, cgram, common, objChr)
+			rupees = sp.drawOAM(o, cx, cy, cgram, common, objChr, rupee)
 			return
 		}
 		if !o.InGame || isBadTimeToDraw(o.Module, o.SubModule) || now.Sub(o.SpritesAt) >= remoteSpritesStale {
@@ -313,4 +361,5 @@ func (sp *spritePlane) drawPlayersOver(r *Roster, p *PlayerSnapshot, cx, cy int,
 		}
 	}
 	draw(p)
+	return
 }

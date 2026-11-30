@@ -293,3 +293,23 @@ func TestDrawStaticChrs(t *testing.T) {
 		}
 	}
 }
+
+// The rupees spin through their 3 frames for 14, 4, 6, 16, 6 and 8 frames, as the game cycles them.
+func TestRupeeTiles(t *testing.T) {
+	chrs := make([]byte, RupeeChrsSize)
+	for f := 0; f < 3; f++ {
+		chrs[f*64] = byte(f)
+	}
+	want := []int{}
+	for _, s := range []struct{ n, f int }{{14, 0}, {4, 1}, {6, 2}, {16, 0}, {6, 1}, {8, 2}} {
+		for i := 0; i < s.n; i++ {
+			want = append(want, s.f)
+		}
+	}
+	for n := -54; n < 108; n++ {
+		w := want[(n+54)%54]
+		if got := RupeeTiles(chrs, n); len(got) != 64 || int(got[0]) != w {
+			t.Fatalf("frame %d: got %v, want frame %d", n, got[:1], w)
+		}
+	}
+}
