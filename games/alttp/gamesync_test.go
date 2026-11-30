@@ -21,6 +21,8 @@ type testClient struct {
 
 	password  string
 	spectator bool
+	// down makes the client report it isn't connected to the server:
+	down bool
 }
 
 func (t *testClient) Password() string { return t.password }
@@ -31,7 +33,7 @@ func (t *testClient) Group() []byte {
 }
 
 func (t *testClient) IsConnected() bool {
-	return true
+	return !t.down
 }
 
 func (t *testClient) Write() chan<- []byte {

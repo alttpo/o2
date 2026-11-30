@@ -211,6 +211,10 @@ func (g *Game) spectatePublish(now time.Time) {
 		return
 	}
 	r := &spectate.Roster{Sectors: g.net.sectors, MultiSector: g.net.multiSector}
+	if !g.net.spectator && g.local.Index() < 0 {
+		// not in a group, so in no sectors: the views show the local player alone
+		r.Sectors, r.MultiSector = nil, false
+	}
 	var watched []*Player
 	for _, name := range g.spectatedPlayerNames() {
 		if p := g.spectatedPlayer(name); p != nil {
@@ -390,6 +394,8 @@ func (g *Game) spectateSelfPlayer() *Player {
 		p = &Player{shadow: true, PlayerColor: 0x12ef}
 		p.SRAM.data = new([0x500]byte)
 		p.SRAM.fresh = new([0x500]bool)
+		p.Pots.data = new([potTablesSize]byte)
+		p.Pots.fresh = new([potTablesSize]bool)
 		g.spectateSelf, g.spectateSelfSnap = p, nil
 		// what is sent only when it changes or now and then, given to it (not sent; see spectateSelfCatchUp):
 		g.sendState.catchUp = true
@@ -482,10 +488,16 @@ func (g *Game) spectateSelfCatchUp() {
 	g.spectateSelfSent(nil, m.Bytes())
 }
 
-// spectatesSelf reports whether a view shows the local player.
+// spectatesSelf reports whether a view shows the local player, connected to the server or not.
 func (g *Game) spectatesSelf() bool {
 	name := g.local.Name()
-	return !g.net.spectator && g.local.Index() >= 0 && name != "" && slices.Contains(g.spectatedPlayerNames(), name)
+	return g.canSpectateSelf() && slices.Contains(g.spectatedPlayerNames(), name)
+}
+
+// canSpectateSelf reports whether a view can show the local player: a player (not a spectator) with a name, whether
+// or not it is in a group.
+func (g *Game) canSpectateSelf() bool {
+	return !g.net.spectator && !g.spectating() && g.local.Name() != ""
 }
 
 // spectateSelfFlush publishes the players to the views if spectateSelf changed. Called after a frame's packets went
@@ -520,7 +532,7 @@ func (g *Game) spectatedPlayerNames() []string {
 // spectatedPlayer returns the player of the group named name, or nil; for the local player, spectateSelf. Views are
 // bound by name, so a player that rejoins under another index is found again.
 func (g *Game) spectatedPlayer(name string) *Player {
-	if !g.net.spectator && g.local.Index() >= 0 && name != "" && name == g.local.Name() {
+	if g.canSpectateSelf() && name == g.local.Name() {
 		return g.spectateSelfPlayer()
 	}
 	for i := range g.players {
@@ -595,6 +607,8 @@ func (g *Game) detachLocal() {
 	g.players[idx] = Player{IndexF: -1, PlayerColor: 0x12ef}
 	g.players[idx].SRAM.data = new([0x500]byte)
 	g.players[idx].SRAM.fresh = new([0x500]bool)
+	g.players[idx].Pots.data = new([potTablesSize]byte)
+	g.players[idx].Pots.fresh = new([potTablesSize]bool)
 	g.local = local
 	g.activePlayersClean = false
 	g.shouldUpdatePlayersList = true

@@ -573,10 +573,14 @@ func (g *Game) makeSectorMessageTo(locations ...uint32) (m *gameSectorMessage) {
 
 func (g *Game) send(m gameMessage) {
 	c := g.client
-	if c == nil {
-		return
-	}
-	if !c.IsConnected() {
+	if c == nil || !c.IsConnected() || g.local.Index() < 0 && !g.spectating() {
+		// not in a group, so nothing goes out; a view of the local player sees it as if it had:
+		switch m := m.(type) {
+		case *gameBroadcastMessage:
+			g.spectateSelfSent(nil, m.Bytes())
+		case *gameSectorMessage:
+			g.spectateSelfSent(m.targetSectors(), m.Bytes())
+		}
 		return
 	}
 	if g.spectating() {

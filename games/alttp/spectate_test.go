@@ -616,3 +616,74 @@ func TestSpectator_PlayerWatches(t *testing.T) {
 		t.Fatalf("g1 after closing its views in sectors %x", s)
 	}
 }
+
+// A player's view of itself works without the server: out of a group (here not connected), o2 decodes what it would
+// send into its own view, its OAM table included, and sends nothing. The Spectate page gets the player as game/self.
+func TestSpectator_SelfOffline(t *testing.T) {
+	h := newSpectatorScenario(t, false)
+	h.inRoom(0, rmRoom)
+	gs := h.gs[0]
+	gs.e.WRAM[0xF340] = 1
+	g := gs.g
+	// joined, then the server is lost, as the game loop handles it (the sectors it was in stay behind):
+	h.frames(10)
+	if g.local.Index() < 0 || len(g.net.sectors) == 0 {
+		t.Fatalf("g1 didn't join: index %d, sectors %x", g.local.Index(), g.net.sectors)
+	}
+	gs.c.down = true
+	g.netDisconnected()
+	for i := range g.players {
+		g.DecTTL(&g.players[i], 255)
+		g.players[i].IndexF = -1
+	}
+	sent := 0
+	h.s.onRequest = func(from int, pkt []byte) {
+		if from == 0 {
+			sent++
+		}
+	}
+	if vm := g.selfViewModel(); vm == nil || vm.Name != "g1" || !vm.Local || vm.Index != -1 {
+		t.Fatalf("game/self: %+v", vm)
+	}
+	v, err := g.SpectateHub().Open(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v.SetPlayer("g1")
+	h.frames(40)
+	p := g.SpectateHub().Roster().Player("g1")
+	if p == nil {
+		t.Fatalf("g1 isn't published to its own view")
+	}
+	if p.Location != 0x010000|uint32(rmRoom) || p.SRAM[0x340] != 1 || p.Updated.IsZero() || !p.InGame {
+		t.Errorf("g1 by itself at $%06x, sram[$340] %d, updated %v, in game %v", p.Location, p.SRAM[0x340], p.Updated, p.InGame)
+	}
+	if gs.e.SRAM[gatesAddr&0x7FFF]&gateFullOAM == 0 {
+		t.Errorf("the full OAM gate is off")
+	}
+	if sent != 0 {
+		t.Errorf("g1 sent %d packets while not connected", sent)
+	}
+	v.Close()
+}
+
+// The local player's view decodes the pot shuffle tables its SRAM messages carry (it once had nowhere to keep them).
+func TestSpectator_SelfPotTables(t *testing.T) {
+	gs, err := createTestGameSyncPrep("VT test", nil, "g1", io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := gs.g
+	p := g.spectateSelfPlayer()
+	var b bytes.Buffer
+	b.WriteByte(0)
+	_ = binary.Write(&b, binary.LittleEndian, potTablesSRAMOffs)
+	_ = binary.Write(&b, binary.LittleEndian, uint16(2))
+	b.Write([]byte{0x12, 0x34})
+	if err := g.DeserializeSRAM(p, &b); err != nil {
+		t.Fatal(err)
+	}
+	if p.Pots.data[0] != 0x12 || p.Pots.data[1] != 0x34 {
+		t.Errorf("pot tables %x", p.Pots.data[:2])
+	}
+}

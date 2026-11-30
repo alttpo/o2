@@ -320,6 +320,8 @@ func (g *Game) updatePlayersList() {
 
 	// send the players list:
 	g.viewModels.NotifyView("game/players", playerViewModels)
+	// the local player out of a group, which the players list leaves out, for the Spectate views:
+	g.viewModels.NotifyView("game/self", g.selfViewModel())
 	warning := ""
 	if costsDiffer {
 		warning = "players run with different patched ROMs or gates, so their frames don't cost the same"
@@ -647,4 +649,22 @@ func (c *spectateCmd) Execute(args interfaces.CommandArgs) error {
 	}
 	*h = c.g.SpectateHub()
 	return nil
+}
+
+// selfViewModel returns the local player for the Spectate views while it isn't in a group (the players list has it
+// once it is), or nil.
+func (g *Game) selfViewModel() *PlayerViewModel {
+	p := g.local
+	if p.Index() >= 0 || !g.canSpectateSelf() {
+		return nil
+	}
+	vm := &PlayerViewModel{Index: -1, Local: true, Team: int(p.Team), Name: p.Name(), Color: p.PlayerColor,
+		Location: int(p.Location), Overworld: "N/A", Underworld: "N/A", DungeonName: "N/A"}
+	if n, ok := overworldNames[p.OverworldArea]; ok {
+		vm.Overworld = n
+	}
+	if n, ok := underworldNames[p.DungeonRoom]; ok {
+		vm.Underworld = n
+	}
+	return vm
 }

@@ -213,7 +213,7 @@ function SpectateView({session, view, p, aspect, expanded, hidden, onCamera, onE
                 style={`display: ${hidden ? "none" : "flex"}; flex-direction: column; min-width: 0; ` +
                     `border: 2px solid ${viewColors[view.id]}; padding: 0.25em`}>
         <div style="display: flex; gap: 0.25em; align-items: center">
-            <span class="mono" title="Player index">{p ? ("00" + p.index.toString(16).toUpperCase()).slice(-3) : ""}</span>
+            <span class="mono" title="Player index">{p && p.index >= 0 ? ("00" + p.index.toString(16).toUpperCase()).slice(-3) : ""}</span>
             <span style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap"
                   title={p?.local ? "You, drawn from what o2 sends the others" : "The player this view shows"}>
                 {view.player}{p?.local ? " (you)" : ""}</span>
@@ -239,11 +239,17 @@ function SpectateView({session, view, p, aspect, expanded, hidden, onCamera, onE
 }
 
 // the group's players a view can show, in index order: the server hides spectators. A player's own view is drawn
-// from what it sends, as the others' views draw it:
+// from what it sends, as the others' views draw it; out of a group (not connected, or not joined yet), the player is
+// "game/self" and shows alone:
 function watchable(vm: ViewModel): any[] {
-    return ((vm["game/players"] || []) as any[])
+    const players = ((vm["game/players"] || []) as any[])
         .filter((p: any) => p.index >= 0 && !p.incompatible && p.name)
         .sort((a: any, b: any) => a.index - b.index);
+    const self = vm["game/self"] as any;
+    if (self?.name && !players.some((p: any) => p.local)) {
+        players.unshift(self);
+    }
+    return players;
 }
 
 export function SpectatePage({vm, session, onViews}: {

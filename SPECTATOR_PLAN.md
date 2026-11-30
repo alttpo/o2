@@ -706,6 +706,11 @@ in parallel and a slow one never holds up the others.
   - Watching oneself costs no bandwidth: a view opening on the local player used to send everything again to the
     group (`sendState.catchUp` forced the newPeer refreshes). `spectateSelfCatchUp` now serializes the location,
     save data, room state, map16 log and the sprite palettes already sent straight into `spectateSelf`.
+  - Watching oneself works out of a group too (not connected, or not joined yet): `sendPackets` still builds the
+    frame's messages while a view shows the local player, and `send` decodes them into `spectateSelf` instead of
+    sending them; the views' roster has no sectors then, and the page lists the player from `game/self` (the players
+    list leaves it out without an index). `TestSpectator_SelfOffline`. `spectateSelf` keeps the pot shuffle tables
+    the SRAM message carries (`TestSpectator_SelfPotTables`; it had none, and every SRAM message with them failed).
 - [x] 19. The whole OAM table, paid for only while someone watches (`games/alttp/fulloam.go`, o2-server's
   `p5watch.go`):
   - Protocol: set-watching (`0x0D`: `seq u8, n u8, n × index u16`, at most 8, acked by watch-ack `0x8C`), which

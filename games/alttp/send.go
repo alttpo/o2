@@ -111,12 +111,15 @@ func (g *Game) trackPeers() {
 }
 
 func (g *Game) sendPackets() {
-	// don't send out any network updates until we're connected, nor ever when spectating:
-	if g.local.Index() < 0 || g.spectating() {
+	// don't send out any network updates until we're connected, nor ever when spectating; out of a group, a view of
+	// the local player still gets what would be sent (see send):
+	if g.spectating() || g.local.Index() < 0 && !g.spectatesSelf() {
 		return
 	}
-	// keep the join and the sector up to date (leave-sector while resetting):
-	g.tickNet(time.Now())
+	if g.local.Index() >= 0 {
+		// keep the join and the sector up to date (leave-sector while resetting):
+		g.tickNet(time.Now())
+	}
 	// don't send any state while the reset state machine is active:
 	if g.IsResetting() {
 		return
@@ -140,6 +143,10 @@ func (g *Game) sendPackets() {
 	defer g.flushBatch()
 	g.sendSfx()
 	g.trackPeers()
+	if g.spectatesSelf() {
+		// made here as well as by the views' sector upkeep (tickNet), which doesn't run out of a group:
+		g.spectateSelfPlayer()
+	}
 	if st.catchUp {
 		st.catchUp = false
 		g.spectateSelfCatchUp()
