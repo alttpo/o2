@@ -157,7 +157,7 @@ func benchRenderer(t testing.TB, h *Hub, r *Roster, name string) *renderer {
 	rd := newRenderer(h)
 	buf := make([]byte, FrameSize)
 	deadline := time.Now().Add(20 * time.Second)
-	for rd.render(buf, r, name, CameraGame, time.Now()) == StatusLoading {
+	for rd.render(buf, r, name, time.Now()) == StatusLoading {
 		if time.Now().After(deadline) {
 			t.Fatalf("%s never loaded", name)
 		}
@@ -202,7 +202,7 @@ func BenchmarkFrame(b *testing.B) {
 				// scroll a pixel a frame, as a walking player's screen does:
 				p.XOffs++
 				// the sprites stay fresh:
-				rd.render(buf, r, name, CameraGame, p.SpritesAt)
+				rd.render(buf, r, name, p.SpritesAt)
 			}
 		})
 	}
@@ -256,7 +256,7 @@ func eightViews(t *testing.T, h *Hub) (p50, p99 time.Duration) {
 			for f := 0; f < frames; f++ {
 				p.XOffs += int16(v + 1)
 				start := time.Now()
-				rd.render(buf, r, p.Name, CameraGame, p.SpritesAt)
+				rd.render(buf, r, p.Name, p.SpritesAt)
 				rd.changed(buf)
 				mine = append(mine, time.Since(start))
 			}

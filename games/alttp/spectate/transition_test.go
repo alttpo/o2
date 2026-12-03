@@ -60,7 +60,7 @@ func TestViewScrollingBetweenRooms(t *testing.T) {
 		buf := make([]byte, FrameSize)
 		deadline := time.Now().Add(20 * time.Second)
 		for {
-			if s := rd.render(buf, r, "p", CameraGame, now); s != StatusOK {
+			if s := rd.render(buf, r, "p", now); s != StatusOK {
 				t.Fatalf("status %d", s)
 			}
 			if _, ready, _ := rd.scene(p, 0x010002); ready {
@@ -71,7 +71,7 @@ func TestViewScrollingBetweenRooms(t *testing.T) {
 			}
 			time.Sleep(time.Millisecond)
 		}
-		rd.render(buf, r, "p", CameraGame, now)
+		rd.render(buf, r, "p", now)
 		return copyLayers(rd.layers)
 	}
 

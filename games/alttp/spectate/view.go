@@ -35,39 +35,50 @@ const (
 	StatusError
 	// StatusTooManyPlaces: the other views' players are in as many rooms and areas as the server takes:
 	StatusTooManyPlaces
+	// StatusTitleCard: the player is in a module views don't draw (the intro, the attract mode, the credits; see
+	// titleCardModule), which the page names over a black picture by the frame's module:
+	StatusTitleCard
 )
+
+// titleCardModule reports whether views show module m as a title card rather than drawing it: the title screen and
+// intro ($00), loading the game ($05), the attract mode ($14), the Triforce room ($19) and the credits ($1A).
+func titleCardModule(m uint8) bool {
+	switch m {
+	case 0x00, 0x05, 0x14, 0x19, 0x1A:
+		return true
+	}
+	return false
+}
+
+// fillBlack fills pix (RGBA) with opaque black.
+func fillBlack(pix []byte) {
+	for i := 0; i < len(pix); i += 4 {
+		pix[i], pix[i+1], pix[i+2], pix[i+3] = 0, 0, 0, 0xFF
+	}
+}
 
 // StatusStale is or'ed into a status when the player's state hasn't changed for staleAfter.
 const StatusStale = 0x80
 
 // Players send their location only when it changes, and in full every 60 frames (o2's locationKeyRefresh, alttpo's
 // location_key_refresh), so a player standing still (as through the iris opening on a room) is heard from once a
-// second; stale is having missed about two of those. (At 500 ms, standing still switched the view to the centered
-// camera until the next message, moving the screen and Link with it.)
+// second; stale is having missed about two of those. A stale view still shows the player's screen as last heard of.
 const staleAfter = 2 * time.Second
 
-// Camera modes:
-const (
-	// CameraGame is the player's own camera, their BG2 scroll:
-	CameraGame = "game"
-	// CameraCentered centers on Link within the room's or area's bounds:
-	CameraCentered = "centered"
-)
-
-// View is one view of the spectator's: the player it shows and how.
+// View is one view of the spectator's: the player it shows, always under the player's own camera (their BG2 scroll),
+// as their screen shows it.
 type View struct {
 	h  *Hub
 	id int
 
-	mu     sync.Mutex
-	name   string
-	camera string
+	mu   sync.Mutex
+	name string
 
 	wakeCh chan struct{}
 }
 
 func newView(h *Hub, id int) *View {
-	return &View{h: h, id: id, camera: CameraGame, wakeCh: make(chan struct{}, 1)}
+	return &View{h: h, id: id, wakeCh: make(chan struct{}, 1)}
 }
 
 func (v *View) ID() int { return v.id }
@@ -85,11 +96,6 @@ func (v *View) player() string {
 	return v.name
 }
 
-func (v *View) state() (name, camera string) {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	return v.name, v.camera
-}
 
 // SetPlayer points the view at the player named name.
 func (v *View) SetPlayer(name string) {
@@ -103,31 +109,17 @@ func (v *View) SetPlayer(name string) {
 	v.wake()
 }
 
-// SetCamera sets the camera mode, CameraGame or CameraCentered.
-func (v *View) SetCamera(mode string) {
-	if mode != CameraGame && mode != CameraCentered {
-		return
-	}
-	v.mu.Lock()
-	v.camera = mode
-	v.mu.Unlock()
-	v.wake()
-}
-
-// Control applies a control message from the browser: `{"player": name}` and/or `{"camera": mode}`.
+// Control applies a control message from the browser: `{"player": name}`. Other fields (an older page's "camera")
+// are ignored.
 func (v *View) Control(msg []byte) error {
 	var c struct {
 		Player *string `json:"player"`
-		Camera *string `json:"camera"`
 	}
 	if err := json.Unmarshal(msg, &c); err != nil {
 		return err
 	}
 	if c.Player != nil {
 		v.SetPlayer(*c.Player)
-	}
-	if c.Camera != nil {
-		v.SetCamera(*c.Camera)
 	}
 	return nil
 }
@@ -204,10 +196,9 @@ func (v *View) Run(ctx context.Context, send func(frame []byte) error) error {
 			// all three buffers are in flight; try again next tick:
 			continue
 		}
-		name, camera := v.state()
-		status := r.render(buf, v.h.roster.Load(), name, camera, time.Now())
+		status := r.render(buf, v.h.roster.Load(), v.player(), time.Now())
 		// waiting for something that changes by itself (a load, staleness, the animated tiles), so keep rendering:
-		dirty = status != StatusOK || r.animated || r.fading
+		dirty = status != StatusOK && status != StatusTitleCard || r.animated || r.fading
 		if !r.changed(buf) {
 			free <- buf
 			continue
@@ -272,12 +263,12 @@ func newRenderer(h *Hub) *renderer {
 }
 
 // render renders the view of the player named name into buf, and returns the frame's status.
-func (r *renderer) render(buf []byte, roster *Roster, name, camera string, now time.Time) (status uint8) {
+func (r *renderer) render(buf []byte, roster *Roster, name string, now time.Time) (status uint8) {
 	var n uint16
 	var module uint8
 	pix := buf[FrameHeaderSize:]
-	status = r.draw(pix, roster, name, camera, now, &n, &module)
-	if status&^StatusStale != StatusOK {
+	status = r.draw(pix, roster, name, now, &n, &module)
+	if st := status &^ StatusStale; st != StatusOK && st != StatusTitleCard {
 		// keep the last picture:
 		copy(pix, r.last[FrameHeaderSize:])
 	}
@@ -299,7 +290,7 @@ func (r *renderer) changed(buf []byte) bool {
 	return true
 }
 
-func (r *renderer) draw(pix []byte, roster *Roster, name, camera string, now time.Time, n *uint16, module *uint8) uint8 {
+func (r *renderer) draw(pix []byte, roster *Roster, name string, now time.Time, n *uint16, module *uint8) uint8 {
 	p := roster.Player(name)
 	if p == nil {
 		return StatusNoPlayer
@@ -309,6 +300,11 @@ func (r *renderer) draw(pix []byte, roster *Roster, name, camera string, now tim
 		*n = p.Room()
 	} else {
 		*n = uint16(p.Area())
+	}
+	if titleCardModule(p.Module) {
+		fillBlack(pix)
+		r.animated, r.fading = false, false
+		return StatusTitleCard
 	}
 	if !p.InGame {
 		return StatusNotInGame
@@ -325,9 +321,7 @@ func (r *renderer) draw(pix []byte, roster *Roster, name, camera string, now tim
 	p, fk, brightness := r.fade.update(p, now)
 	r.fading = fk == fadeOut || fk == fadeIn
 	if fk == fadeBlack {
-		for i := 0; i < len(pix); i += 4 {
-			pix[i], pix[i+1], pix[i+2], pix[i+3] = 0, 0, 0, 0xFF
-		}
+		fillBlack(pix)
 		r.animated = false
 		return StatusOK
 	}
@@ -342,11 +336,8 @@ func (r *renderer) draw(pix []byte, roster *Roster, name, camera string, now tim
 		}
 		return StatusError
 	}
-	// the player's own camera, unless the view centers on Link or the player's offsets are stale:
+	// the player's own camera:
 	x, y := int(p.XOffs), int(p.YOffs)
-	if camera == CameraCentered || now.Sub(p.Updated) >= staleAfter {
-		x, y = scene.CenteredCamera(int(p.X), int(p.Y))
-	}
 	r.drawOverlay(scene, roster, p)
 	r.layers.Frame = r.frameAt(now)
 	r.layers.Crystal = 0

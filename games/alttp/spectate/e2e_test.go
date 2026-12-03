@@ -273,7 +273,7 @@ func compareRendered(t *testing.T, rd *renderer, p *PlayerSnapshot, emu *image.N
 	buf := make([]byte, FrameSize)
 	// the player's own camera: the snapshot must not look stale, or the view centers on Link:
 	p.Updated = time.Now()
-	if s := rd.render(buf, r, p.Name, CameraGame, p.Updated); s != StatusOK {
+	if s := rd.render(buf, r, p.Name, p.Updated); s != StatusOK {
 		t.Fatalf("%s: status %d", name, s)
 	}
 	// the scenes it asked for besides its own (the place a scrolling screen shows next), loaded:
@@ -282,9 +282,9 @@ func compareRendered(t *testing.T, rd *renderer, p *PlayerSnapshot, emu *image.N
 			t.Fatalf("%s: the loader never finished", name)
 		}
 		time.Sleep(time.Millisecond)
-		rd.render(buf, r, p.Name, CameraGame, p.Updated)
+		rd.render(buf, r, p.Name, p.Updated)
 	}
-	if s := rd.render(buf, r, p.Name, CameraGame, p.Updated); s != StatusOK {
+	if s := rd.render(buf, r, p.Name, p.Updated); s != StatusOK {
 		t.Fatalf("%s: status %d", name, s)
 	}
 	pix := buf[FrameHeaderSize:]

@@ -73,7 +73,7 @@ func TestSpectateSocket(t *testing.T) {
 	if _, _, _, err := ws.Dial(ctx, url); err == nil {
 		t.Errorf("view 3 opened twice")
 	}
-	if err = wsutil.WriteClientText(conn, []byte(`{"player":"p","camera":"game"}`)); err != nil {
+	if err = wsutil.WriteClientText(conn, []byte(`{"player":"p"}`)); err != nil {
 		t.Fatal(err)
 	}
 	for {

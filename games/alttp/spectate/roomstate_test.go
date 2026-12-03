@@ -35,11 +35,14 @@ func TestViewCrystalSwitchesAndObjects(t *testing.T) {
 	now := time.Now()
 	p := &PlayerSnapshot{Name: "hera", InGame: true, Module: 0x07, Location: 0x010000 | room, Updated: now,
 		SRAM: make([]byte, 0x500), X: uint16(o.X - 8), Y: uint16(o.Y - 12), CrystalValid: true}
+	// the screen centered on Link, as the game's camera would have it:
+	cx, cy := s.CenteredCamera(int(p.X), int(p.Y))
+	p.XOffs, p.YOffs = int16(cx), int16(cy)
 	ro := &Roster{Players: []*PlayerSnapshot{p}, Sectors: []uint32{p.Sector()}, MultiSector: true}
 	rd := benchRenderer(t, h, ro, p.Name)
 	frame := func() []byte {
 		buf := make([]byte, FrameSize)
-		if st := rd.render(buf, ro, p.Name, CameraCentered, now); st != StatusOK {
+		if st := rd.render(buf, ro, p.Name, now); st != StatusOK {
 			t.Fatalf("status %d", st)
 		}
 		return buf[FrameHeaderSize:]
@@ -61,11 +64,11 @@ func TestViewCrystalSwitchesAndObjects(t *testing.T) {
 	}
 
 	// BG1 ($7E4000) scrolled apart from BG2:
-	p.BGOffsValid, p.BG1XOffs, p.BG1YOffs = true, 0x10, 0x00
+	p.BGOffsValid, p.BG1XOffs, p.BG1YOffs = true, p.XOffs+0x10, p.YOffs
 	if bytes.Equal(frame(), state0) {
 		t.Errorf("BG1's scroll changes nothing")
 	}
-	p.BG1XOffs = 0
+	p.BG1XOffs = p.XOffs
 	if !bytes.Equal(frame(), state0) {
 		t.Errorf("BG1 at BG2's scroll isn't drawn as without BG1's scroll")
 	}
@@ -102,11 +105,13 @@ func TestViewShutters(t *testing.T) {
 	now := time.Now()
 	p := &PlayerSnapshot{Name: "castle", InGame: true, Module: 0x07, Location: 0x010000 | room, Updated: now,
 		SRAM: make([]byte, 0x500), X: uint16(x), Y: uint16(y)}
+	cx, cy := s.CenteredCamera(int(p.X), int(p.Y))
+	p.XOffs, p.YOffs = int16(cx), int16(cy)
 	ro := &Roster{Players: []*PlayerSnapshot{p}, Sectors: []uint32{p.Sector()}, MultiSector: true}
 	rd := benchRenderer(t, h, ro, p.Name)
 	frame := func() []byte {
 		buf := make([]byte, FrameSize)
-		if st := rd.render(buf, ro, p.Name, CameraCentered, now); st != StatusOK {
+		if st := rd.render(buf, ro, p.Name, now); st != StatusOK {
 			t.Fatalf("status %d", st)
 		}
 		return buf[FrameHeaderSize:]

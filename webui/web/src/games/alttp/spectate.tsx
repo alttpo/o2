@@ -4,7 +4,8 @@ import {ViewModel} from "../../viewmodel";
 import {sessionViewModel} from "../../connection";
 
 // The Spectate views (see games/alttp/spectate): a 4x2 grid of the group's players in index order, left to right and
-// top to bottom, starting from the player the offset picks. Each view is a tile with its camera and canvas. A view's
+// top to bottom, starting from the player the offset picks. Each view is a tile with its canvas, showing the player's
+// screen as they see it. A view's
 // frames come over a websocket of its own, /ws/spectate/{id}?p=<player>, which a Web Worker reads and draws into the canvas
 // (transferControlToOffscreen), so that 8 views at 60 frames a second never run on the page's main thread. The views
 // are one section of the page, below the selected player's tab, served by one local player's game (SpectateSection):
@@ -14,9 +15,8 @@ import {sessionViewModel} from "../../connection";
 // the views, as the server can put a client in 8 sectors:
 const maxViews = 8;
 const gridCols = 4;
-// localStorage keys of the first player shown, of each view's camera, and of the views' aspect ratio:
+// localStorage keys of the first player shown and of the views' aspect ratio:
 const offsetKey = "o2.spectate.offset";
-const camerasKey = "o2.spectate.cameras";
 const aspectKey = "o2.spectate.aspect";
 
 // The views' aspect ratio: "8:7" shows the SNES's 256x224 pixels square, as emulators do by default; "4:3" stretches
@@ -33,7 +33,7 @@ const aspectCSS: Record<Aspect, string> = {"8:7": "256 / 224", "4:3": "4 / 3"};
 
 // frame statuses, the same as spectate's view.go:
 const statusOK = 0, statusLoading = 1, statusNotInGame = 2, statusNoPlayer = 3, statusNeedsMultiSector = 4,
-    statusError = 5, statusTooManyPlaces = 6, statusStale = 0x80;
+    statusError = 5, statusTooManyPlaces = 6, statusTitleCard = 7, statusStale = 0x80;
 
 // each view's colour, by its id, for its tile and its player's dot on the map:
 export const viewColors = ["", "#e6194b", "#3cb44b", "#ffe119", "#4363d8", "#f58231", "#911eb4", "#46f0f0", "#f032e6"];
@@ -41,31 +41,15 @@ export const viewColors = ["", "#e6194b", "#3cb44b", "#ffe119", "#4363d8", "#f58
 export type ViewState = {
     id: number;
     player: string;
-    camera: "game" | "centered";
 };
-
-type Camera = "game" | "centered";
 
 function loadOffset(): number {
     const n = parseInt(localStorage.getItem(offsetKey) || "0", 10);
     return isFinite(n) && n >= 0 ? n : 0;
 }
 
-function loadCameras(): Camera[] {
-    let v: any[] = [];
-    try {
-        v = JSON.parse(localStorage.getItem(camerasKey) || "[]");
-    } catch (e) {
-    }
-    const out: Camera[] = [];
-    for (let i = 0; i < maxViews; i++) {
-        out.push(Array.isArray(v) && v[i] === "centered" ? "centered" : "game");
-    }
-    return out;
-}
-
 // the worker's source: it connects to the view's socket (reconnecting with backoff, and sending the view's player
-// and camera again), draws every frame into the canvas, and tells the page the frame's status when it changes.
+// again), draws every frame into the canvas, and tells the page the frame's status when it changes.
 const workerSource = `
 let ctx = null, img = null, ws = null, url = null, ctl = {}, backoff = 250, closed = false;
 let last = {status: -1, n: -1, module: -1, connected: false};
@@ -133,17 +117,13 @@ type SpectateViewProps = {
     aspect: Aspect;
     expanded: boolean;
     hidden: boolean;
-    onCamera: (c: Camera) => void;
     onExpand: () => void;
 };
 
-function SpectateView({session, view, p, aspect, expanded, hidden, onCamera, onExpand}: SpectateViewProps) {
-    const canvasRef = useRef<HTMLCanvasElement>(null);
-    const tileRef = useRef<HTMLDivElement>(null);
-    const workerRef = useRef<Worker | null>(null);
-    const [info, setInfo] = useState<FrameInfo>({status: -1, n: 0, module: 0, connected: false});
-    // the canvas's width: a whole multiple of the frame's width at the aspect ratio when the tile fits one, so that
-    // every line is a whole number of screen lines high (and at 8:7, pixels stay square and sharp):
+// useCanvasWidth returns the width of a tile's canvas: a whole multiple of the frame's width at the aspect ratio when
+// the tile fits one, so that every line is a whole number of screen lines high (and at 8:7, pixels stay square and
+// sharp).
+function useCanvasWidth(tileRef: { current: HTMLDivElement | null }, aspect: Aspect): string {
     const [canvasWidth, setCanvasWidth] = useState("100%");
     useEffect(() => {
         const tile = tileRef.current;
@@ -160,6 +140,55 @@ function SpectateView({session, view, p, aspect, expanded, hidden, onCamera, onE
         fit();
         return () => ro.disconnect();
     }, [aspect]);
+    return canvasWidth;
+}
+
+// a tile's frame: its border, its header row, the picture and its caption row. A view and an empty place in the grid
+// are both drawn in one, so that they're the same size.
+function tileStyle(id: number, hidden: boolean, empty: boolean): string {
+    return `display: ${hidden ? "none" : "flex"}; flex-direction: column; min-width: 0; ` +
+        `border: 2px ${empty ? "dashed" : "solid"} ${viewColors[id]}; padding: 0.25em`;
+}
+
+function pictureStyle(canvasWidth: string, aspect: Aspect): string {
+    return `width: ${canvasWidth}; align-self: center; aspect-ratio: ${aspectCSS[aspect]}; image-rendering: pixelated; ` +
+        `background: #000; margin-top: 0.25em`;
+}
+
+const headerStyle = "display: flex; gap: 0.25em; align-items: center";
+const captionStyle = "display: flex; gap: 0.5em; font-size: 0.85em; min-height: 1.3em";
+
+// EmptyView is a place in the grid without a player, the size of a view, without a socket.
+function EmptyView({id, aspect, hidden}: { id: number, aspect: Aspect, hidden: boolean }) {
+    const tileRef = useRef<HTMLDivElement>(null);
+    const canvasWidth = useCanvasWidth(tileRef, aspect);
+    return <div class="spectate-view" ref={tileRef} style={tileStyle(id, hidden, true) + "; opacity: 0.4"}>
+        <div style={headerStyle}>
+            <span style="flex: 1">&nbsp;</span>
+            {/* the expand button's place, so that the header is as high as a view's: */}
+            <button type="button" style="visibility: hidden" tabIndex={-1}>⤢</button>
+        </div>
+        <div style={pictureStyle(canvasWidth, aspect) + "; display: flex; align-items: center; justify-content: center"}>
+            no player
+        </div>
+        <div style={captionStyle}/>
+    </div>;
+}
+
+// the title card shown for a module the views don't draw (the intro, the attract mode, the credits and the like), by
+// module:
+const titleCards: Record<number, string> = {
+    0x00: "Title screen", 0x01: "File select", 0x02: "Copying a file", 0x03: "Erasing a file", 0x04: "Naming a file",
+    0x05: "Loading the game", 0x06: "Entering the dungeon", 0x14: "Attract mode",
+    0x17: "Save and quit", 0x18: "Ganon emerges", 0x19: "Triforce room", 0x1A: "Credits", 0x1B: "Choosing where to start",
+};
+
+function SpectateView({session, view, p, aspect, expanded, hidden, onExpand}: SpectateViewProps) {
+    const canvasRef = useRef<HTMLCanvasElement>(null);
+    const tileRef = useRef<HTMLDivElement>(null);
+    const workerRef = useRef<Worker | null>(null);
+    const [info, setInfo] = useState<FrameInfo>({status: -1, n: 0, module: 0, connected: false});
+    const canvasWidth = useCanvasWidth(tileRef, aspect);
 
     // one worker and socket for the life of the tile:
     useEffect(() => {
@@ -172,7 +201,7 @@ function SpectateView({session, view, p, aspect, expanded, hidden, onCamera, onE
         w.onmessage = (e: MessageEvent) => setInfo(e.data as FrameInfo);
         const off = canvas.transferControlToOffscreen();
         w.postMessage({canvas: off}, [off]);
-        w.postMessage({control: {player: view.player, camera: view.camera}});
+        w.postMessage({control: {player: view.player}});
         const proto = location.protocol === "https:" ? "wss:" : "ws:";
         // the views of the local player whose page this is:
         const q = session ? `?p=${encodeURIComponent(session)}` : "";
@@ -183,10 +212,10 @@ function SpectateView({session, view, p, aspect, expanded, hidden, onCamera, onE
         };
     }, [view.id, session]);
 
-    // the player and camera follow the picker:
+    // the player follows the grid:
     useEffect(() => {
-        workerRef.current?.postMessage({control: {player: view.player, camera: view.camera}});
-    }, [view.player, view.camera]);
+        workerRef.current?.postMessage({control: {player: view.player}});
+    }, [view.player]);
 
     const status = info.status & ~statusStale;
     const where = p ? (((p.location & 0x10000) != 0) ? p.underworld : p.overworld) : "";
@@ -197,6 +226,8 @@ function SpectateView({session, view, p, aspect, expanded, hidden, onCamera, onE
         badge = "loading…";
     } else if (status === statusNotInGame) {
         badge = "not in a game";
+    } else if (status === statusTitleCard) {
+        badge = "";
     } else if (status === statusNoPlayer) {
         badge = view.player ? `${view.player} left` : "pick a player";
     } else if (status === statusNeedsMultiSector) {
@@ -209,27 +240,27 @@ function SpectateView({session, view, p, aspect, expanded, hidden, onCamera, onE
         badge = "stale";
     }
 
-    return <div class="spectate-view" ref={tileRef}
-                style={`display: ${hidden ? "none" : "flex"}; flex-direction: column; min-width: 0; ` +
-                    `border: 2px solid ${viewColors[view.id]}; padding: 0.25em`}>
-        <div style="display: flex; gap: 0.25em; align-items: center">
+    // a module the views don't draw shows its title card over the picture:
+    const card = info.connected && status === statusTitleCard
+        ? (titleCards[info.module] ?? `Module $${("0" + info.module.toString(16).toUpperCase()).slice(-2)}`)
+        : "";
+
+    return <div class="spectate-view" ref={tileRef} style={tileStyle(view.id, hidden, false)}>
+        <div style={headerStyle}>
             <span class="mono" title="Player index">{p && p.index >= 0 ? ("00" + p.index.toString(16).toUpperCase()).slice(-3) : ""}</span>
             <span style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap"
                   title={p?.local ? "You, drawn from what o2 sends the others" : "The player this view shows"}>
                 {view.player}{p?.local ? " (you)" : ""}</span>
-            <select value={view.camera}
-                    title="Game: the player's own screen. Centered: Link in the middle, within the room or area."
-                    onChange={e => onCamera((e.currentTarget as HTMLSelectElement).value as Camera)}>
-                <option value="game">Game</option>
-                <option value="centered">Centered</option>
-            </select>
             <button type="button" title={expanded ? "Show all views" : "Show this view alone"}
                     onClick={onExpand}>{expanded ? "⤡" : "⤢"}</button>
         </div>
-        <canvas ref={canvasRef} width={256} height={224}
-                style={`width: ${canvasWidth}; align-self: center; aspect-ratio: ${aspectCSS[aspect]}; image-rendering: pixelated; ` +
-                    `background: #000; margin-top: 0.25em`}/>
-        <div style="display: flex; gap: 0.5em; font-size: 0.85em; min-height: 1.3em">
+        <div style={`position: relative; align-self: center; width: ${canvasWidth}`}>
+            <canvas ref={canvasRef} width={256} height={224} style={pictureStyle("100%", aspect)}/>
+            {card && <div class="spectate-title-card"
+                          style="position: absolute; inset: 0.25em 0 0 0; display: flex; align-items: center; justify-content: center; text-align: center; color: #ddd; font-size: 1.3em; letter-spacing: 0.05em; pointer-events: none">
+                {card}</div>}
+        </div>
+        <div style={captionStyle}>
             <span style="flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{where}</span>
             {info.connected && status !== statusNoPlayer ? <span class="mono" title="Module">
                 ${("0" + info.module.toString(16).toUpperCase()).slice(-2)}</span> : null}
@@ -259,7 +290,6 @@ export function SpectatePage({vm, session, onViews}: {
     onViews?: (views: ViewState[]) => void
 }) {
     const [offset, setOffset] = useState<number>(loadOffset);
-    const [cameras, setCameras] = useState<Camera[]>(loadCameras);
     const [aspect, setAspect] = useState<Aspect>(loadAspect);
     const [expanded, setExpanded] = useState<number | null>(null);
 
@@ -269,14 +299,13 @@ export function SpectatePage({vm, session, onViews}: {
     const views: ViewState[] = [];
     for (let i = 0; i < maxViews; i++) {
         const p = players[first + i];
-        views.push({id: i + 1, player: p ? p.name : "", camera: cameras[i]});
+        views.push({id: i + 1, player: p ? p.name : ""});
     }
     const key = views.map(v => v.player).join("\n");
     useEffect(() => {
         onViews?.(views.filter(v => v.player));
     }, [key]);
     useEffect(() => localStorage.setItem(offsetKey, String(offset)), [offset]);
-    useEffect(() => localStorage.setItem(camerasKey, JSON.stringify(cameras)), [cameras]);
     useEffect(() => localStorage.setItem(aspectKey, aspect), [aspect]);
 
     const step = (d: number) => setOffset(Math.max(0, Math.min(first + d, players.length - 1)));
@@ -319,16 +348,13 @@ export function SpectatePage({vm, session, onViews}: {
             {views.map(v => {
                 const hidden = exp !== null && exp !== v.id;
                 if (!v.player) {
-                    // no player for this place: an empty tile, without a socket:
-                    return <div key={v.id} style={`display: ${hidden ? "none" : "flex"}; ` +
-                        `align-items: center; justify-content: center; aspect-ratio: ${aspectCSS[aspect]}; ` +
-                        `border: 2px dashed ${viewColors[v.id]}; opacity: 0.4`}>no player</div>;
+                    // no player for this place: an empty tile the size of a view, without a socket:
+                    return <EmptyView key={v.id} id={v.id} aspect={aspect} hidden={hidden}/>;
                 }
                 return <SpectateView key={v.id} session={session} view={v} p={players[first + v.id - 1]}
                                      aspect={aspect}
                                      hidden={hidden}
                                      expanded={exp === v.id}
-                                     onCamera={c => setCameras(cameras.map((o, i) => i === v.id - 1 ? c : o))}
                                      onExpand={() => setExpanded(exp === v.id ? null : v.id)}/>;
             })}
         </div>

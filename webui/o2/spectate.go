@@ -15,7 +15,7 @@ import (
 
 // serveSpectate serves /ws/spectate/{view}?p=<id>: one binary websocket per spectator view (1..8) of a local player
 // (the first one without "p"; each player watches through their own game and connection). The view exists while
-// its socket is open. The browser sends JSON text messages to point it at a player or change its camera
+// its socket is open. The browser sends JSON text messages to point it at a player
 // (spectate.View.Control); the server sends a frame (spectate.FrameSize bytes) whenever the picture changes, at most
 // 60 a second.
 func (s *WebServer) serveSpectate(w http.ResponseWriter, r *http.Request) {
