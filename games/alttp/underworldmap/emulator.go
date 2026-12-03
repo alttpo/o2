@@ -43,6 +43,9 @@ type emu struct {
 	pcRunSprites       uint32
 	// pcOperateShutters runs OperateShutterDoors once (see readShutters):
 	pcOperateShutters uint32
+	// pcCallLong calls the long routine in its operand at callLongOperand, then DoNMIUpdates (see callLong):
+	pcCallLong      uint32
+	callLongOperand uint32
 	// pcPeekEntrance runs only LoadUnderworldEntrance, to find the room an entrance starts in; 0 if the ROM doesn't
 	// call it where the vanilla game does:
 	pcPeekEntrance uint32
@@ -356,6 +359,8 @@ func (e *emu) emitRoutines() (err error) {
 	e.pcPLBRTL = a.Label("plbRTL")
 	a.PLB()
 	a.RTL()
+
+	e.emitCallLong(a)
 
 	return a.Finalize()
 }

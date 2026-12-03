@@ -72,6 +72,10 @@ type romAddresses struct {
 	// RoomsWithPitDamage: the rooms whose pits hurt Link instead of dropping him to the room below:
 	roomsWithPitDamage      uint32
 	roomsWithPitDamageCount int
+
+	// the intro's routine that builds the messages' pointers in WRAM ($7F71C0) and loads the palettes (JSL; US
+	// Intro_LoadTextAndPalettes, JP Intro_CreateTextPointers), which the texts need:
+	createTextPointers uint32
 }
 
 var (
@@ -106,6 +110,7 @@ var (
 		module06AfterLoadEntrance:     0x02_8157,
 		roomsWithPitDamage:            0x00_990C,
 		roomsWithPitDamageCount:       57,
+		createTextPointers:            0x02_8022,
 	}
 	romUS10 = romAddresses{
 		name:                          "US 1.0",
@@ -138,6 +143,7 @@ var (
 		module06AfterLoadEntrance:     0x02_824D,
 		roomsWithPitDamage:            0x00_990C,
 		roomsWithPitDamageCount:       57,
+		createTextPointers:            0x02_8116,
 	}
 )
 
