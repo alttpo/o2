@@ -168,6 +168,8 @@ type Game struct {
 	linkSprites linkSpriteSync
 	// the whole OAM table, for the players watching (see fulloam.go):
 	fullOAM fullOAMState
+	// menuState is the local player's menu state, read and sent while someone watches it (menustate.go):
+	menuState menuState
 	// local and queued remote sound effects (see sfx.go):
 	sfx sfxLocal
 	// the Disable BG Music setting written to the game (see music.go):

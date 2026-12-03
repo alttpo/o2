@@ -1,6 +1,9 @@
 package spectate
 
-import "o2/games/alttp/underworldmap"
+import (
+	"o2/games/alttp/underworldmap"
+	"time"
+)
 
 // The HUD: the vanilla game's top of the screen, which it draws on BG3 (Mode 1 with BG3's priority tiles in front of
 // everything) from a tilemap buffer at $7EC700 that NMI uploads to BG3's tilemap at word $6040, its third row. Views
@@ -299,59 +302,93 @@ const hudPrio = 0x80
 // hudPlane is the HUD drawn as the screen shows it, palette indices with hudPrio, 0 transparent.
 type hudPlane [underworldmap.ViewWidth * underworldmap.ViewHeight]uint8
 
-// draw draws the tilemap t with chr (2bpp) at BG3's scroll (0, 0): the SNES shows BG line VOFS + n + 1 on screen row
-// n.
-func (p *hudPlane) draw(t *[hudRows * hudCols]uint16, chr []byte) {
+// drawBG3 draws BG3 into the plane: the tilemap t (two screens of 32x32 one above the other, as BG3SC $63 sets it
+// up), chr (2bpp, 16 bytes a tile) at the scroll (hofs, vofs). The SNES shows BG line VOFS + n + 1 on screen row n.
+func (p *hudPlane) drawBG3(t *[2 * underworldmap.BG3ScreenSize]uint16, chr []byte, hofs, vofs int) {
 	clear(p[:])
-	for i, w := range t {
-		tile := int(w & 0x3FF)
-		if tile*16+16 > len(chr) {
-			continue
-		}
-		pal := uint8(w>>10&7) << 2
-		if w&0x2000 != 0 {
-			pal |= hudPrio
-		}
-		x0, y0 := (i%hudCols)*8, (hudTileRow+i/hudCols)*8-1
-		for ty := 0; ty < 8; ty++ {
-			y := y0 + ty
-			if y < 0 || y >= underworldmap.ViewHeight {
+	for y := 0; y < underworldmap.ViewHeight; y++ {
+		by := (vofs + y + 1) & 0x1FF
+		row := t[(by>>3)*hudCols:]
+		for x := 0; x < underworldmap.ViewWidth; x++ {
+			bx := (hofs + x) & 0xFF
+			w := row[bx>>3]
+			tile := int(w & 0x3FF)
+			if tile*16+16 > len(chr) {
 				continue
 			}
-			fy := ty
+			fy, fx := by&7, bx&7
 			if w&0x8000 != 0 {
-				fy = 7 - ty
+				fy = 7 - fy
+			}
+			bit := 7 - fx
+			if w&0x4000 != 0 {
+				bit = fx
 			}
 			lo, hi := chr[tile*16+fy*2], chr[tile*16+fy*2+1]
-			for tx := 0; tx < 8; tx++ {
-				bit := 7 - tx
-				if w&0x4000 != 0 {
-					bit = tx
+			if c := lo>>bit&1 | (hi>>bit&1)<<1; c != 0 {
+				pal := uint8(w>>10&7)<<2 | c
+				if w&0x2000 != 0 {
+					pal |= hudPrio
 				}
-				c := lo>>bit&1 | (hi>>bit&1)<<1
-				if c != 0 {
-					p[y*underworldmap.ViewWidth+x0+tx] = pal | c
-				}
+				p[y*underworldmap.ViewWidth+x] = pal
 			}
 		}
 	}
 }
 
-// hud draws p's HUD into the renderer's HUD plane, unless it's the same as last drawn, and returns the plane and the
-// palette, or nil without the HUD's graphics.
-func (r *renderer) hud(p *PlayerSnapshot) (*hudPlane, *[HUDPaletteLen]uint16) {
+// bg3Key is what BG3 was last drawn from: the HUD, the item menu, the text box and the scroll.
+type bg3Key struct {
+	hud        hudKey
+	noHUD      bool
+	menu       *[underworldmap.BG3ScreenSize]uint16
+	text       *underworldmap.TextScreen
+	hofs, vofs int
+	gfx        *hudGfx
+}
+
+// hud draws p's BG3 into the renderer's HUD plane, unless it's the same as last drawn, and returns the plane and the
+// palette, or nil without the HUD's graphics. BG3 is the HUD on its first screen, and while p is in one, the item
+// menu on its second (scrolled down over the screen) or the text box over the first (see menus.go). noHUD leaves the
+// HUD itself out.
+func (r *renderer) hud(p *PlayerSnapshot, now time.Time, noHUD bool) (*hudPlane, *[HUDPaletteLen]uint16) {
 	g := r.h.hud.Load()
-	if g == nil || r.noHUD {
+	if g == nil || r.noHUD && !r.menusOnly {
 		return nil, nil
 	}
-	k := hudKeyOf(p)
-	if r.hudPlane == nil || r.hudKey != k || r.hudChr != g {
-		if r.hudPlane == nil {
-			r.hudPlane = new(hudPlane)
-		}
-		t := hudTilemap(&k)
-		r.hudPlane.draw(&t, g.chr)
-		r.hudKey, r.hudChr = k, g
+	k := bg3Key{hud: hudKeyOf(p), noHUD: noHUD || r.noHUD, gfx: g}
+	k.menu, k.hofs, k.vofs = r.itemMenu(p, now)
+	k.text = r.textBox(p, now)
+	if r.hudPlane != nil && r.bg3Key == k {
+		return r.hudPlane, &g.pal
 	}
+	if r.hudPlane == nil {
+		r.hudPlane = new(hudPlane)
+	}
+	t := &r.bg3Map
+	for i := range t {
+		t[i] = hudEmpty
+	}
+	if !k.noHUD {
+		h := hudTilemap(&k.hud)
+		copy(t[hudTileRow*hudCols:], h[:])
+	}
+	chr := g.chr
+	if k.menu != nil {
+		copy(t[underworldmap.BG3ScreenSize:], k.menu[:])
+	}
+	if ts := k.text; ts != nil {
+		for y := ts.Y; y < ts.Y+ts.H; y++ {
+			copy(t[y*hudCols+ts.X:y*hudCols+ts.X+ts.W], ts.Tilemap[y*hudCols+ts.X:])
+		}
+		// the text's tiles after the HUD's:
+		if len(r.bg3Chr) != underworldmap.TextChrTile*16+underworldmap.TextChrSize {
+			r.bg3Chr = make([]byte, underworldmap.TextChrTile*16+underworldmap.TextChrSize)
+		}
+		copy(r.bg3Chr, g.chr)
+		copy(r.bg3Chr[underworldmap.TextChrTile*16:], ts.Chr[:])
+		chr = r.bg3Chr
+	}
+	r.hudPlane.drawBG3(t, chr, k.hofs, k.vofs)
+	r.bg3Key = k
 	return r.hudPlane, &g.pal
 }

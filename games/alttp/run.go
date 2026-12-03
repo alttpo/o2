@@ -450,6 +450,8 @@ func (g *Game) queueReads(q []snes.Read) []snes.Read {
 		q = g.enqueueSpriteReads(q)
 		// read SRAM data less frequently:
 		q = g.enqueueSRAMRead(q)
+		// the save files, in the file select while someone watches:
+		q = g.enqueueMenuReads(q, true)
 
 		if debugSprites {
 			// DEBUG read sprite WRAM:
@@ -460,6 +462,8 @@ func (g *Game) queueReads(q []snes.Read) []snes.Read {
 	} else {
 		// normally read just WRAM data:
 		q = g.enqueueWRAMReads(q)
+		// the menu the local player is in, while someone watches:
+		q = g.enqueueMenuReads(q, false)
 
 		// the SRAM reads include the patch signature, but they only happen while syncing; read the signature until
 		// it matches, and then periodically in case a different ROM was loaded:
@@ -605,6 +609,7 @@ func (g *Game) readMainComplete(rsps []snes.Response) {
 			if _, _, ok := g.isReadSRAM(rsp); ok {
 				g.readSpriteResponse(rsp)
 				g.readFullOAMResponse(rsp)
+				g.readMenuResponse(rsp)
 				g.readLinkColorResponse(rsp)
 				g.readRunTimingResponse(rsp, readAt)
 				g.readRupeesResponse(rsp)

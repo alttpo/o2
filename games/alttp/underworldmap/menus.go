@@ -166,7 +166,11 @@ func (m *Menus) ItemMenu(st ItemMenuState) (*[BG3ScreenSize]uint16, error) {
 		return t, nil
 	}
 	e := m.e
-	m.owner = nil
+	if m.owner != nil {
+		// a text session's state, kept for it:
+		m.owner.save()
+		m.owner = nil
+	}
 	e.restore()
 	w := e.sys.WRAM[:]
 	writeSave(w, st.SRAM, 0, saveDataSize)
@@ -250,6 +254,9 @@ type TextState struct {
 	Choice          uint8
 	TopLeft         uint16
 	Number          uint16
+	// Parent is the message the player's choice was drawn over (0 if not known or none), which a session that
+	// starts at a choice draws first:
+	Parent uint16
 }
 
 // TextScreen is a text box as the screen shows it: BG3's first screen with the box drawn, the box's rectangle in it
@@ -333,7 +340,7 @@ func (s *TextSession) Step(st TextState, frames int) (*TextScreen, error) {
 		restart = textBehind(st.Render, st.ReadPos, st.Scroll, &s.at)
 	}
 	if restart {
-		if err := s.start(&st); err != nil {
+		if err := s.start(&st, true); err != nil {
 			s.started = false
 			return nil, err
 		}
@@ -378,8 +385,17 @@ func (s *TextSession) Step(st TextState, frames int) (*TextScreen, error) {
 	return s.screen(), nil
 }
 
-// start initializes the message of st as the game does when a dialog begins, then draws its border.
-func (s *TextSession) start(st *TextState) error {
+// start initializes the message of st as the game does when a dialog begins. At a choice, with parent, it starts
+// with the message the choice was made in and makes it (see choose).
+func (s *TextSession) start(st *TextState, parent bool) error {
+	if parent && st.Parent != 0 && st.Parent != st.Message {
+		p := *st
+		p.Message, p.Choice = st.Parent, 0
+		if err := s.start(&p, false); err != nil {
+			return err
+		}
+		return s.choose(st)
+	}
 	e := s.m.e
 	e.restore()
 	w := e.sys.WRAM[:]
@@ -449,7 +465,7 @@ func (s *TextSession) choose(st *TextState) error {
 	}
 	if binary.LittleEndian.Uint16(w[wramTextMessage:]) != st.Message {
 		// not a choice the session could make; the message itself, as it's drawn now:
-		return s.start(st)
+		return s.start(st, false)
 	}
 	return nil
 }

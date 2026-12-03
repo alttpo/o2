@@ -96,7 +96,6 @@ func (v *View) player() string {
 	return v.name
 }
 
-
 // SetPlayer points the view at the player named name.
 func (v *View) SetPlayer(name string) {
 	v.mu.Lock()
@@ -163,6 +162,7 @@ func (v *View) Run(ctx context.Context, send func(frame []byte) error) error {
 	}()
 
 	r := newRenderer(v.h)
+	defer r.closeText()
 	ticker := time.NewTicker(frameInterval)
 	defer ticker.Stop()
 	// a player whose state stops changing turns stale without anything waking the view:
@@ -233,10 +233,16 @@ type renderer struct {
 	// noSub leaves the subscreen out (an area's overlay), noObjects a room's objects, and noHUD the HUD, for tests
 	// comparing with an emulator:
 	noSub, noObjects, noHUD bool
-	// the HUD last drawn, and what it was drawn from:
+	// BG3 last drawn (the HUD, the item menu and the text box), what it was drawn from, and its tilemap and chrs:
 	hudPlane *hudPlane
-	hudKey   hudKey
-	hudChr   *hudGfx
+	bg3Key   bg3Key
+	bg3Map   [2 * underworldmap.BG3ScreenSize]uint16
+	bg3Chr   []byte
+	// menusOnly draws the item menu and text box though noHUD is set, for tests comparing them with an emulator:
+	menusOnly bool
+	// text follows the player's messages, and textFrame is the game frame it was last stepped at (see menus.go):
+	text      *underworldmap.TextSession
+	textFrame int
 	// ramp turns the PPU's 5-bit colours into the frame's (BsnesRamp; LinearRamp for tests comparing with an
 	// emulator's linear screenshots):
 	ramp *Ramp
@@ -308,6 +314,11 @@ func (r *renderer) draw(pix []byte, roster *Roster, name string, now time.Time, 
 	}
 	if !p.InGame {
 		return StatusNotInGame
+	}
+	if p.Module == 0x1B {
+		// choosing where to start: a text box on a black screen:
+		r.drawTextOnly(pix, p, now)
+		return StatusOK
 	}
 	if !roster.inSector(p.Sector()) {
 		switch {
@@ -404,13 +415,24 @@ func (r *renderer) draw(pix []byte, roster *Roster, name string, now time.Time, 
 	if r.noSub {
 		sc.sub = 0
 	}
-	sc.hud, sc.hudPal = r.hud(p)
+	sc.hud, sc.hudPal = r.hud(p, now, false)
 	compose(pix, r.layers, &r.sprites, &r.cgram, sc, dim(r.ramp, brightness))
 	status := uint8(StatusOK)
 	if now.Sub(p.Updated) >= staleAfter {
 		status |= StatusStale
 	}
 	return status
+}
+
+// drawTextOnly draws BG3's text box alone on a black screen, as the game shows choosing where to start.
+func (r *renderer) drawTextOnly(pix []byte, p *PlayerSnapshot, now time.Time) {
+	r.animated, r.fading = false, false
+	r.layers.Clear()
+	clear(r.sprites[:])
+	var cgram [0x100]uint16
+	sc := screens{}
+	sc.hud, sc.hudPal = r.hud(p, now, true)
+	compose(pix, r.layers, &r.sprites, &cgram, sc, r.ramp)
 }
 
 // scene returns the scene of location loc as player p has it (their save data; in the underworld, the room loaded

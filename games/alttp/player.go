@@ -205,6 +205,8 @@ type Player struct {
 	showJoinMessage bool
 	// when a message from the player last arrived, for the spectator's snapshots (see spectate.go):
 	spectateChanged time.Time
+	// Menu is the player's menu state, from their MsgMenuState messages (see menustate.go), nil until one came:
+	Menu *menuRemote
 	// shadow is set on the copy of the local player that the Spectate views draw it from, decoded from the packets it
 	// sends (see spectate.go); it logs nothing:
 	shadow bool

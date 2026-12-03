@@ -94,6 +94,7 @@ var msgTypeNames = []struct {
 	{MsgSpriteTiles, "sprite tiles (alttpo)"},
 	{MsgProgressive, "progressive items"},
 	{MsgOAM, "oam (watchers)"},
+	{MsgMenuState, "menu state (watchers)"},
 	{MsgReset, "reset"},
 	{MsgRunTiming, "run timing"},
 	{MsgRunRestore, "run restore"},

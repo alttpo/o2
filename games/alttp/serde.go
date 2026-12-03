@@ -63,6 +63,7 @@ const (
 	MsgSpriteTiles      MessageType = 0x25 // sprites that carry their own tiles (items held up and rising); see sprites.go
 	MsgProgressive      MessageType = 0x26 // progressive sword, shield, mail and gloves levels; see syncprogressive.go
 	MsgOAM              MessageType = 0x27 // o2 only: the whole OAM table, to the players' watchers; see fulloam.go
+	MsgMenuState        MessageType = 0x28 // o2 only: the item menu's, text's and file select's state, to the players' watchers; see menustate.go
 )
 
 // maxMsgLen is the longest message body the 2-byte length can express:
@@ -110,6 +111,7 @@ func (g *Game) initSerde() {
 		MsgSpritePalettes:   g.DeserializeSpritePalettes,
 		MsgSpriteTiles:      g.DeserializeSpriteTiles,
 		MsgOAM:              g.DeserializeOAM,
+		MsgMenuState:        g.DeserializeMenuState,
 		MsgWRAM:             g.DeserializeWRAM,
 		MsgSRAM:             g.DeserializeSRAM,
 		MsgAncillae:         g.DeserializeAncillae,

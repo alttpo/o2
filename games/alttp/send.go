@@ -151,6 +151,8 @@ func (g *Game) sendPackets() {
 		st.catchUp = false
 		g.spectateSelfCatchUp()
 	}
+	// the menu the local player is in, to the players watching and its own views (in any module):
+	g.sendMenuState()
 	// the messages to all players, in one packet:
 	all := g.makeBroadcastMessage()
 	g.addLocationCompact(all)

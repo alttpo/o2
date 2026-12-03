@@ -302,6 +302,18 @@ func spectateSnapshot(s *spectate.PlayerSnapshot, i int, p *Player, link, follow
 	if w, ok := p.WRAM[spectate.HUDItemOffs]; ok && w != nil {
 		s.HUDItem, s.HUDItemValid = uint8(w.Value), true
 	}
+	if m := p.Menu; m != nil {
+		s.Menu = &spectate.MenuSnapshot{
+			Dungeon: binary.LittleEndian.Uint16(m.wram[0x040C:]), ItemAt: m.itemAt,
+			TextAt: m.textAt, NameScroll: binary.LittleEndian.Uint16(m.wram[0x0630:]), FileSelectAt: m.fileSelectAt,
+			SaveFiles: append([]byte(nil), m.sram[:]...), SaveFilesAt: m.saveFilesAt,
+			TextParent: binary.LittleEndian.Uint16(m.o2[:]),
+		}
+		copy(s.Menu.Item[:], m.wram[0x0200:])
+		copy(s.Menu.Text[:], m.wram[menuTextSpan.offs:])
+		copy(s.Menu.Cursors[:], m.wram[0x00C8:])
+		copy(s.Menu.NameEntry[:], m.wram[0x0B10:])
+	}
 	if t := &p.Torches; t.valid && p.Location&0x010000 != 0 {
 		for k, timer := range t.timers {
 			if t.owned&(1<<k) != 0 && timer > 0 {
@@ -392,7 +404,7 @@ const underworldmapRoomFlagsSize = underworldmap.RoomFlagsOffs + underworldmap.R
 // spectateSelfMessages are the messages decoded into spectateSelf:
 var spectateSelfMessages = []MessageType{
 	MsgLocation, MsgLocationChanges, MsgSprites, MsgSpriteChrs, MsgSpritePalettes, MsgSRAM, MsgMap16, MsgManip,
-	MsgWRAM, MsgRoomState, MsgRoomDoors, MsgSpriteTiles, MsgTorches, MsgOAM,
+	MsgWRAM, MsgRoomState, MsgRoomDoors, MsgSpriteTiles, MsgTorches, MsgOAM, MsgMenuState,
 }
 
 // spectateSelfPlayer returns spectateSelf, making it the first time a view shows the local player, and catching it up

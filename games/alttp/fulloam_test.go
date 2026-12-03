@@ -2,6 +2,7 @@ package alttp
 
 import (
 	"bytes"
+	"encoding/binary"
 	"io"
 	"o2/client/protocol05"
 	"o2/games/alttp/underworldmap"
@@ -209,5 +210,111 @@ func TestFullOAM_OnlyWhileWatched(t *testing.T) {
 	h.frames(20)
 	if g1.g.net.watchers != 0 || gate() || watchers != n {
 		t.Errorf("unwatched again: watchers %d, gate %v, %d broadcast-watchers", g1.g.net.watchers, gate(), watchers-n)
+	}
+}
+
+// A watched player's item menu and text state go to its watchers alone, and to a view of its own without being sent;
+// the message a choice is made in comes with the choice.
+func TestMenuState_OnlyWhileWatched(t *testing.T) {
+	h := newSpectatorScenario(t, false)
+	h.inRoom(0, rmRoom)
+	h.inRoom(1, rmOtherRoom)
+	h.inArea(2, 0x1E)
+	for i := range h.gs {
+		h.gs[i].g.SetTTL(h.gs[i].g.local, 255)
+	}
+	g1 := h.gs[0]
+	// g1 in its item menu, then in a message and its choice:
+	var module, sub uint8 = 0x0E, 0x01
+	text := make([]byte, 0x25)
+	g1.beforeEmulate = func() {
+		e := g1.e
+		e.WRAM[0x10], e.WRAM[0x11] = module, sub
+		copy(e.WRAM[0x0200:], []byte{4, 0, 3, 0, 0, 0, 0, 0x21})
+		e.WRAM[0x040C] = 0xFF
+		copy(e.WRAM[0x1CD0:], text)
+	}
+	sent := 0
+	got := map[int]int{}
+	h.s.onDeliver = func(from, to int, pkt []byte) {
+		if m, err := protocol05.Decode(pkt); err == nil && from == 0 && m.Kind == protocol05.RelayAll {
+			if bytes.Contains(m.Data, []byte{byte(MsgMenuState)}) {
+				got[to]++
+			}
+		}
+	}
+	h.s.onRequest = func(from int, pkt []byte) {
+		if from == 0 && bytes.Contains(pkt, []byte{byte(MsgMenuState)}) {
+			sent++
+		}
+	}
+	h.frames(64)
+	if sent != 0 || len(got) != 0 {
+		t.Fatalf("unwatched: %d packets with a menu state sent, relayed to %v", sent, got)
+	}
+
+	// g1 watching itself: its view gets its menu state without sending it:
+	hub := g1.g.SpectateHub()
+	self, _ := hub.Open(1)
+	self.SetPlayer("g1")
+	h.frames(16)
+	if sent != 0 {
+		t.Errorf("watching itself: %d packets with a menu state sent", sent)
+	}
+	p := hub.Roster().Player("g1")
+	if p == nil || p.Menu == nil || p.Menu.ItemAt.IsZero() || p.Menu.Item[0] != 4 || p.Menu.Item[2] != 3 ||
+		p.Menu.Item[7] != 0x21 || p.Menu.Dungeon != 0x00FF {
+		t.Fatalf("g1's own view of its item menu: %+v", p)
+	}
+	self.Close()
+
+	// g2 watching g1:
+	g2 := h.gs[1].g
+	v, _ := g2.SpectateHub().Open(1)
+	v.SetPlayer("g1")
+	h.frames(20)
+	if got[1] == 0 || got[2] != 0 {
+		t.Fatalf("the menu state went to %v", got)
+	}
+	q := g2.SpectateHub().Roster().Player("g1")
+	if q == nil || q.Menu == nil || q.Menu.Item[0] != 4 || q.Menu.Item[2] != 3 {
+		t.Fatalf("g2's view of g1's item menu: %+v", q)
+	}
+	// unchanged but for the flashing circle's timer, it's sent again every menuRefresh frames only:
+	n := got[1]
+	h.frames(2 * menuRefresh)
+	if d := got[1] - n; d < 1 || d > 3 {
+		t.Errorf("an unchanged item menu sent %d times in %d frames", d, 2*menuRefresh)
+	}
+
+	// a message drawn (render state 3), then the choice made (another message):
+	module, sub = 0x0E, 0x02
+	text[0x08], text[0x04] = 1, 3
+	binary.LittleEndian.PutUint16(text[0x20:], 0x0088)
+	h.frames(10)
+	binary.LittleEndian.PutUint16(text[0x20:], 0x0002)
+	text[0x18] = 1
+	h.frames(10)
+	q = g2.SpectateHub().Roster().Player("g1")
+	if q == nil || q.Menu == nil || q.Menu.TextAt.IsZero() ||
+		binary.LittleEndian.Uint16(q.Menu.Text[0x20:]) != 0x0002 || q.Menu.TextParent != 0x0088 {
+		t.Fatalf("g2's view of g1's text: %+v", q.Menu)
+	}
+	// the text's progress alone is sent at most every menuTextEvery frames:
+	n = got[1]
+	for i := 0; i < 32; i++ {
+		binary.LittleEndian.PutUint16(text[0x09:], uint16(i))
+		h.frame()
+	}
+	if d := got[1] - n; d < 32/menuTextEvery-2 || d > 32/menuTextEvery+2 {
+		t.Errorf("the text's progress sent %d times in 32 frames", d)
+	}
+
+	v.Close()
+	h.frames(10)
+	n = got[1]
+	h.frames(20)
+	if got[1] != n {
+		t.Errorf("unwatched again: %d menu states relayed", got[1]-n)
 	}
 }

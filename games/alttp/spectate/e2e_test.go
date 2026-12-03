@@ -35,6 +35,8 @@ type headless struct {
 	ignore [256 * 224]bool
 	// hud keeps BG3 (the HUD) on in the emulator's screenshots, and in the views' frames compared with them:
 	hud bool
+	// textParent is the message a choice is made in, as o2 would send it:
+	textParent uint16
 }
 
 func startHeadless(t *testing.T) *headless {

@@ -76,12 +76,37 @@ type PlayerSnapshot struct {
 	LinkFact     []byte
 	FollowerFact []byte
 
+	// Menu is the player's item menu, text and file select state, while they're watched (MsgMenuState), or nil:
+	Menu *MenuSnapshot
+
 	// Map16Loc is the overworld location of the player's map16 change log, and Map16 its entries in log order;
 	// ManipRoom is the room of their manipulable objects, Manip:
 	Map16Loc  uint32
 	Map16     []Map16Entry
 	ManipRoom uint16
 	Manip     []underworldmap.ManipState
+}
+
+// MenuSnapshot is a watched player's menu state, as their MsgMenuState messages had it (see the game's
+// menustate.go): each part's WRAM bytes and when they came (zero: never).
+type MenuSnapshot struct {
+	// the item menu's $0200-$0207 and the dungeon ($040C):
+	Item    [8]byte
+	Dungeon uint16
+	ItemAt  time.Time
+	// the text's $1CD0-$1CF4, and the message a choice was made in (0: none or not known):
+	Text       [0x25]byte
+	TextParent uint16
+	TextAt     time.Time
+	// the file select's cursors ($C8-$CD), the name entry's state ($0B10-$0B16) and scroll ($0630):
+	Cursors      [6]byte
+	NameEntry    [7]byte
+	NameScroll   uint16
+	FileSelectAt time.Time
+	// SaveFiles are the cart's save slots ($700000, 0x500 bytes each) as far as sent (the parts the file select
+	// shows), SaveFilesAt when they came:
+	SaveFiles   []byte
+	SaveFilesAt time.Time
 }
 
 // Map16Entry is an entry of a player's map16 change log: an offset into the area's map16 array and the tile.
@@ -138,8 +163,12 @@ func (r *Roster) inSector(sector uint32) bool {
 
 // Hub is the spectator's views and what they draw from.
 type Hub struct {
+	rom    []byte
 	loader *underworldmap.Loader
-	roster atomic.Pointer[Roster]
+	// menusReady is the menus' emulator (see menus.go), made the first time a view needs it:
+	menusOnce  sync.Once
+	menusReady atomic.Pointer[underworldmap.Menus]
+	roster     atomic.Pointer[Roster]
 	// common are the common sprite chr tables (CommonUnderworld...), set once:
 	common atomic.Pointer[[3][]byte]
 	// rupees are the rupees' chrs (RupeeChrsSize), set once:
@@ -165,7 +194,7 @@ type Hub struct {
 // NewHub makes the views' hub for rom (the unpatched ROM the players run). onViews is called, without the hub's
 // lock, with the names of the players the views show whenever they change.
 func NewHub(rom []byte, onViews func(players []string)) *Hub {
-	h := &Hub{loader: underworldmap.NewLoader(rom), onViews: onViews}
+	h := &Hub{rom: rom, loader: underworldmap.NewLoader(rom), onViews: onViews}
 	h.doorLeft, h.doorRight = findDoorOpenTiles(rom)
 	return h
 }
