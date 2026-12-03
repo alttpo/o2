@@ -20,12 +20,17 @@ const (
 )
 
 func startMenusHeadless(t *testing.T) (*bsnesheadless.Emu, *Menus) {
-	if _, err := os.Stat(menusSRAM); err != nil {
+	return startMenusHeadlessROM(t, menusROM, menusSRAM)
+}
+
+// startMenusHeadlessROM starts the game in romPath with the save in sramPath.
+func startMenusHeadlessROM(t *testing.T, romPath, sramPath string) (*bsnesheadless.Emu, *Menus) {
+	if _, err := os.Stat(sramPath); err != nil {
 		t.Skip(err)
 	}
-	h := bsnesheadless.Start(t, menusHeadless, menusROM, "--sram="+menusSRAM)
+	h := bsnesheadless.Start(t, menusHeadless, romPath, "--sram="+sramPath)
 	h.ScriptLoad()
-	rom, err := os.ReadFile(menusROM)
+	rom, err := os.ReadFile(romPath)
 	if err != nil {
 		t.Skip(err)
 	}

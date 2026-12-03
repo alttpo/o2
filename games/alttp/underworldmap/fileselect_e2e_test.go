@@ -1,18 +1,23 @@
 package underworldmap
 
 import (
+	"bytes"
+	"encoding/binary"
 	"fmt"
 	"o2/util/bsnesheadless"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 )
 
-// toFileSelect runs the game from its start to the file select's menu.
-func toFileSelect(t *testing.T, h *bsnesheadless.Emu) {
+// toFileSelect runs the game from its start to the file select's menu (submodule $05, $04 in JP 1.0).
+func toFileSelect(t *testing.T, h *bsnesheadless.Emu, m *Menus) {
+	menu := 0x04 + m.e.a.fileSelectSteps
 	h.Do("frame 200")
 	for i := 0; i < 60; i++ {
-		if b := h.Read(0x7E0010, 2); b[0] == 0x01 && b[1] == 0x05 {
+		if b := h.Read(0x7E0010, 2); b[0] == 0x01 && b[1] == menu {
 			h.Do("frame 10")
 			return
 		}
@@ -32,16 +37,18 @@ func fileSelectState(h *bsnesheadless.Emu) FileSelectState {
 	copy(st.Cursors[:], h.Read(0x7E00C8, 6))
 	copy(st.NameEntry[:], h.Read(0x7E0B10, 7))
 	st.SaveFiles = make([]byte, saveSlots*saveSlotSize)
+	// the spans of the game's menustate.go (menuSaveFileSpans, menuSaveFileName):
 	for k := 0; k < saveSlots; k++ {
-		for _, s := range [][2]int{{0x359, 3}, {0x36C, 1}, {0x3D9, 14}, {0x405, 2}} {
+		for _, s := range [][2]int{{0x340, 0x50}, {0x3D9, 14}, {0x401, 6}, {0x470, 1}} {
 			o := k*saveSlotSize + s[0]
 			copy(st.SaveFiles[o:], h.Read(0x700000+uint32(o), s[1]))
 		}
 	}
+	copy(st.SaveFiles[0x500:], h.Read(0x700500, 24))
 	return st
 }
 
-func compareScreen(t *testing.T, h *bsnesheadless.Emu, name string, s *PPUScreen) {
+func compareScreen(t *testing.T, h *bsnesheadless.Emu, name string, s *PPUScreen, jp bool) {
 	t.Helper()
 	t.Logf("%s: BGMODE $%02x SC %x TM $%02x TS $%02x OBSEL $%02x INIDISP $%02x CGWSEL $%02x CGADSUB $%02x scroll %v", name, s.BGMode, s.BGSC, s.TM, s.TS, s.OBSel, s.IniDisp, s.CGWSel, s.CGADSub, s.Scroll)
 	g := h.Read(0x7E0000, 0x200)
@@ -87,6 +94,12 @@ func compareScreen(t *testing.T, h *bsnesheadless.Emu, name string, s *PPUScreen
 			// emulator, which doesn't run the intro, doesn't have:
 			continue
 		}
+		if jp && (i == 113 || i >= 145 && i <= 151 || i >= 177 && i <= 183) {
+			// the JP title screen leaves these black (sprite palettes 1 and 3's left halves, BG palette 7's
+			// first color), where the emulator has the intro's colors; nothing on the file select draws with
+			// them (Link's sword and shield use their palettes' right halves):
+			continue
+		}
 		w, _ := strconv.ParseUint(l, 16, 16)
 		if uint16(w) != s.CGRAM[i] {
 			bad = append(bad, i)
@@ -101,8 +114,17 @@ func compareScreen(t *testing.T, h *bsnesheadless.Emu, name string, s *PPUScreen
 }
 
 func TestFileSelectMatchesGame(t *testing.T) {
-	h, m := startMenusHeadless(t)
-	toFileSelect(t, h)
+	t.Run("US", func(t *testing.T) { testFileSelectMatchesGame(t, menusROM, menusSRAM) })
+	// JP 1.0 has a submodule less in each of the file select's modules (see romAddresses.fileSelectSteps), as do
+	// the randomizers built on it:
+	t.Run("JP", func(t *testing.T) {
+		testFileSelectMatchesGame(t, "../../../../alttp-jp.sfc", "../../../../alttp-jp.srm")
+	})
+}
+
+func testFileSelectMatchesGame(t *testing.T, romPath, sramPath string) {
+	h, m := startMenusHeadlessROM(t, romPath, sramPath)
+	toFileSelect(t, h, m)
 	for _, step := range []struct {
 		name string
 		keys []string
@@ -133,9 +155,87 @@ func TestFileSelectMatchesGame(t *testing.T) {
 			t.Fatalf("%s: %v", step.name, err)
 		}
 		h.Do("frame 1")
-		compareScreen(t, h, step.name, s)
+		compareScreen(t, h, step.name, s, m.e.a.fileSelectSteps == 0)
 		if t.Failed() {
 			return
 		}
 	}
+}
+
+// A door or overworld randomizer's file select (z3randomizer's, on JP 1.0) shows the file's items, bottles,
+// pendants, crystals, equipment and its long name from the save. A file is written into the cart's SRAM with a good
+// checksum and the game reset to its file select. Skipped unless ALTTP_RANDO_ROM names such a ROM.
+func TestFileSelectRandoMatchesGame(t *testing.T) {
+	romPath := os.Getenv("ALTTP_RANDO_ROM")
+	if romPath == "" {
+		t.Skip("ALTTP_RANDO_ROM not set")
+	}
+	sramPath := filepath.Join(t.TempDir(), "rando.srm")
+	if err := os.WriteFile(sramPath, make([]byte, 0x8000), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h, m := startMenusHeadlessROM(t, romPath, sramPath)
+	toFileSelect(t, h, m)
+
+	// a file made the game's way (the name entry, or the name the ROM forces), until the game starts:
+	press := func(k string) {
+		h.Do("input 1 %s", k)
+		h.Do("frame 3")
+		h.Do("input 1")
+		h.Do("frame 12")
+	}
+	press("a")
+	h.Do("frame 60")
+	// the name entry: a character, then START, which ends it in the US version and in the JP version takes the
+	// cursor to END, which A ends it with:
+	press("a")
+	press("start")
+	press("a")
+	for i := 0; i < 600 && h.Read(0x7E0010, 1)[0] <= 0x04; i++ {
+		h.Do("frame 1")
+	}
+	if b := h.Read(0x7003E1, 2); binary.LittleEndian.Uint16(b) != 0x55AA && binary.LittleEndian.Uint16(h.Read(0x7003E5, 2)) != 0x55AA {
+		if os.Getenv("SCREENSHOT") != "" {
+			h.Do("screenshot %s", os.Getenv("SCREENSHOT"))
+		}
+		t.Fatalf("no file made (module $%02x $%02x)", h.Read(0x7E0010, 1)[0], h.Read(0x7E0011, 1)[0])
+	}
+	// its items and the long name, with z3randomizer's checksum (which adds up its save data at $500-$14FF too):
+	sram := h.Read(0x700000, 0x1500)
+	was := bytes.Clone(sram)
+	if !bytes.Contains(m.rom, randoValidateSRAM) {
+		t.Skip("not a z3randomizer ROM: no ValidateSRAM")
+	}
+	// sword, shield, mail, bow, boomerang, hookshot, bombs, powder, fire rod, lamp, hammer, flute, book, cape, the
+	// hearts, rupees, arrows, pendants and crystals, what z3randomizer tracks, and its count at $470:
+	for o, v := range map[int]byte{0x340: 3, 0x341: 2, 0x342: 1, 0x343: 10, 0x344: 2, 0x345: 1, 0x34A: 1,
+		0x34B: 1, 0x34C: 3, 0x34E: 1, 0x352: 1, 0x359: 2, 0x35A: 2, 0x35B: 1, 0x354: 1, 0x355: 1, 0x356: 1,
+		0x357: 1, 0x35C: 3, 0x35D: 6, 0x36C: 0x60, 0x36D: 0x58, 0x360: 0x2C, 0x361: 0x01, 0x362: 0x2C, 0x363: 0x01,
+		0x374: 0x05, 0x37A: 0x45, 0x377: 30, 0x38C: 0xD4, 0x38E: 0x40, 0x470: 7} {
+		sram[o] = v
+	}
+	for i := 0; i < 12; i++ {
+		binary.LittleEndian.PutUint16(sram[0x500+i*2:], 0x20+uint16(i))
+	}
+	binary.LittleEndian.PutUint16(sram[0x4FE:], 0x5A5A-randoSaveSum(sram))
+	for i := 0; i < len(sram); i += 0x40 {
+		if !bytes.Equal(sram[i:i+0x40], was[i:i+0x40]) {
+			h.Do("write $%06x %x", 0x700000+i, sram[i:i+0x40])
+		}
+	}
+	h.Do("reset")
+	toFileSelect(t, h, m)
+	h.Do("frame 20")
+
+	st := fileSelectState(h)
+	t.Logf("module $%02x $%02x cursors % x", st.Module, st.SubModule, st.Cursors)
+	s, err := m.FileSelect(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.Do("frame 1")
+	if os.Getenv("SCREENSHOT") != "" {
+		h.Do("screenshot %s", os.Getenv("SCREENSHOT"))
+	}
+	compareScreen(t, h, "rando", s, m.e.a.fileSelectSteps == 0)
 }

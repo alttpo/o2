@@ -1,6 +1,7 @@
 package underworldmap
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
 	"sync"
@@ -56,6 +57,8 @@ type fileSelect struct {
 	e    *emu
 	err  error
 	memo map[uint64]*PPUScreen
+	// randoChecksum is whether the ROM checks the first slot with z3randomizer's checksum (randoSaveSum):
+	randoChecksum bool
 }
 
 // maxFileSelectScreens is the most screens kept drawn:
@@ -66,7 +69,6 @@ const (
 	saveSlotSize   = 0x500
 	saveSlots      = 3
 	saveBackupOffs = 0xF00
-	saveMarkOffs   = 0x3E5 // $55AA in a slot in use
 	saveChecksum   = 0x4FE
 )
 
@@ -92,6 +94,7 @@ func (m *Menus) FileSelect(st FileSelectState) (*PPUScreen, error) {
 		copy(e.sys.WRAM[0xC500:0xC700], e.sys.WRAM[0xC300:0xC500])
 		e.snapWRAM, e.snapPPU = e.sys.WRAM, *e.ppu
 		fs.e = e
+		fs.randoChecksum = bytes.Contains(m.rom, randoValidateSRAM)
 	})
 	if fs.err != nil {
 		return nil, fs.err
@@ -115,7 +118,8 @@ func (m *Menus) FileSelect(st FileSelectState) (*PPUScreen, error) {
 }
 
 // writeSaveFiles writes the save files of st into the cart's SRAM, each in use with a good checksum, so that the
-// file select takes them.
+// file select takes them. A slot not in use is kept as sent: z3randomizer keeps the file's name where the second
+// slot starts (ExtendedFileNameSRAM, $700500), which its file select shows.
 func (fs *fileSelect) writeSaveFiles(st *FileSelectState) {
 	sram := fs.e.sys.SRAM[:]
 	clear(sram[:0x2000])
@@ -123,8 +127,12 @@ func (fs *fileSelect) writeSaveFiles(st *FileSelectState) {
 		o := k * saveSlotSize
 		slot := sram[o : o+saveSlotSize]
 		copy(slot, slice(st.SaveFiles, o, saveSlotSize))
-		if binary.LittleEndian.Uint16(slot[saveMarkOffs:]) != 0x55AA {
-			clear(slot)
+		if binary.LittleEndian.Uint16(slot[fs.e.a.saveMark:]) != 0x55AA {
+			continue
+		}
+		if k == 0 && fs.randoChecksum {
+			// once its data, where the other slots are, is in:
+			defer func() { binary.LittleEndian.PutUint16(slot[saveChecksum:], 0x5A5A-randoSaveSum(sram)) }()
 			continue
 		}
 		sum := uint16(0)
@@ -134,6 +142,29 @@ func (fs *fileSelect) writeSaveFiles(st *FileSelectState) {
 		binary.LittleEndian.PutUint16(slot[saveChecksum:], 0x5A5A-sum)
 		copy(sram[saveBackupOffs+o:], slot)
 	}
+}
+
+// z3randomizer keeps one file, in the first slot, and its own save data from $700500 to $7014FF (where the other
+// slots are in the vanilla game; ExtendedSaveDataSRAM), which its checksum adds up too, with the carries
+// (ValidateSRAM: CLC once, then ADC from the last word to the first of the slot, then of its data). A file whose
+// checksum is bad it replaces with its backup, which the emulator doesn't have.
+var randoValidateSRAM = []byte{0xC2, 0x30, 0x7B, 0x18, 0xA2, 0xFC, 0x04, 0x7F, 0x00, 0x00, 0x70, 0xCA, 0xCA, 0x10, 0xF8,
+	0xA2, 0xFE, 0x0F, 0x7F, 0x00, 0x05, 0x70, 0xCA, 0xCA, 0x10, 0xF8}
+
+// randoSaveSum is what z3randomizer's ValidateSRAM adds up of sram.
+func randoSaveSum(sram []byte) uint16 {
+	a, c := uint32(0), uint32(0)
+	add := func(o int) {
+		a += uint32(binary.LittleEndian.Uint16(sram[o:])) + c
+		c, a = a>>16, a&0xFFFF
+	}
+	for o := 0x4FC; o >= 0; o -= 2 {
+		add(o)
+	}
+	for o := 0x500 + 0xFFE; o >= 0x500; o -= 2 {
+		add(o)
+	}
+	return uint16(a)
 }
 
 // frame runs a frame of the module in $10, pressing newH and newL ($F4, $F6), with the OAM buffer cleared first as
@@ -148,6 +179,10 @@ func (fs *fileSelect) frame(newH, newL uint8) error {
 	w[0x1A]++
 	return fs.e.call(fs.e.pcModuleFrame)
 }
+
+// sub is US 1.0's file select submodule n in the version of the game run (see romAddresses.fileSelectSteps): n for
+// US, one less for JP, which has no submodule uploading the background.
+func (fs *fileSelect) sub(n uint8) uint8 { return n - 1 + fs.e.a.fileSelectSteps }
 
 // until runs frames until the module is m at submodule sub, at most n.
 func (fs *fileSelect) until(m, sub uint8, n int) error {
@@ -188,7 +223,7 @@ func (fs *fileSelect) run(st *FileSelectState) (*PPUScreen, error) {
 	w[0x94], w[0x1C], w[0x1D], w[0x99], w[0x9A] = 0x09, 0x15, 0x00, 0x02, 0x22
 	w[0x10], w[0x11], w[0xB0] = 0x01, 0x00, 0x00
 	// the file select's menu:
-	if err := fs.until(0x01, 0x05, 32); err != nil {
+	if err := fs.until(0x01, fs.sub(0x05), 32); err != nil {
 		return nil, err
 	}
 	cursor := st.Cursors[0]
@@ -198,15 +233,15 @@ func (fs *fileSelect) run(st *FileSelectState) (*PPUScreen, error) {
 		if err := fs.pressAt(3); err != nil {
 			return nil, err
 		}
-		if err := fs.until(0x02, 0x03, 32); err != nil {
+		if err := fs.until(0x02, fs.sub(0x03), 32); err != nil {
 			return nil, err
 		}
-		if st.SubModule >= 0x04 {
+		if st.SubModule >= fs.sub(0x04) {
 			if err := fs.pressAt(st.Cursors[4] >> 1); err != nil {
 				return nil, err
 			}
 		}
-		if st.SubModule >= 0x05 {
+		if st.SubModule >= fs.sub(0x05) {
 			// the target's place among the two others:
 			if err := fs.pressAt(copyTargetChoice(st.Cursors[4]>>1, st.Cursors[2]>>1)); err != nil {
 				return nil, err
@@ -217,10 +252,10 @@ func (fs *fileSelect) run(st *FileSelectState) (*PPUScreen, error) {
 		if err := fs.pressAt(4); err != nil {
 			return nil, err
 		}
-		if err := fs.until(0x03, 0x03, 32); err != nil {
+		if err := fs.until(0x03, fs.sub(0x03), 32); err != nil {
 			return nil, err
 		}
-		if st.SubModule >= 0x04 {
+		if st.SubModule >= fs.sub(0x04) {
 			if err := fs.pressAt(st.SubSubModule); err != nil {
 				return nil, err
 			}
@@ -236,21 +271,24 @@ func (fs *fileSelect) run(st *FileSelectState) (*PPUScreen, error) {
 		if err := fs.pressAt(slot); err != nil {
 			return nil, err
 		}
-		if err := fs.until(0x04, 0x03, 32); err != nil {
+		if err := fs.until(0x04, fs.sub(0x03), 32); err != nil {
 			return nil, err
 		}
 		// the name entered so far, drawn as NameFile_DrawSelectedCharacter draws each character:
-		name := slice(st.SaveFiles, o+0x3D9, 12)
-		for k := 0; k < 6; k++ {
+		// (6 characters, 4 in the JP version, up to the slot's mark):
+		a := e.a
+		name := slice(st.SaveFiles, o+0x3D9, a.saveMark-0x3D9)
+		for k := 0; k < len(name)/2; k++ {
 			chr := binary.LittleEndian.Uint16(name[k*2:])
-			if chr == 0 || chr == 0xA9 {
-				// a blank, which the screen leaves as it was drawn:
+			if chr == a.nameBlank || chr == 0 && a.nameBlank == 0x00A9 {
+				// a blank, which the screen leaves as it was drawn (0 too in the US version; in the JP version it's
+				// the first character):
 				continue
 			}
 			binary.LittleEndian.PutUint16(e.sys.SRAM[o+0x3D9+k*2:], chr)
-			a := 0x6184 + k*2
-			e.setVRAMWord(a, 0x1800|chr)
-			e.setVRAMWord(a+0x20, (0x1800|chr)+0x10)
+			v := int(a.nameVRAM) + k*2
+			e.setVRAMWord(v, a.nameAttr|chr)
+			e.setVRAMWord(v+0x20, (a.nameAttr|chr)+0x10)
 		}
 		copy(w[0x0B10:], st.NameEntry[:])
 		binary.LittleEndian.PutUint16(w[0x0630:], st.NameScroll)

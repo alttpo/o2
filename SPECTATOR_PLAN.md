@@ -829,3 +829,17 @@ in parallel and a slow one never holds up the others.
     to watchers with the text state in `MsgMenuState` space 4 (the save data from $7EF000), and snapshots put it in
     the save data the text is drawn from. Checked against bsnes-headless with the JP ROM in module $1B. An o2 older
     than this rejects space 4.
+- [x] 25. The file select on JP 1.0 and on the randomizers built on it:
+  - JP 1.0 has a submodule less in each of the file select's modules (no `FileSelect_UploadFancyBackground` /
+    `NameFile_FillBackground` step): its menu is $01 $04, where the emulator waited for $05 and gave up, so views
+    showed the title card (`romAddresses.fileSelectSteps`). Its slots are marked in use at $3E1 (the name is 4
+    words), its deaths are at $401 and its name entry draws at VRAM $6075 with $1C00 (`saveMark`, `nameVRAM`,
+    `nameAttr`, `nameBlank`; its character 0 is the grid's first, not a blank).
+  - z3randomizer's file select (VT, door and overworld randomizers) shows the file's items, bottles, pendants,
+    crystals, equipment, rupees, bombs, arrows and long name: o2 now sends $340-$38F, $3D9-$3E6, $401-$406 and $470
+    of each slot and the long name at $500-$517 (`menuSaveFileSpans`, `menuSaveFileName`). Its checksum adds up its
+    save data at $500-$14FF too, with the carries (`ValidateSRAM`, found by its code; `randoSaveSum`), and a file
+    whose checksum is bad it replaces with its backup, so the emulator writes that checksum for such ROMs.
+  - `TestFileSelectMatchesGame` runs on JP 1.0 too, and `TestFileSelectRandoMatchesGame` (ALTTP_RANDO_ROM) makes a
+    file in the randomizer's game, gives it items and compares the file select with the game's: BG, OAM and CGRAM
+    match, but for JP palettes the title screen leaves black that nothing on the screen draws with.

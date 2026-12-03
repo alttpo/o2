@@ -52,9 +52,14 @@ var (
 	menuModuleSpans = []menuSpan{{0x0010, 2}, {0x00B0, 1}}
 	// the file select's cursors and the name entry's:
 	menuFileSelectSpans = []menuSpan{{0x00C8, 6}, {0x0B10, 7}, {0x0630, 2}, {0x0200, 2}}
-	// a save file's parts the file select shows, offsets in a slot of the cart's SRAM: sword, shield and armor
-	// ($359-$35B), the hearts ($36C), the name and the slot's mark ($3D9-$3E6), the deaths ($405):
-	menuSaveFileSpans = []menuSpan{{0x359, 3}, {0x36C, 1}, {0x3D9, 14}, {0x405, 2}}
+	// a save file's parts the file select shows, offsets in a slot of the cart's SRAM: the equipment ($340-$38F:
+	// sword, shield and armor, the hearts, and the items, rupees, bombs, arrows, pendants, crystals and what
+	// z3randomizer's file select tracks, which it shows), the name and the slot's mark ($3D9-$3E6, the mark at $3E1
+	// in the JP version, $3E5 in the US), the deaths ($401 in the JP version, $405 in the US) and z3randomizer's
+	// count it shows ($470):
+	menuSaveFileSpans = []menuSpan{{0x340, 0x50}, {0x3D9, 14}, {0x401, 6}, {0x470, 1}}
+	// z3randomizer's file name (ExtendedFileNameSRAM, 12 words), where the second slot starts in the vanilla game:
+	menuSaveFileName = menuSpan{0x500, 24}
 	// the player's name in the save data ($7EF3D9; 6 words, 4 in the JP version), which text shows:
 	menuSaveName = menuSpan{0x3D9, 12}
 )
@@ -188,10 +193,8 @@ func (g *Game) enqueueMenuReads(q []snes.Read) []snes.Read {
 		st := &g.menuState
 		if st.saveFilesFrame--; st.saveFilesFrame <= 0 {
 			st.saveFilesFrame = menuSaveFilesReadEvery
-			for k := 0; k < saveSlots; k++ {
-				for _, s := range menuSaveFileSpans {
-					q = g.readEnqueue(q, menuSaveSlotPak(k, s.offs), s.n, nil)
-				}
+			for _, s := range menuSaveFileSpansAll {
+				q = g.readEnqueue(q, menuSaveSlotPak(0, s.offs), s.n, nil)
 			}
 		}
 	default:
@@ -267,7 +270,7 @@ var menuSaveFileSpansAll = func() (spans []menuSpan) {
 			spans = append(spans, menuSpan{uint16(k*saveSlotSize) + s.offs, s.n})
 		}
 	}
-	return
+	return append(spans, menuSaveFileName)
 }()
 
 // sendMenuState sends the menu state of the local player to the clients watching it, and gives it to a view of its

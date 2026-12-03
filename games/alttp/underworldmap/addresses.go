@@ -79,6 +79,17 @@ type romAddresses struct {
 	// the intro's routine that builds the messages' pointers in WRAM ($7F71C0) and loads the palettes (JSL; US
 	// Intro_LoadTextAndPalettes, JP Intro_CreateTextPointers), which the texts need:
 	createTextPointers uint32
+
+	// fileSelectSteps is how many submodules the file select's modules ($01-$04) have before the ones a player
+	// chooses in, past those JP 1.0 has: US 1.0 uploads the screen's background (FileSelect_UploadFancyBackground,
+	// NameFile_FillBackground) in a submodule of its own in each, so its menu is submodule $05 where JP's is $04:
+	fileSelectSteps uint8
+	// saveMark is the offset in a save slot of $55AA, which marks it in use: after the name, which is 4 words in JP
+	// 1.0 and 6 in US 1.0:
+	saveMark int
+	// the name entry's name (NameFile_DrawSelectedCharacter): the VRAM word of its first character's top half (the
+	// next at +2, the bottom half at +$20), the bits ORed into the save's characters, and the blank character:
+	nameVRAM, nameAttr, nameBlank uint16
 }
 
 var (
@@ -115,6 +126,10 @@ var (
 		roomsWithPitDamage:            0x00_990C,
 		roomsWithPitDamageCount:       57,
 		createTextPointers:            0x02_8022,
+		saveMark:                      0x3E1,
+		nameVRAM:                      0x6075,
+		nameAttr:                      0x1C00,
+		nameBlank:                     0x018C,
 	}
 	romUS10 = romAddresses{
 		name:                          "US 1.0",
@@ -149,6 +164,11 @@ var (
 		roomsWithPitDamage:            0x00_990C,
 		roomsWithPitDamageCount:       57,
 		createTextPointers:            0x02_8116,
+		fileSelectSteps:               1,
+		saveMark:                      0x3E5,
+		nameVRAM:                      0x6184,
+		nameAttr:                      0x1800,
+		nameBlank:                     0x00A9,
 	}
 )
 
