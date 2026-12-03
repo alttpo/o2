@@ -1,6 +1,7 @@
 package spectate
 
 import (
+	"encoding/binary"
 	"o2/games/alttp/underworldmap"
 	"os"
 	"testing"
@@ -328,11 +329,11 @@ func TestDrawOAM_DropSlots(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := NewHub(rom, nil)
-	d := h.dropGfx()
-	if d == nil {
+	if _, ok := underworldmap.FindDropGfxTables(rom); !ok {
 		t.Skip("no standing items' graphics slots in the ROM")
 	}
+	h := NewHub(rom, nil)
+	d := h.dropGfx()
 	// the hammer in the underworld's slot 5, whose VRAM is chrs $EE-$EF and $FE-$FF; a narrow item's two 8x8
 	// entries, as DrawPotItem draws them:
 	p := &PlayerSnapshot{InGame: true, Location: 0x0100EA, OAMAt: time.Now(), PalMask: 0xFF,
@@ -375,4 +376,69 @@ func TestDrawOAM_DropSlots(t *testing.T) {
 	check("hammer", func(c uint16) []byte { return want[c] })
 	p.DropSlots[5] = 0
 	check("empty slot", func(c uint16) []byte { return common[int(c)*32 : int(c)*32+32] })
+}
+
+// A randomizer's shop's items: the second item's graphics, uploaded to !FREE_TILE + 32 words (OBJ chrs $1C8-$1C9 and
+// $1D8-$1D9), show in place of the room's sprite sheets' chrs there; without them, the sheets' show.
+func TestDrawOAM_ShopGfx(t *testing.T) {
+	path := os.Getenv("ALTTP_RANDO_ROM")
+	if path == "" {
+		t.Skip("ALTTP_RANDO_ROM not set")
+	}
+	rom, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := NewHub(rom, nil)
+	d := h.dropGfx()
+	if d == nil {
+		t.Fatal("no shop item graphics in the ROM")
+	}
+	// a bow's graphics (StandingItemGraphicsOffsets' value for item $0B), as the shop's second item:
+	tb, _ := underworldmap.FindShopGfxTables(rom)
+	src := binary.LittleEndian.Uint16(rom[(tb.Offsets>>16&0x7F)<<15|tb.Offsets&0x7FFF+0x0B*2:])
+	p := &PlayerSnapshot{InGame: true, Location: 0x010110, OAMAt: time.Now(), PalMask: 0xFF,
+		OAM: []Sprite{{B: [5]uint8{40, 40, 0xC8, 0x23, 0}}, {B: [5]uint8{48, 40, 0xC9, 0x23, 0}},
+			{B: [5]uint8{40, 48, 0xD8, 0x23, 0}}, {B: [5]uint8{48, 48, 0xD9, 0x23, 0}}}}
+	p.ShopGfx[1], p.ShopGfx[underworldmap.ShopItemsMax+1] = src, tb.FreeTile+0x20
+	for k := range p.Palettes[1] {
+		p.Palettes[1][k] = uint16(k)
+	}
+	want := map[uint16][]byte{}
+	d.Upload(src, tb.FreeTile+0x20, func(c uint16, tile []byte) { want[c] = tile })
+	if len(want) != 4 || want[0x1C8] == nil || want[0x1D9] == nil {
+		t.Fatalf("the upload's chrs %v; want $1C8-$1C9, $1D8-$1D9", want)
+	}
+	// sheets' chrs whose tiles are all colour 15, which the item's chrs must not show:
+	objChr := make([]byte, 0x200*32)
+	for i := range objChr {
+		objChr[i] = 0xFF
+	}
+	var cgram [0x100]uint16
+	check := func(name string, tile func(c uint16) []byte) {
+		t.Helper()
+		var sp spritePlane
+		sp.drawOAM(p, 0, 0, &cgram, make([]byte, CommonChrSize), objChr, nil, d)
+		for _, e := range p.OAM {
+			tl := tile(0x100 | uint16(e.B[2]))
+			for y := 0; y < 8; y++ {
+				for x := 0; x < 8; x++ {
+					bit := 7 - x
+					v := uint32(tl[y*2]>>bit&1) | uint32(tl[y*2+1]>>bit&1)<<1 | uint32(tl[16+y*2]>>bit&1)<<2 |
+						uint32(tl[16+y*2+1]>>bit&1)<<3
+					px := sp[(int(e.B[1])+y)*underworldmap.ViewWidth+int(e.B[0])+x]
+					got := uint32(0)
+					if px&spriteOpaque != 0 {
+						got = px & 0x7FFF
+					}
+					if got != v {
+						t.Fatalf("%s: chr $1%02x pixel (%d,%d): colour %d; want %d", name, e.B[2], x, y, got, v)
+					}
+				}
+			}
+		}
+	}
+	check("bow", func(c uint16) []byte { return want[c] })
+	p.ShopGfx = [2 * underworldmap.ShopItemsMax]uint16{}
+	check("no shop", func(c uint16) []byte { return objChr[int(c)*32 : int(c)*32+32] })
 }

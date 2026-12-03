@@ -851,3 +851,16 @@ in parallel and a slow one never holds up the others.
     to $10 and the emulator now does too. The tests compare the chrs of every BG tile and sprite on screen with the
     game's VRAM; rendered with the views' `renderPPU`, the randomizer's file select matches bsnes's screenshot but
     for the colour ramp's rounding.
+- [x] 26. The randomizers' shops' items (VT, door and overworld randomizers): z3randomizer's shopkeeper.asm queues
+  each item's 2x2 chrs for the NMI as the shopkeeper spawns (`SetupTileTransfer`: the item's
+  StandingItemGraphicsOffsets value on ItemGFXStack, $7ECB00, and VRAM $5C60 + 32 words per item, $5A40 for shops
+  with ShopType's bit 4, on ItemTargetStack, $7ECB40), and draws the items with OBJ chrs $1C6/$1C8/$1CA, so views
+  drew the room's sprite sheets' tiles there. The OAM copy now carries ShopId and ShopType ($7F5050) and the stacks'
+  first 8 entries (3 more DMAs; budget 1024 cycles). The stacks keep their entries after the NMI empties them, so o2
+  sends the shop's uploads (the lowest entry for each item's target) only while its player is in the shop's room
+  (ShopTable's row for ShopId), as WRAM values at keys of their own (`spectate.ShopGfxKey`), 0s otherwise; views
+  draw them with `underworldmap.DropGfx`'s `Upload`, which now exists for ROMs with shops but no standing item
+  slots too. `TestShopGfx` runs the ROM's `SpritePrep_ShopKeeper` and `TransferItemToVRAM` for ShopTable's first shops
+  and compares the VRAM with the chrs views draw; `TestDrawOAM_ShopGfx`, `TestShopUploads_OnlyInTheShop` (all
+  ALTTP_RANDO_ROM; checked on VT, DR 1.5.6 and ORAVT ROMs). Not covered: something else queuing graphics in the
+  shop's room before its items (a pot's item in DR) takes their entries; potions draw chr $1C0 from the room's sheets.

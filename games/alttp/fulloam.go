@@ -50,7 +50,10 @@ const (
 	// byte per entry (size << 1 | x bit 8), then the scroll offsets they were drawn with (x, y), the sprite sheets of
 	// name table 1 (sprite_gfx_subset_0..3), the item selected ($0202, and $0203) for the views' HUD, a count of
 	// the copies, then the standing items' graphics slots of the door and overworld randomizers
-	// (underworldmap.DropSlotsWRAM, which views draw those items' chrs from; see underworldmap/dropgfx.go):
+	// (underworldmap.DropSlotsWRAM, which views draw those items' chrs from; see underworldmap/dropgfx.go), then the
+	// randomizers' shop (ShopId and ShopType, underworldmap.ShopIDWRAM) and the first fullOAMShopEntries entries of the
+	// item graphics they queue for the NMI (ItemGFXStack, then ItemTargetStack), which views draw the shop's items'
+	// chrs from (see underworldmap/shopgfx.go):
 	fullOAMEntries = 0
 	fullOAMExt     = fullOAMEntries + 0x200
 	fullOAMScroll  = fullOAMExt + 0x80
@@ -58,7 +61,13 @@ const (
 	fullOAMItem    = fullOAMSheets + 4
 	fullOAMCount   = fullOAMItem + 2
 	fullOAMDrops   = fullOAMCount + 1
-	fullOAMSize    = fullOAMDrops + underworldmap.DropSlotsMax
+	fullOAMShop    = fullOAMDrops + underworldmap.DropSlotsMax
+	fullOAMSources = fullOAMShop + 2
+	fullOAMTargets = fullOAMSources + 2*fullOAMShopEntries
+	fullOAMSize    = fullOAMTargets + 2*fullOAMShopEntries
+	// fullOAMShopEntries is how many of the stacks' entries the copy has: a shop's items are the first ones the room
+	// queues as it loads:
+	fullOAMShopEntries = 8
 	// spriteSheetsWRAM is sprite_gfx_subset_0..3, the sheets InitializeTilesets loaded into name table 1:
 	spriteSheetsWRAM = 0x7EC2FC
 	// o2 reads it in reads of at most fullOAMReadSize bytes:
@@ -69,9 +78,9 @@ const (
 	// fullOAMPaletteRefresh is how often the palettes it uses are sent again:
 	fullOAMPaletteRefresh = 64
 	// fullOAMCopyCycles is the time check's budget for the copy (lagcheck.go), in cycles of 8 master clocks: the DMAs
-	// of 655 bytes take 655 of them (8 master clocks a byte), which the test emulator doesn't count, and the rest 235
+	// of 689 bytes take 689 of them (8 master clocks a byte), which the test emulator doesn't count, and the rest 335
 	// (lagcheck_test.go):
-	fullOAMCopyCycles = 940
+	fullOAMCopyCycles = 1024
 )
 
 // the copy is between the SRAM stub and the patch signature:
@@ -144,6 +153,33 @@ func emitFullOAMCopy(a *asm.Emitter) {
 	a.LDA_imm16_w(underworldmap.DropSlotsMax)
 	a.STA_abs(0x4355)
 	a.STX_abs(0x420B)
+	a.Comment("the randomizers' shop, ShopId and ShopType, from WRAM bank $7F:")
+	a.LDA_imm16_w(uint16(underworldmap.ShopIDWRAM & 0xFFFF))
+	a.STA_abs(0x2181)
+	a.LDX_imm8_b(0x01)
+	a.STX_abs(0x2183)
+	a.LDA_imm16_w(uint16((fullOAMAddr + fullOAMShop) & 0xFFFF))
+	a.STA_abs(0x4352)
+	a.LDA_imm16_w(2)
+	a.STA_abs(0x4355)
+	a.LDX_imm8_b(0x20)
+	a.STX_abs(0x420B)
+	a.Comment("the item graphics queued for the NMI, ItemGFXStack then ItemTargetStack, from WRAM bank $7E:")
+	a.LDX_imm8_b(0x00)
+	a.STX_abs(0x2183)
+	a.LDX_imm8_b(0x20)
+	for _, w := range []struct{ from, to uint32 }{
+		{underworldmap.ItemGFXStackWRAM, fullOAMSources},
+		{underworldmap.ItemTargetStackWRAM, fullOAMTargets},
+	} {
+		a.LDA_imm16_w(uint16(w.from & 0xFFFF))
+		a.STA_abs(0x2181)
+		a.LDA_imm16_w(uint16((fullOAMAddr + w.to) & 0xFFFF))
+		a.STA_abs(0x4352)
+		a.LDA_imm16_w(2 * fullOAMShopEntries)
+		a.STA_abs(0x4355)
+		a.STX_abs(0x420B)
+	}
 	a.SEP(0x20)
 	a.LDA_long(fullOAMAddr + fullOAMCount)
 	a.INC()
@@ -173,6 +209,9 @@ type fullOAMState struct {
 	// the standing items' graphics slots last sent with it, if dropsSent:
 	drops     [underworldmap.DropSlotsMax]byte
 	dropsSent bool
+	// the shop's items' graphics last sent with it, if shopSent:
+	shop     [2 * underworldmap.ShopItemsMax]uint16
+	shopSent bool
 }
 
 // fullOAMWanted reports whether the patch should copy the OAM table: while other clients watch the local player, or a
@@ -303,7 +342,7 @@ func (g *Game) sendFullOAM() {
 		audience++
 	}
 	if audience > s.audience {
-		s.sent, s.paletteSent, s.itemSent, s.dropsSent = changeSender{}, [8]bool{}, false, false
+		s.sent, s.paletteSent, s.itemSent, s.dropsSent, s.shopSent = changeSender{}, [8]bool{}, false, false, false
 	}
 	s.audience = audience
 
@@ -317,6 +356,12 @@ func (g *Game) sendFullOAM() {
 	drops := [underworldmap.DropSlotsMax]byte(s.buf[fullOAMDrops:])
 	if g.dropSlotsOK {
 		_, _ = h.Write(drops[:])
+	}
+	shop := g.shopUploads(s.buf[:])
+	if g.shopGfxOK {
+		for _, v := range shop {
+			_, _ = h.Write([]byte{uint8(v), uint8(v >> 8)})
+		}
 	}
 	var used [8]bool
 	for _, e := range entries {
@@ -363,6 +408,12 @@ func (g *Game) sendFullOAM() {
 		}
 		_ = m.add(func(w io.Writer) error { return SerializeWRAMValues(w, underworldmap.DropSlotsWRAM, v[:]) })
 	}
+	if g.shopGfxOK && (refresh || !s.shopSent || s.shop != shop) {
+		// the graphics of the shop's items, for the views to draw their chrs (underworldmap.DropGfx's Upload), as WRAM
+		// values at keys of their own (spectate.ShopGfxKey):
+		s.shop, s.shopSent = shop, true
+		_ = m.add(func(w io.Writer) error { return SerializeWRAMValues(w, spectate.ShopGfxKey, shop[:]) })
+	}
 	if err := m.add(func(w io.Writer) error { return SerializeOAM(w, xoffs, yoffs, sheets, entries) }); err != nil {
 		g.log.Printf("alttp: oam: %v\n", err)
 		return
@@ -373,6 +424,29 @@ func (g *Game) sendFullOAM() {
 	if self {
 		g.spectateSelfSent(nil, m.Bytes())
 	}
+}
+
+// shopUploads returns the source and target of each of the randomizer's shop's items' graphics (see
+// underworldmap/shopgfx.go), from the OAM table's copy buf, as spectate.ShopGfxKey sends them: the sources, then the
+// targets; all 0 unless the local player is in the shop that queued them.
+func (g *Game) shopUploads(buf []byte) (v [2 * underworldmap.ShopItemsMax]uint16) {
+	if !g.shopGfxOK {
+		return
+	}
+	id, shopType := buf[fullOAMShop], buf[fullOAMShop+1]
+	loc := g.local.Location
+	if shopType == 0xFF || loc&0x010000 == 0 || !g.shopGfx.InShop(g.rom.Contents, id, uint16(loc)) {
+		return
+	}
+	var sources, targets [fullOAMShopEntries]uint16
+	for i := range sources {
+		sources[i] = binary.LittleEndian.Uint16(buf[fullOAMSources+2*i:])
+		targets[i] = binary.LittleEndian.Uint16(buf[fullOAMTargets+2*i:])
+	}
+	src, target := g.shopGfx.ShopUploads(shopType, sources[:], targets[:])
+	copy(v[:], src[:])
+	copy(v[underworldmap.ShopItemsMax:], target[:])
+	return
 }
 
 // sendWatchers sends a game packet to the clients watching the local player (broadcast-watchers).

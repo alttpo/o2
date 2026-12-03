@@ -33,6 +33,10 @@ type Game struct {
 	// dropSlotsOK is whether the ROM has the standing items' graphics slots (see underworldmap/dropgfx.go), which
 	// are sent with the whole OAM table:
 	dropSlotsOK bool
+	// shopGfx is where the ROM keeps its shops' item graphics (see underworldmap/shopgfx.go), if shopGfxOK, which are
+	// sent with the whole OAM table:
+	shopGfx   underworldmap.ShopGfxTables
+	shopGfxOK bool
 
 	// queue can be nil at any time
 	// queue is replaced (or cleared on disconnect) by other goroutines; access it with getQueue/setQueue:
@@ -357,6 +361,7 @@ func NewGame(rom *snes.ROM) (g *Game) {
 	g.initSerde()
 	g.altText, g.altTextOK = underworldmap.FindAltText(rom.Contents)
 	_, g.dropSlotsOK = underworldmap.FindDropGfxTables(rom.Contents)
+	g.shopGfx, g.shopGfxOK = underworldmap.FindShopGfxTables(rom.Contents)
 	g.fillRomFunctions()
 	g.initSpriteSync()
 	g.initSwordShieldGfx()

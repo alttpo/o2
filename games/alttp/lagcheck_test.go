@@ -206,6 +206,11 @@ func TestLagCheck_Budgets(t *testing.T) {
 			for i := 0; i < underworldmap.DropSlotsMax; i++ {
 				e.WRAM[underworldmap.DropSlotsWRAM+i] = uint8(0x10*k + i + 1)
 			}
+			// a randomizer's shop and the item graphics it queued:
+			e.WRAM[0x1_5050], e.WRAM[0x1_5051] = uint8(k), 0x03
+			for i := 0; i < 2*fullOAMShopEntries; i++ {
+				e.WRAM[0xCB00+i], e.WRAM[0xCB40+i] = uint8(0x20*k+i), uint8(0x80+0x20*k+i)
+			}
 		})
 	}
 
@@ -223,6 +228,11 @@ func TestLagCheck_Budgets(t *testing.T) {
 	if d := underworldmap.DropSlotsWRAM; !bytes.Equal(full[fullOAMDrops:fullOAMDrops+underworldmap.DropSlotsMax], e.WRAM[d:d+underworldmap.DropSlotsMax]) {
 		t.Errorf("the full OAM copy's standing item slots % x; want % x", full[fullOAMDrops:fullOAMDrops+underworldmap.DropSlotsMax],
 			e.WRAM[d:d+underworldmap.DropSlotsMax])
+	}
+	if !bytes.Equal(full[fullOAMShop:fullOAMShop+2], e.WRAM[0x1_5050:0x1_5052]) ||
+		!bytes.Equal(full[fullOAMSources:fullOAMSources+2*fullOAMShopEntries], e.WRAM[0xCB00:0xCB00+2*fullOAMShopEntries]) ||
+		!bytes.Equal(full[fullOAMTargets:fullOAMTargets+2*fullOAMShopEntries], e.WRAM[0xCB40:0xCB40+2*fullOAMShopEntries]) {
+		t.Errorf("the full OAM copy's shop % x; want the shop and the item graphics stacks", full[fullOAMShop:fullOAMSize])
 	}
 	if n := full[fullOAMCount]; n != 3 {
 		t.Errorf("the full OAM copy counted %d copies; want 3", n)

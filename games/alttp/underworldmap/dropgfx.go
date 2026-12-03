@@ -111,7 +111,7 @@ func FindDropGfxTables(rom []byte) (t DropGfxTables, ok bool) {
 	return t, true
 }
 
-// DropGfx draws the standing items' slots of a ROM that has them.
+// DropGfx draws the standing items' slots and the shops' items of a ROM that has them.
 type DropGfx struct {
 	t   DropGfxTables
 	rom []byte
@@ -119,12 +119,19 @@ type DropGfx struct {
 	big []byte
 }
 
-// NewDropGfx finds rom's standing items' graphics slots and builds BigDecompressionBuffer by running
-// DecompressAllItemGraphics.
+// NewDropGfx finds rom's standing items' graphics slots, or its shops' item graphics (ShopGfxTables) without them, and
+// builds BigDecompressionBuffer by running DecompressAllItemGraphics.
 func NewDropGfx(rom []byte) (*DropGfx, error) {
 	t, ok := FindDropGfxTables(rom)
 	if !ok {
-		return nil, errors.New("underworldmap: no standing item graphics slots in the ROM")
+		var s ShopGfxTables
+		if s, ok = FindShopGfxTables(rom); ok {
+			// no slots (UWCount and OWCount 0): only the shops' items, which have their sources already:
+			t = DropGfxTables{Offsets: s.Offsets, ROMBase: s.ROMBase, Decompress: s.Decompress}
+		}
+	}
+	if !ok {
+		return nil, errors.New("underworldmap: no standing item graphics slots or shop item graphics in the ROM")
 	}
 	a, err := addressesFor(rom)
 	if err != nil {
@@ -148,9 +155,10 @@ func (d *DropGfx) rom16(addr uint32) uint16 {
 	return uint16(d.rom[o]) | uint16(d.rom[o+1])<<8
 }
 
-// source returns the item's graphics, the top row at 0 and the bottom row at $200 (each 2 chrs), or nil.
-func (d *DropGfx) source(item uint8) []byte {
-	v := d.rom16(d.t.Offsets + uint32(item)*2)
+// source returns the graphics at v, a value of StandingItemGraphicsOffsets (an offset into ItemReceiptGraphicsROM,
+// or with bit 15 an address in BigDecompressionBuffer): the top row at 0 and the bottom row at $200 (each 2 chrs), or
+// nil.
+func (d *DropGfx) source(v uint16) []byte {
 	switch {
 	case v == 0:
 		return nil
@@ -168,6 +176,24 @@ func (d *DropGfx) source(item uint8) []byte {
 	}
 }
 
+// Upload calls f with each OBJ chr TransferItemToVRAM fills, and its tile (32 bytes, 4bpp), uploading the graphics at
+// src (a value of StandingItemGraphicsOffsets, as ItemGFXStack has it) to VRAM word address target (ItemTargetStack):
+// 2x2 chrs, the bottom row $100 words on.
+func (d *DropGfx) Upload(src, target uint16, f func(chr uint16, tile []byte)) {
+	g := d.source(src)
+	// OBJ chrs start at $4000, 16 words each:
+	if g == nil || target < 0x4000 || target >= 0x6000 || target&0x0F != 0 {
+		return
+	}
+	c := (target - 0x4000) / 16
+	for row := uint16(0); row < 2; row++ {
+		for col := uint16(0); col < 2; col++ {
+			o := int(row)*0x200 + int(col)*32
+			f(c+row*0x10+col, g[o:o+32])
+		}
+	}
+}
+
 // Chrs calls f with each OBJ chr the slots show and its tile (32 bytes, 4bpp): slots is DynamicDropGFXSlots, as the
 // player's WRAM has it, and underworld whether they are in the underworld (FreeUWGraphics), else in an area.
 func (d *DropGfx) Chrs(slots []uint8, underworld bool, f func(chr uint16, tile []byte)) {
@@ -179,22 +205,11 @@ func (d *DropGfx) Chrs(slots []uint8, underworld bool, f func(chr uint16, tile [
 		if slots[i] == 0 {
 			continue
 		}
-		src := d.source(slots[i])
-		if src == nil {
-			continue
-		}
-		// the slot's VRAM word address; OBJ chrs start at $4000, 16 words each:
+		// the slot's VRAM word address, in name table 0:
 		w := d.rom16(table + uint32(i)*2)
-		if w < 0x4000 || w >= 0x5000 || w&0x0F != 0 {
+		if w >= 0x5000 {
 			continue
 		}
-		c := (w - 0x4000) / 16
-		for row := uint16(0); row < 2; row++ {
-			for col := uint16(0); col < 2; col++ {
-				o := int(row)*0x200 + int(col)*32
-				// the DMA fills VRAM in order, the bottom row $100 words on:
-				f(c+row*0x10+col, src[o:o+32])
-			}
-		}
+		d.Upload(d.rom16(d.t.Offsets+uint32(slots[i])*2), w, f)
 	}
 }

@@ -78,6 +78,9 @@ type PlayerSnapshot struct {
 	// DropSlots are the items in a door or overworld randomizer's standing items' graphics slots, sent with the OAM
 	// table (underworldmap.DropSlotsWRAM), whose chrs the table's items on the floor show (underworldmap.DropGfx):
 	DropSlots [underworldmap.DropSlotsMax]uint8
+	// ShopGfx are the graphics a randomizer's shop the player is in uploaded for its items, sent with the OAM table
+	// (ShopGfxKey): the sources (ItemGFXStack values), then the VRAM targets, 0 for none (underworldmap/shopgfx.go):
+	ShopGfx [2 * underworldmap.ShopItemsMax]uint16
 	// Chrs are the bindings of chrs $00-$3F to fact tiles, Palettes the player's sprite palettes (those in PalMask
 	// received), and LinkFact and FollowerFact the facts' contents, nil until downloaded:
 	Chrs         [0x40]Chr
@@ -315,10 +318,16 @@ func (h *Hub) roomEntrance(room uint16) (uint8, bool) {
 	return 0, false
 }
 
-// dropGfx returns what draws the standing items' graphics slots, or nil if the ROM has none.
+// ShopGfxKey is the first of the WRAM keys a randomizer's shop's item graphics (PlayerSnapshot.ShopGfx) are sent at:
+// keys of their own, not the WRAM they come from (the stacks at underworldmap.ItemGFXStackWRAM).
+const ShopGfxKey = 0xCB00
+
+// dropGfx returns what draws the standing items' graphics slots and shops' items, or nil if the ROM has neither.
 func (h *Hub) dropGfx() *underworldmap.DropGfx {
 	h.dropsOnce.Do(func() {
-		if _, ok := underworldmap.FindDropGfxTables(h.rom); !ok {
+		_, drops := underworldmap.FindDropGfxTables(h.rom)
+		_, shops := underworldmap.FindShopGfxTables(h.rom)
+		if !drops && !shops {
 			return
 		}
 		d, err := underworldmap.NewDropGfx(h.rom)

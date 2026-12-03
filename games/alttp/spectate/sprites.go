@@ -91,17 +91,23 @@ func (sp *spritePlane) drawPlayer(p *PlayerSnapshot, cx, cy int, cgram *[0x100]u
 // $00-$3F as drawPlayer does, the rupees' chrs $0B and $1B (unless bound) from rupee (their tiles of the frame shown,
 // RupeeTiles), $40-$FF from the common chr table, and name table 1 from the room's or area's own sprite sheets
 // (objChr, Scene.ObjChr), but for the chrs of the items in the player's standing items' graphics slots (DropSlots),
-// which drops draws (nil for a ROM without them). It reports whether it drew a rupee, which animates.
+// and of a randomizer's shop's items (ShopGfx), which drops draws (nil for a ROM without them). It reports whether it
+// drew a rupee, which animates.
 func (sp *spritePlane) drawOAM(p *PlayerSnapshot, cx, cy int, cgram *[0x100]uint16, common, objChr, rupee []byte, drops *underworldmap.DropGfx) (rupees bool) {
 	pal := p.palettes(cgram)
 	var dropChrs map[uint16][]byte
 	if drops != nil {
-		drops.Chrs(p.DropSlots[:], p.InUnderworld(), func(c uint16, tile []byte) {
+		set := func(c uint16, tile []byte) {
 			if dropChrs == nil {
 				dropChrs = make(map[uint16][]byte)
 			}
 			dropChrs[c] = tile
-		})
+		}
+		const n = underworldmap.ShopItemsMax
+		for k := 0; k < n; k++ {
+			drops.Upload(p.ShopGfx[k], p.ShopGfx[n+k], set)
+		}
+		drops.Chrs(p.DropSlots[:], p.InUnderworld(), set)
 	}
 	sp.drawList(p.OAM, int(p.OAMXOffs)-cx, int(p.OAMYOffs)-cy, &pal, func(c uint16) []byte {
 		if t, ok := dropChrs[c]; ok {

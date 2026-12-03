@@ -355,6 +355,11 @@ func spectateSnapshot(s *spectate.PlayerSnapshot, i int, p *Player, link, follow
 			s.DropSlots[i] = uint8(w.Value)
 		}
 	}
+	for i := range s.ShopGfx {
+		if w, ok := p.WRAM[spectate.ShopGfxKey+uint16(i)]; ok && w != nil {
+			s.ShopGfx[i] = w.Value
+		}
+	}
 	if m := p.Menu; m != nil && !m.nameAt.IsZero() {
 		// the name, which the save data o2 sends the group leaves out, as the text the player watches shows it:
 		o := menuSaveName.offs
