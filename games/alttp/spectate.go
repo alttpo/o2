@@ -58,6 +58,11 @@ func (g *Game) SpectateHub() *spectate.Hub {
 			g.log.Printf("alttp: spectate: no common sprite chrs: %v\n", err)
 		} else {
 			v.hub.SetCommonChrs(t)
+			if b, err := g.gameOverChrs(); err != nil {
+				g.log.Printf("alttp: spectate: no game over chrs: %v\n", err)
+			} else {
+				v.hub.SetGameOverChrs(b)
+			}
 		}
 		if b, err := g.rupeeChrs(); err != nil {
 			g.log.Printf("alttp: spectate: no rupee chrs: %v\n", err)
@@ -92,31 +97,7 @@ func (g *Game) commonSpriteChrs() (t [3][]byte, err error) {
 	if !g.swordShield.ok {
 		return t, fmt.Errorf("sprite sheet routines not found in ROM")
 	}
-	// these sheets are stored as they are (0x600 bytes of 3bpp), which LoadCommonSprites converts straight from ROM:
-	sheet := func(n uint8) ([]byte, error) {
-		ss := &g.swordShield
-		b, ok1 := g.romU8(uint32(ss.sheetBank) + uint32(n))
-		h, ok2 := g.romU8(uint32(ss.sheetHigh) + uint32(n))
-		l, ok3 := g.romU8(uint32(ss.sheetLow) + uint32(n))
-		if !(ok1 && ok2 && ok3) {
-			return nil, fmt.Errorf("sprite sheet $%02x pointer not in ROM", n)
-		}
-		src := uint32(b)<<16 | uint32(h)<<8 | uint32(l)
-		buf := make([]byte, 0x600)
-		for i := range buf {
-			v, ok := g.romU8(src)
-			if !ok {
-				return nil, fmt.Errorf("sprite sheet $%02x data at $%06x not in ROM", n, src)
-			}
-			buf[i] = v
-			if src&0xFFFF == 0xFFFF {
-				src = (src&0xFF0000 + 0x010000) | 0x8000
-			} else {
-				src++
-			}
-		}
-		return buf, nil
-	}
+	sheet := g.plainSpriteSheet
 	low80, err := sheet(commonSheet80)
 	if err != nil {
 		return t, err
@@ -144,6 +125,52 @@ func (g *Game) commonSpriteChrs() (t [3][]byte, err error) {
 		t[k] = b
 	}
 	return t, nil
+}
+
+// plainSpriteSheet returns sprite sheet n as the ROM stores the sheets LoadCommonSprites and Graphics_LoadChrHalfSlot
+// convert straight from it (0x600 bytes of 3bpp, uncompressed).
+func (g *Game) plainSpriteSheet(n uint8) ([]byte, error) {
+	ss := &g.swordShield
+	b, ok1 := g.romU8(uint32(ss.sheetBank) + uint32(n))
+	h, ok2 := g.romU8(uint32(ss.sheetHigh) + uint32(n))
+	l, ok3 := g.romU8(uint32(ss.sheetLow) + uint32(n))
+	if !(ok1 && ok2 && ok3) {
+		return nil, fmt.Errorf("sprite sheet $%02x pointer not in ROM", n)
+	}
+	src := uint32(b)<<16 | uint32(h)<<8 | uint32(l)
+	buf := make([]byte, 0x600)
+	for i := range buf {
+		v, ok := g.romU8(src)
+		if !ok {
+			return nil, fmt.Errorf("sprite sheet $%02x data at $%06x not in ROM", n, src)
+		}
+		buf[i] = v
+		if src&0xFFFF == 0xFFFF {
+			src = (src&0xFF0000 + 0x010000) | 0x8000
+		} else {
+			src++
+		}
+	}
+	return buf, nil
+}
+
+// gameOverSheet is the sprite sheet whose first half (Graphics_LoadChrHalfSlot's half slot 15) the game over loads
+// over chrs $40-$5F for the GAME OVER letters (Death_Func6, until GameOver_Restore0D puts the misc sprites back):
+const gameOverSheet = 0x05
+
+// gameOverChrs returns the chrs $40-$5F the game over loads: the first 32 tiles of its sheet, as Do3To4High converts
+// them.
+func (g *Game) gameOverChrs() ([]byte, error) {
+	if !g.swordShield.ok {
+		return nil, fmt.Errorf("sprite sheet routines not found in ROM")
+	}
+	sheet, err := g.plainSpriteSheet(gameOverSheet)
+	if err != nil {
+		return nil, err
+	}
+	b := make([]byte, 0x40*32)
+	do3To4(b, sheet, true)
+	return b[:spectate.GameOverChrCount*32], nil
 }
 
 // rupeeSheet is the sprite sheet LoadItemGFXIntoWRAM4BPPBuffer decompresses the rupees' 3 frames from: tiles 0-2
@@ -230,7 +257,11 @@ func (g *Game) spectatePublish(now time.Time) {
 	}
 	for i := range g.players {
 		p := &g.players[i]
-		if p == g.local || p.Index() < 0 || p.Ttl <= 0 || !g.net.info[i].compatible {
+		if p == g.local || p.Index() < 0 || !g.net.info[i].compatible {
+			continue
+		}
+		// a player that went quiet is drawn only where it's watched (its file select), not in others' places:
+		if p.Ttl <= 0 && !slices.Contains(watched, p) {
 			continue
 		}
 		s := g.spectateSnap[i]
@@ -324,6 +355,11 @@ func spectateSnapshot(s *spectate.PlayerSnapshot, i int, p *Player, link, follow
 			s.DropSlots[i] = uint8(w.Value)
 		}
 	}
+	if m := p.Menu; m != nil && !m.nameAt.IsZero() {
+		// the name, which the save data o2 sends the group leaves out, as the text the player watches shows it:
+		o := menuSaveName.offs
+		copy(s.SRAM[o:o+uint16(menuSaveName.n)], m.save[o:])
+	}
 	if m := p.Menu; m != nil {
 		s.Menu = &spectate.MenuSnapshot{
 			Dungeon: binary.LittleEndian.Uint16(m.wram[0x040C:]), ItemAt: m.itemAt,
@@ -354,6 +390,11 @@ func spectateSnapshot(s *spectate.PlayerSnapshot, i int, p *Player, link, follow
 	}
 	if p.Room.valid {
 		s.ShuttersOpen, s.ShuttersRoom, s.ShuttersValid = p.Room.door == 0, p.Room.room, true
+	}
+	// a timestamp of 0 is the room as it loaded, before the player toggled anything (the overlay the room's tag picks
+	// isn't drawn until then):
+	if p.Star.valid && p.Star.ts != 0 {
+		s.StarOverlay, s.StarSwapped, s.StarRoom, s.StarValid = p.Star.overlay, p.Star.value&1 != 0, p.Star.room, true
 	}
 	// the sprites with their own tiles (the item held up or rising from a chest) in front of the others:
 	s.Sprites = make([]spectate.Sprite, 0, len(p.Sprites.tiled)+len(p.Sprites.list))
@@ -434,7 +475,7 @@ const underworldmapRoomFlagsSize = underworldmap.RoomFlagsOffs + underworldmap.R
 // spectateSelfMessages are the messages decoded into spectateSelf:
 var spectateSelfMessages = []MessageType{
 	MsgLocation, MsgLocationChanges, MsgSprites, MsgSpriteChrs, MsgSpritePalettes, MsgSRAM, MsgMap16, MsgManip,
-	MsgWRAM, MsgRoomState, MsgRoomDoors, MsgSpriteTiles, MsgTorches, MsgOAM, MsgMenuState,
+	MsgWRAM, MsgRoomState, MsgRoomDoors, MsgSpriteTiles, MsgTorches, MsgOAM, MsgMenuState, MsgStarSwitch,
 }
 
 // spectateSelfPlayer returns spectateSelf, making it the first time a view shows the local player, and catching it up
@@ -696,15 +737,36 @@ func (g *Game) spectatedPlayer(name string) *Player {
 	}
 	for i := range g.players {
 		p := &g.players[i]
-		if p.Index() < 0 || p.Ttl <= 0 || p.Name() != name || p == g.local {
-			continue
-		}
-		if pi := &g.net.info[i]; !pi.known || !pi.compatible {
+		if p.Name() != name || !g.spectatePresent(i) {
 			continue
 		}
 		return p
 	}
 	return nil
+}
+
+// spectatePresent reports whether remote player i can be watched: the server lists it in the group. A player sends
+// nothing to the group in the modules that aren't synced (the title, the file select, loading), so its time to live
+// runs out there, but it's still in the group, and the views show it (its file select comes to its watchers alone).
+func (g *Game) spectatePresent(i int) bool {
+	p := &g.players[i]
+	if p == g.local || p.Index() < 0 {
+		return false
+	}
+	pi := &g.net.info[i]
+	return pi.known && pi.compatible
+}
+
+// spectateAway returns the remote players the server lists that the players list leaves out, as they have sent
+// nothing for a while (see spectatePresent), for the Spectate page to show too.
+func (g *Game) spectateAway() []*Player {
+	var away []*Player
+	for i := range g.players {
+		if p := &g.players[i]; p.Ttl <= 0 && p.Name() != "" && g.spectatePresent(i) {
+			away = append(away, p)
+		}
+	}
+	return away
 }
 
 // spectatedSectors returns the sectors of the players the views show that are in a game, in the views' order and

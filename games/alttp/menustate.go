@@ -29,12 +29,14 @@ import (
 //     since views draw the text on by themselves between; and in a randomizer's ROM its own text, which the message
 //     shows in place of the game's while its flag is set (underworldmap.AltText: the dungeon item notices and the
 //     like), the flag and the text up to its end ($7F) in menuSpaceAltText, sent with the rest when either changes;
+//     and the player's name from the save data ($7EF3D9) in menuSpaceSave, which messages show (choosing where to
+//     start) and isn't in the save data o2 sends the group;
 //   - the file select ($01-$04): the cursors ($C8-$CD, in the main WRAM read already), the name being entered
 //     ($0B10-$0B16, $0630, and the slot it's for, $0200), and the save files' names, hearts, swords, shields, armor
 //     and deaths from the cart's SRAM.
 //
-// MsgMenuState: `space u8 (0 WRAM, 1 the cart's SRAM), n u8, n × (offset u16, length u8, bytes)`. alttpo never
-// watches, so never receives it.
+// MsgMenuState: `space u8 (0 WRAM, 1 the cart's SRAM, 2 o2's, 3 a randomizer's text, 4 the save data from $7EF000),
+// n u8, n × (offset u16, length u8, bytes)`. alttpo never watches, so never receives it.
 
 // menuSpan is a span of WRAM or SRAM that MsgMenuState carries.
 type menuSpan struct {
@@ -53,6 +55,8 @@ var (
 	// a save file's parts the file select shows, offsets in a slot of the cart's SRAM: sword, shield and armor
 	// ($359-$35B), the hearts ($36C), the name and the slot's mark ($3D9-$3E6), the deaths ($405):
 	menuSaveFileSpans = []menuSpan{{0x359, 3}, {0x36C, 1}, {0x3D9, 14}, {0x405, 2}}
+	// the player's name in the save data ($7EF3D9; 6 words, 4 in the JP version), which text shows:
+	menuSaveName = menuSpan{0x3D9, 12}
 )
 
 const (
@@ -63,6 +67,9 @@ const (
 	menuSpaceO2 = 2
 	// menuSpaceAltText is a randomizer's own text (see underworldmap.AltText): offset 0 its flag, then its buffer:
 	menuSpaceAltText = 3
+	// menuSpaceSave is the save data from $7EF000 (the player's name; menuSaveName):
+	menuSpaceSave = 4
+	saveDataSize  = 0x500
 	// the save slots, 0x500 bytes each from the cart's SRAM at $700000:
 	saveSlots    = 3
 	saveSlotSize = 0x500
@@ -87,8 +94,9 @@ type menuRemote struct {
 	sram [menuSRAMSize]byte
 	o2   [2]byte
 	alt  [1 + underworldmap.AltTextSize]byte
+	save [saveDataSize]byte
 	// when each kind last arrived (zero: never):
-	itemAt, textAt, fileSelectAt, saveFilesAt time.Time
+	itemAt, textAt, fileSelectAt, saveFilesAt, nameAt time.Time
 }
 
 // menuState is what the local player last sent of it.
@@ -311,7 +319,8 @@ func (g *Game) sendMenuState() {
 		st.menuTextParent(t)
 		copy(key[0x23:], st.o2[:])
 		alt, altSpans := g.menuAltText()
-		h, full := hash64(append(key[:], alt...)), hash64(t)
+		name := g.wram[0xF000+uint32(menuSaveName.offs) : 0xF000+uint32(menuSaveName.offs)+uint32(menuSaveName.n)]
+		h, full := hash64(append(append(key[:], alt...), name...)), hash64(t)
 		st.textAge++
 		if !st.textControlOK || st.textControl != h || full != st.textFull && st.textAge >= menuTextEvery ||
 			st.textAge >= menuRefresh {
@@ -326,6 +335,9 @@ func (g *Game) sendMenuState() {
 					return SerializeMenuState(w, menuSpaceAltText, alt, altSpans)
 				})
 			}
+			_ = m.add(func(w io.Writer) error {
+				return SerializeMenuState(w, menuSpaceSave, g.wram[0xF000:0xF000+saveDataSize], []menuSpan{menuSaveName})
+			})
 			st.textControl, st.textFull, st.textControlOK, st.textAge = h, full, true, 0
 		}
 	case menuInFileSelect(local.Module):
@@ -387,6 +399,8 @@ func (g *Game) DeserializeMenuState(p *Player, r io.Reader) (err error) {
 		mem = p.Menu.o2[:]
 	case menuSpaceAltText:
 		mem = p.Menu.alt[:]
+	case menuSpaceSave:
+		mem = p.Menu.save[:]
 	default:
 		return fmt.Errorf("error deserializing menu state: space %d", space)
 	}
@@ -405,6 +419,10 @@ func (g *Game) DeserializeMenuState(p *Player, r io.Reader) (err error) {
 		}
 		if space == menuSpaceSRAM {
 			p.Menu.saveFilesAt = now
+			continue
+		}
+		if space == menuSpaceSave {
+			p.Menu.nameAt = now
 			continue
 		}
 		if space == menuSpaceO2 || space == menuSpaceAltText {

@@ -241,6 +241,9 @@ func (l *Loader) load(key SceneKey, sram []byte) (s *Scene, err error) {
 	}
 	s = e.readRoomScene()
 	e.readRoomObjects(s)
+	if err = e.readHoles(s); err != nil {
+		return nil, fmt.Errorf("underworldmap: room $%03x: holes: %w", key.N, err)
+	}
 	if err = e.readShutters(s); err != nil {
 		return nil, fmt.Errorf("underworldmap: room $%03x: shutters: %w", key.N, err)
 	}

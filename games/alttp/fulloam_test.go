@@ -243,6 +243,8 @@ func TestMenuState_OnlyWhileWatched(t *testing.T) {
 		copy(e.WRAM[0x0200:], []byte{4, 0, 3, 0, 0, 0, 0, 0x21})
 		e.WRAM[0x040C] = 0xFF
 		copy(e.WRAM[0x1CD0:], text)
+		// the player's name, one character and blanks as the JP version keeps it:
+		copy(e.WRAM[0xF3D9:], []byte{0x00, 0x00, 0x8C, 0x01, 0x8C, 0x01, 0x8C, 0x01})
 	}
 	sent := 0
 	got := map[int]int{}
@@ -309,6 +311,10 @@ func TestMenuState_OnlyWhileWatched(t *testing.T) {
 	if q == nil || q.Menu == nil || q.Menu.TextAt.IsZero() ||
 		binary.LittleEndian.Uint16(q.Menu.Text[0x20:]) != 0x0002 || q.Menu.TextParent != 0x0088 {
 		t.Fatalf("g2's view of g1's text: %+v", q.Menu)
+	}
+	// the name the text shows, which the save data o2 sends the group leaves out:
+	if !bytes.Equal(q.SRAM[0x3D9:0x3E1], []byte{0x00, 0x00, 0x8C, 0x01, 0x8C, 0x01, 0x8C, 0x01}) {
+		t.Fatalf("g2's view of g1's name: % x", q.SRAM[0x3D9:0x3E1])
 	}
 	// a randomizer's own text in message 0 (a dungeon item notice), then its flag cleared:
 	g1.g.altText, g1.g.altTextOK = underworldmap.AltText{Flag: 0x15035, Buffer: 0x15700}, true

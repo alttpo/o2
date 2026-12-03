@@ -322,6 +322,13 @@ func (g *Game) updatePlayersList() {
 	g.viewModels.NotifyView("game/players", playerViewModels)
 	// the local player out of a group, which the players list leaves out, for the Spectate views:
 	g.viewModels.NotifyView("game/self", g.selfViewModel())
+	// the players of the group the players list leaves out as they went quiet (the file select), for the Spectate views:
+	away := make([]*PlayerViewModel, 0)
+	for _, p := range g.spectateAway() {
+		away = append(away, &PlayerViewModel{Index: p.Index(), Team: int(p.Team), Name: p.Name(), Color: p.PlayerColor,
+			Location: int(p.Location)})
+	}
+	g.viewModels.NotifyView("game/away", away)
 	warning := ""
 	if costsDiffer {
 		warning = "players run with different patched ROMs or gates, so their frames don't cost the same"

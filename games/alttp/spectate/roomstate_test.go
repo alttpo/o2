@@ -131,3 +131,61 @@ func TestViewShutters(t *testing.T) {
 		t.Errorf("another room's state opens the shutters")
 	}
 }
+
+// A view draws the holes a player's star tiles opened ($04BA) and the star tiles' chrs swapped ($04BC), only for the
+// room the player's star switch state is of.
+func TestViewStarTiles(t *testing.T) {
+	rom := testROM(t)
+	m, err := underworldmap.Generate(rom, underworldmap.Options{NoImage: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const room = 0x07B
+	r := m.Rooms[room]
+	if r == nil {
+		t.Skip("no room $07B")
+	}
+	h := NewHub(rom, nil)
+	h.SetRoomEntrances(func(n uint16) (uint8, bool) {
+		if rr := m.Rooms[n]; rr != nil {
+			return rr.Entrance, true
+		}
+		return 0, false
+	})
+	s, err := underworldmap.NewLoader(rom).LoadRoom(room, r.Entrance, make([]byte, 0x500))
+	if err != nil || len(s.Holes[15]) == 0 || !s.StarTiles {
+		t.Fatalf("room $%03x: %d tiles in overlay 15, star tiles %v, %v", room, len(s.Holes[15]), s.StarTiles, err)
+	}
+	// Link by the first hole:
+	ht := s.Holes[15][0]
+	x := (room&0xF)*512 + int(ht.I%64)*8
+	y := (room>>4)*512 + int(ht.I/64)*8
+	now := time.Now()
+	p := &PlayerSnapshot{Name: "tr", InGame: true, Module: 0x07, Location: 0x010000 | room, Updated: now,
+		SRAM: make([]byte, 0x500), X: uint16(x), Y: uint16(y)}
+	cx, cy := s.CenteredCamera(int(p.X), int(p.Y))
+	p.XOffs, p.YOffs = int16(cx), int16(cy)
+	ro := &Roster{Players: []*PlayerSnapshot{p}, Sectors: []uint32{p.Sector()}, MultiSector: true}
+	rd := benchRenderer(t, h, ro, p.Name)
+	frame := func() []byte {
+		buf := make([]byte, FrameSize)
+		if st := rd.render(buf, ro, p.Name, now); st != StatusOK {
+			t.Fatalf("status %d", st)
+		}
+		return buf[FrameHeaderSize:]
+	}
+	loaded := frame()
+	p.StarValid, p.StarRoom, p.StarOverlay = true, room, 15
+	holes := frame()
+	if bytes.Equal(holes, loaded) {
+		t.Errorf("overlay 15's holes aren't drawn")
+	}
+	p.StarSwapped = true
+	if bytes.Equal(frame(), holes) {
+		t.Errorf("the star tiles' chrs aren't swapped")
+	}
+	p.StarRoom = room + 1
+	if !bytes.Equal(frame(), loaded) {
+		t.Errorf("another room's star switch state changes the room")
+	}
+}

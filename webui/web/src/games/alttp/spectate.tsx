@@ -271,10 +271,14 @@ function SpectateView({session, view, p, aspect, expanded, hidden, onExpand}: Sp
 
 // the group's players a view can show, in index order: the server hides spectators. Every local player of this o2
 // (locals: each local player's view model) is drawn from what it sends, as the others' views draw it, and marked
-// local; one out of a group (not connected, or not joined yet) is its "game/self" and comes first:
+// local; one out of a group (not connected, or not joined yet) is its "game/self" and comes first. The players the
+// players list leaves out as they've sent nothing for a while ("game/away": in the file select, say) are in the group
+// all the same, and their views show them:
 function watchable(vm: ViewModel, locals: ViewModel[]): any[] {
     const localNames = new Set(locals.map(l => l.server?.playerName?.trim()).filter(n => n));
-    const players = ((vm["game/players"] || []) as any[])
+    const listed = (vm["game/players"] || []) as any[];
+    const away = ((vm["game/away"] || []) as any[]).filter((a: any) => !listed.some((p: any) => p.index === a.index));
+    const players = [...listed, ...away]
         .filter((p: any) => p.index >= 0 && !p.incompatible && p.name)
         .sort((a: any, b: any) => a.index - b.index)
         .map((p: any) => localNames.has(p.name) ? {...p, local: true} : p);

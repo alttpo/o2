@@ -941,6 +941,8 @@ func (g *Game) playerLeft(index int, now time.Time) {
 		g.shouldUpdatePlayersList = true
 	}
 	g.net.info[index] = netPlayerInfo{}
+	// (the Spectate page lists the players the server does):
+	g.shouldUpdatePlayersList = true
 	g.factsPlayerLeft(index)
 	p := &g.players[index]
 	if p.Ttl > 0 {

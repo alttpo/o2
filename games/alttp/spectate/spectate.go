@@ -42,6 +42,12 @@ type PlayerSnapshot struct {
 	ShuttersOpen  bool
 	ShuttersRoom  uint16
 	ShuttersValid bool
+	// StarOverlay ($04BA) and StarSwapped ($04BC = 1) are the holes star tiles and floor switches opened or closed in
+	// StarRoom and whether its star tiles' chrs are swapped, if StarValid (see underworldmap.Scene.Holes):
+	StarOverlay uint8
+	StarSwapped bool
+	StarRoom    uint16
+	StarValid   bool
 	// TorchesLit are the torches the player lit in their room that are burning (bit t for torch t; see synctorches.go),
 	// if TorchesValid:
 	TorchesLit   uint16
@@ -179,6 +185,8 @@ type Hub struct {
 	roster     atomic.Pointer[Roster]
 	// common are the common sprite chr tables (CommonUnderworld...), set once:
 	common atomic.Pointer[[3][]byte]
+	// commonGameOver are common with the game over's chrs $40-$5F (SetGameOverChrs):
+	commonGameOver atomic.Pointer[[3][]byte]
 	// rupees are the rupees' chrs (RupeeChrsSize), set once:
 	rupees atomic.Pointer[[]byte]
 	// entrances tells the entrance the map drew a room with, set once:
@@ -214,6 +222,37 @@ func NewHub(rom []byte, onViews func(players []string)) *Hub {
 // SetCommonChrs sets the common sprite chr tables, CommonChrSize bytes each, by CommonUnderworld, CommonLightWorld
 // and CommonDarkWorld.
 func (h *Hub) SetCommonChrs(t [3][]byte) { h.common.Store(&t) }
+
+// GameOverChr and GameOverChrCount are the chrs the game over loads over the misc sprites for its letters
+// (Graphics_LoadChrHalfSlot's half slot 15, from Death_Func6 to GameOver_Restore0D):
+const (
+	GameOverChr      = 0x40
+	GameOverChrCount = 0x20
+)
+
+// SetGameOverChrs sets the chrs $40-$5F the game over loads (GameOverChrCount 4bpp chrs). Call after SetCommonChrs.
+func (h *Hub) SetGameOverChrs(b []byte) {
+	t := h.common.Load()
+	if t == nil || len(b) < GameOverChrCount*32 {
+		return
+	}
+	var g [3][]byte
+	for k, c := range t {
+		if c == nil {
+			continue
+		}
+		g[k] = append([]byte(nil), c...)
+		copy(g[k][GameOverChr*32:], b[:GameOverChrCount*32])
+	}
+	h.commonGameOver.Store(&g)
+}
+
+// gameOverChrs is whether p's game has the game over's chrs in place of the misc sprites': module $12 from the
+// submodule that loads them (6, or 10 for a fairy in a bottle, which loads them in 5) until 13 loads the misc
+// sprites back.
+func gameOverChrs(p *PlayerSnapshot) bool {
+	return p.Module == 0x12 && p.SubModule >= 6 && p.SubModule <= 13
+}
 
 // SetRupeeChrs sets the 3 frames of the rupees' spinning chrs $0B and $1B, RupeeChrsSize bytes: the top and bottom
 // tiles of each frame in turn, 4bpp, as LoadItemGFXIntoWRAM4BPPBuffer leaves them at $7EB280.
@@ -294,6 +333,9 @@ func (h *Hub) dropGfx() *underworldmap.DropGfx {
 
 func (h *Hub) commonChrs(p *PlayerSnapshot) []byte {
 	t := h.common.Load()
+	if g := h.commonGameOver.Load(); g != nil && gameOverChrs(p) {
+		t = g
+	}
 	if t == nil {
 		return nil
 	}

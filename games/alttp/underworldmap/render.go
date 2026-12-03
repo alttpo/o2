@@ -88,6 +88,12 @@ type Scene struct {
 	// Shutters are the tilemap words of a room's shutters closed and open, where they differ (see SetShutters);
 	// loaded by a Loader only:
 	Shutters []ShutterTile
+
+	// Holes are the tilemap words each room overlay the room's tags draw changes (star tiles' and floor switches'
+	// holes; see readHoles), and StarTiles whether its switches swap the star tiles' chrs (StarChr); loaded by a
+	// Loader only:
+	Holes     map[uint8][]HoleTile
+	StarTiles bool
 }
 
 // coldata returns the colour the game's COLDATA shadows ($9C-$9E) hold, as BGR555: each byte sets the intensity in
@@ -389,6 +395,8 @@ type Layers struct {
 	Frame int
 	// Crystal is the crystal switches' state ($7EC172) the screen shows the pegs in (see Scene.PegChr):
 	Crystal uint8
+	// Star is whether the star tiles' two chrs are swapped ($04BC = 1) in a room that has them (Scene.StarTiles):
+	Star bool
 }
 
 // Clear makes the planes transparent.
@@ -551,6 +559,7 @@ func (s *Scene) drawViewBG(lo, hi *Plane, tiles []uint16, w, h int, wrap bool, o
 		return
 	}
 	chr := s.chrFor(l.Frame, l.Crystal)
+	star := l.Star && s.StarTiles
 	lx, ly := x-org.X, y-org.Y
 	c0, r0 := floorDiv(lx, 8), floorDiv(ly, 8)
 	for r := r0; r*8-ly < lo.H; r++ {
@@ -566,6 +575,12 @@ func (s *Scene) drawViewBG(lo, hi *Plane, tiles []uint16, w, h int, wrap bool, o
 			if ov != nil && ov[bg] != nil {
 				if o, ok := ov[bg][t]; ok {
 					z = o
+				}
+			}
+			if star {
+				// the star tiles' two chrs swapped, as Dungeon_RestoreStarTileChr swaps them in VRAM:
+				if n := z & 0x3FF; n == StarChr || n == StarChr+1 {
+					z ^= StarChr ^ (StarChr + 1)
 				}
 			}
 			p := lo

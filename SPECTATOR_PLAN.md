@@ -806,3 +806,26 @@ in parallel and a slow one never holds up the others.
   `TestDrawOAM_DropSlots` need a DR/OR ROM in `ALTTP_RANDO_ROM`; `TestFullOAM_OnlyWhileWatched` sends the slots.
   Not covered: ROMs without the slots (DR 1.5.6 and older, VT) draw standing items with chr $24 from the item
   receipt buffer ($7EBD40), which views don't draw; the slots' overflow chrs.
+- [x] 24. Star tiles, the game over, the file select from players and the name in text:
+  - Star tiles and floor switches (room tags $21, $23, $34-$37, $39, $3A; $24 and $3B draw one overlay once): the
+    views drew the room as it loads whatever the player stepped on. The loader's emulator draws each overlay the
+    room's tags pick with the game's own `ApplyRoomHolesOverlay` (the switch's second overlay first, as a toggle
+    starts at the first) and keeps the BG2 words each changes (`Scene.Holes`, `underworldmap/holes.go`); views draw
+    the one the player's star switch message (0x0E: `$04BA`, `$04BC`, now decoded into `spectateSelf` too) names once
+    the player toggled it in the room they're in (a timestamp of 0 is the room as loaded), and swap the star tiles'
+    chrs $1ED/$1EE while `$04BC` is 1, as `Dungeon_RestoreStarTileChr` swaps them in VRAM (`Layers.Star`).
+    `TestLoaderHoles`, `TestViewStarTiles`.
+  - The game over's letters: `Death_Func6` loads half slot 15 (sprite sheet 5's first 32 tiles) over chrs $40-$5F,
+    which views drew from the misc sprites. From submodule 6 (10 for a fairy in a bottle) to 13 they draw those chrs
+    from the game over's (`Hub.SetGameOverChrs`); `TestSpectator_GameOverChrsMatchGame` compares them with
+    bsnes-headless's VRAM after a death.
+  - A player in the file select sends the group nothing, so a watching player's o2 let its time to live run out
+    after about 4 s, dropped it from the views and the Spectate page's grid, and stopped watching it: its file select
+    then never came. For the views a remote player is there while the server lists it (`spectatePresent`); one that
+    went quiet is drawn only where it's watched, and the page lists those too (`game/away`).
+    `TestMenuState_FileSelectWatchedByPlayer`, `TestSpectator_LocalPeerFileSelect`.
+  - The player's name ($7EF3D9), which text shows (choosing where to start), isn't in the save data o2 sends the
+    group, so views drew zeros: in the JP version (4 words) that is the name grid's first character 4 times. It goes
+    to watchers with the text state in `MsgMenuState` space 4 (the save data from $7EF000), and snapshots put it in
+    the save data the text is drawn from. Checked against bsnes-headless with the JP ROM in module $1B. An o2 older
+    than this rejects space 4.

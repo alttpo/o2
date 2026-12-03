@@ -359,6 +359,7 @@ func (r *renderer) draw(pix []byte, roster *Roster, name string, now time.Time, 
 	if p.CrystalValid && p.InUnderworld() {
 		r.layers.Crystal = p.Crystal
 	}
+	r.layers.Star = p.StarValid && p.StarSwapped && p.StarRoom == p.Room() && p.InUnderworld()
 	r.animated = scene.AnimChr[0] != nil
 	// the first line the SNES shows is scanline 1, so screen row n shows BG line VOFS + n + 1 (sprites' Y already
 	// counts from there):
@@ -523,6 +524,9 @@ func (r *renderer) drawOverlay(s *underworldmap.Scene, roster *Roster, p *Player
 		}
 	}
 	if p.InUnderworld() {
+		if p.StarValid && p.StarRoom == p.Room() {
+			s.SetHoles(&r.overlay, p.StarOverlay)
+		}
 		if p.ShuttersValid && p.ShuttersRoom == p.Room() {
 			s.SetShutters(&r.overlay, p.ShuttersOpen)
 		}

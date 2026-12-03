@@ -757,3 +757,53 @@ func TestSpectator_LocalPeers(t *testing.T) {
 		t.Errorf("g2 still draws itself with no view of it")
 	}
 }
+
+// The game over loads the GAME OVER letters' chrs over chrs $40-$5F of the misc sprites (Graphics_LoadChrHalfSlot's
+// half slot 15), which the views draw from the common chrs with the game over's chrs in their place.
+func TestSpectator_GameOverChrsMatchGame(t *testing.T) {
+	const romPath = "../../../alttp-us.sfc"
+	if _, err := os.Stat("../../../alttp-us.srm"); err != nil {
+		t.Skip(err)
+	}
+	contents, err := os.ReadFile(romPath)
+	if err != nil {
+		t.Skip(err)
+	}
+	rom, err := snes.NewROM("alttp-us.sfc", contents)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := NewGame(rom)
+	chrs, err := g.gameOverChrs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	emu := bsnesheadless.Start(t, "../../../bsnes-as/bsnes/out/bsnes-headless", romPath, "--sram=../../../alttp-us.srm")
+	emu.ScriptLoad()
+	emu.ALTTPPlaying()
+	emu.Do("frame 600")
+	emu.ALTTPWaitPlaying()
+	// half a heart left, and a heart of damage:
+	emu.Do("write $7ef36d 04")
+	emu.Do("write $7e0373 08")
+	for i := 0; i < 200; i++ {
+		b := emu.Read(0x7E0010, 2)
+		if b[0] == 0x12 && b[1] >= 7 && b[1] <= 9 {
+			break
+		}
+		emu.Do("frame 4")
+	}
+	if b := emu.Read(0x7E0010, 2); b[0] != 0x12 || b[1] < 7 {
+		t.Fatalf("not in the game over: module $%02x submodule $%02x", b[0], b[1])
+	}
+	vram := emu.VRAM(0x4000+spectate.GameOverChr*16, spectate.GameOverChrCount*16)
+	bad := 0
+	for i, w := range vram {
+		if binary.LittleEndian.Uint16(chrs[i*2:]) != w {
+			bad++
+		}
+	}
+	if bad != 0 || len(vram) != spectate.GameOverChrCount*16 {
+		t.Errorf("%d of %d words of the game over's chrs differ from VRAM", bad, len(vram))
+	}
+}
