@@ -86,6 +86,59 @@ func compareScreen(t *testing.T, h *bsnesheadless.Emu, name string, s *PPUScreen
 			n++
 		}
 	}
+	// the chrs the screen draws with, which the game uploads to VRAM: those of the BGs' tiles and of the sprites
+	// on screen (8x8 and 16x16, OBSEL $02):
+	all := h.VRAM(0, 0x8000)
+	word := func(i int) uint16 { return uint16(s.VRAM[i*2&0xFFFF]) | uint16(s.VRAM[i*2+1&0xFFFF])<<8 }
+	chrDiffers := func(a, words int) bool {
+		for j := a; j < a+words; j++ {
+			if word(j&0x7FFF) != all[j&0x7FFF] {
+				return true
+			}
+		}
+		return false
+	}
+	for bg := 0; bg < 3; bg++ {
+		base := int(s.BGSC[bg]>>2) << 10
+		nba, words := int(s.BG12NBA>>(bg*4)&0xF)<<12, 16
+		if bg == 2 {
+			nba, words = int(s.BG34NBA&0xF)<<12, 8
+		}
+		var bad []string
+		for i := 0; i < 0x800; i++ {
+			c := int(word(base+i)) & 0x3FF
+			if chrDiffers(nba+c*words, words) && len(bad) < 16 {
+				bad = append(bad, fmt.Sprintf("$%03x", c))
+			}
+		}
+		if len(bad) > 0 {
+			t.Errorf("%s: BG%d chrs differ: %v", name, bg+1, bad)
+		}
+	}
+	var badOBJ []string
+	for i := 0; i < 128; i++ {
+		e := s.OAM[i*4:]
+		if e[1] >= 0xE0 {
+			continue
+		}
+		c := int(e[2]) | int(e[3]&1)<<8
+		cs := []int{c}
+		if s.OAM[0x200+i/4]>>(i%4*2+1)&1 != 0 {
+			cs = append(cs, c+1, c+16, c+17)
+		}
+		for _, c := range cs {
+			a := int(s.OBSel&7) << 13
+			if c&0x100 != 0 {
+				a += (int(s.OBSel>>3&3) + 1) << 12
+			}
+			if chrDiffers(a+(c&0xFF)*16, 16) {
+				badOBJ = append(badOBJ, fmt.Sprintf("OAM %d chr $%03x", i, c))
+			}
+		}
+	}
+	if len(badOBJ) > 0 {
+		t.Errorf("%s: sprite chrs differ: %v", name, badOBJ)
+	}
 	cg := h.Exec(`for (uint k = 0; k < 256; k++) message(fmtHex(ppu::cgram[k], 4));`)
 	var bad []int
 	for i, l := range cg {
@@ -236,6 +289,11 @@ func TestFileSelectRandoMatchesGame(t *testing.T) {
 	h.Do("frame 1")
 	if os.Getenv("SCREENSHOT") != "" {
 		h.Do("screenshot %s", os.Getenv("SCREENSHOT"))
+	}
+	// bsnes-headless can't read the PPU's registers; z3randomizer's AltBufferTable has BG3 use BG1's chrs, where
+	// its font is (and the chrs compared are those at these bases):
+	if s.BG12NBA != 0x22 || s.BG34NBA != 0x02 {
+		t.Errorf("rando: BG12NBA $%02x, BG34NBA $%02x; want $22, $02", s.BG12NBA, s.BG34NBA)
 	}
 	compareScreen(t, h, "rando", s, m.e.a.fileSelectSteps == 0)
 }

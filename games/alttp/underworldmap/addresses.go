@@ -90,6 +90,9 @@ type romAddresses struct {
 	// the name entry's name (NameFile_DrawSelectedCharacter): the VRAM word of its first character's top half (the
 	// next at +2, the bottom half at +$20), the bits ORed into the save's characters, and the blank character:
 	nameVRAM, nameAttr, nameBlank uint16
+	// DecompressFontGFX (JSL; JP 1.0's): decompresses the font into $7E2000, where the intro leaves it for the
+	// file select (LoadFileSelectGraphics) to copy to VRAM; 0 where the font is in the ROM as it is (US 1.0):
+	decompressFont uint32
 }
 
 var (
@@ -130,6 +133,7 @@ var (
 		nameVRAM:                      0x6075,
 		nameAttr:                      0x1C00,
 		nameBlank:                     0x018C,
+		decompressFont:                0x0E_F572,
 	}
 	romUS10 = romAddresses{
 		name:                          "US 1.0",

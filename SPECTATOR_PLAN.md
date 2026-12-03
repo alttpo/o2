@@ -843,3 +843,11 @@ in parallel and a slow one never holds up the others.
   - `TestFileSelectMatchesGame` runs on JP 1.0 too, and `TestFileSelectRandoMatchesGame` (ALTTP_RANDO_ROM) makes a
     file in the randomizer's game, gives it items and compares the file select with the game's: BG, OAM and CGRAM
     match, but for JP palettes the title screen leaves black that nothing on the screen draws with.
+  - The graphics (found by comparing the chrs the screen draws with, which the tests didn't): JP 1.0 keeps its
+    font compressed and its intro decompresses it into $7E2000, from which the file select copies it to VRAM; the
+    emulator now runs `DecompressFontGFX` once. z3randomizer's file select has BG3 use BG1's chrs (BG34NBA $02, in
+    `AltBufferTable`), where its font is, and the screen took BG12NBA/BG34NBA as fixed: it now takes them as the
+    code writes them. Its NMI uploads Link's graphics from the bank in $BC (PlayerSpriteBank), which its init sets
+    to $10 and the emulator now does too. The tests compare the chrs of every BG tile and sprite on screen with the
+    game's VRAM; rendered with the views' `renderPPU`, the randomizer's file select matches bsnes's screenshot but
+    for the colour ramp's rounding.

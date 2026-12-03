@@ -92,6 +92,18 @@ func (m *Menus) FileSelect(st FileSelectState) (*PPUScreen, error) {
 		}
 		// which the intro's fade in brings from the auxiliary palette buffer to the main one:
 		copy(e.sys.WRAM[0xC500:0xC700], e.sys.WRAM[0xC300:0xC500])
+		// z3randomizer's NMI uploads Link's graphics from the bank in $BC (PlayerSpriteBank, for its custom player
+		// sprites; LDA $BC where the game has LDA #$10), which its init sets to $10, where they are:
+		if o := int(romOffset(e.a.doNMIUpdates + 0x21)); o+2 <= len(e.sys.ROM) && e.sys.ROM[o] == 0xA5 && e.sys.ROM[o+1] == 0xBC {
+			e.sys.WRAM[0xBC] = 0x10
+		}
+		// the font, which the JP version's intro decompresses into $7E2000 and the file select copies from there:
+		if pc := e.a.decompressFont; pc != 0 {
+			if err = e.callLong(pc); err != nil {
+				fs.err = fmt.Errorf("underworldmap: the font: %w", err)
+				return
+			}
+		}
 		e.snapWRAM, e.snapPPU = e.sys.WRAM, *e.ppu
 		fs.e = e
 		fs.randoChecksum = bytes.Contains(m.rom, randoValidateSRAM)
@@ -216,6 +228,9 @@ func (fs *fileSelect) pressAt(c uint8) error {
 func (fs *fileSelect) run(st *FileSelectState) (*PPUScreen, error) {
 	e := fs.e
 	e.restore()
+	// BG1-BG3's chrs as Intro_InitializeBackgroundSettings sets them up, which the emulator doesn't run, and the
+	// screens may change (z3randomizer's file select has BG3 use BG1's, where its font is):
+	e.ppu.Regs[0x0B], e.ppu.Regs[0x0C] = 0x22, 0x07
 	fs.writeSaveFiles(st)
 	w := e.sys.WRAM[:]
 	// the screens as the title screen leaves them (Intro_InitializeBackgroundSettings and the title's own): Mode 1
@@ -347,8 +362,8 @@ func (e *emu) screen() *PPUScreen {
 	s := &PPUScreen{
 		VRAM:    e.ppu.VRAM,
 		BGMode:  w[0x94],
-		BG12NBA: 0x22,
-		BG34NBA: 0x07,
+		BG12NBA: r[0x0B],
+		BG34NBA: r[0x0C],
 		OBSel:   r[0x01],
 		TM:      w[0x1C],
 		TS:      w[0x1D],
