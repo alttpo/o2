@@ -3,6 +3,7 @@ package alttp
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"io"
 	"o2/client/protocol05"
 	"o2/games/alttp/underworldmap"
@@ -391,4 +392,56 @@ func hasMessage(data []byte, t MessageType) bool {
 		o += w + n
 	}
 	return false
+}
+
+// After a game over, a watcher sees the message choosing where to start ($1B), not the game over's options: o2's frame
+// time stops in the modules that aren't synced, and stopped on a cycle of SRAM reads it read the text (and the file
+// select) no more. The game over goes on for 0 to 7 frames before loading, so the frame time stops on each cycle.
+func TestMenuState_SpawnSelectAfterGameOver(t *testing.T) {
+	for k := 0; k < 8; k++ {
+		t.Run(fmt.Sprint(k), func(t *testing.T) {
+			h := newSpectatorScenario(t, false)
+			h.inRoom(0, rmRoom)
+			h.inRoom(1, rmOtherRoom)
+			h.inArea(2, 0x1E)
+			for i := range h.gs {
+				h.gs[i].g.SetTTL(h.gs[i].g.local, 255)
+			}
+			g1 := h.gs[0]
+			// the game over's options: message 3, drawn:
+			var module, sub uint8 = 0x12, 0x09
+			text := make([]byte, 0x25)
+			text[0x08], text[0x04] = 1, 3
+			binary.LittleEndian.PutUint16(text[0x20:], 0x0003)
+			g1.beforeEmulate = func() {
+				e := g1.e
+				e.WRAM[0x10], e.WRAM[0x11] = module, sub
+				e.WRAM[0x1A]++
+				copy(e.WRAM[0x1CD0:], text)
+			}
+			g2 := h.gs[1].g
+			v, _ := g2.SpectateHub().Open(1)
+			v.SetPlayer("g1")
+			h.frames(30 + k)
+			seen := func() (uint8, uint16) {
+				q := g2.SpectateHub().Roster().Player("g1")
+				if q == nil || q.Menu == nil {
+					t.Fatalf("g2 has no menu state of g1")
+				}
+				return uint8(q.Module), binary.LittleEndian.Uint16(q.Menu.Text[0x20:])
+			}
+			if m, msg := seen(); m != 0x12 || msg != 0x0003 {
+				t.Fatalf("the game over: module $%02x, message $%04x", m, msg)
+			}
+			// loading, then choosing where to start (message $184):
+			module, sub = 0x05, 0x00
+			h.frames(20)
+			module, sub = 0x1B, 0x02
+			binary.LittleEndian.PutUint16(text[0x20:], 0x0184)
+			h.frames(30)
+			if m, msg := seen(); m != 0x1B || msg != 0x0184 {
+				t.Fatalf("choosing where to start: module $%02x, message $%04x", m, msg)
+			}
+		})
+	}
 }

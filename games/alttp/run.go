@@ -451,7 +451,11 @@ func (g *Game) enqueueMainRead(q []snes.Read) []snes.Read {
 }
 
 func (g *Game) queueReads(q []snes.Read) []snes.Read {
-	if g.monotonicFrameTime&7 == 7 {
+	// monotonicFrameTime stops in the modules that aren't synced (the file select, loading, choosing where to start);
+	// stopped on a cycle of SRAM reads, it would never read WRAM, nor the menus watchers see, there again. The SRAM
+	// cycle's reads are only of use while syncing:
+	_, synced := modulesOKForSync[g.wram[0x10]]
+	if synced && g.monotonicFrameTime&7 == 7 {
 		// Link's sprites and sfx are sent every frame, so read their copy on this cycle too; before the SRAM, which
 		// changes far less often, so that it is read as close to the frame as the other cycles read it:
 		q = g.enqueueSpriteReads(q)
