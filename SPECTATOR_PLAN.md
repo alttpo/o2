@@ -779,3 +779,12 @@ in parallel and a slow one never holds up the others.
     Known differences: the title screen's leftover colours in sprite palette 5's left half (a file's sword and
     shield in the file select); during a dialog the game stops the animated BG tiles, views don't; states read in
     the middle of a lagging frame (a text scroll) are drawn a frame later.
+- [x] 22. Every local player is "local": with several local players in one o2 (MULTI_PLAYER_PLAN.md), the views'
+  game drew only its own player from what it sends; the others came through the server like remote players, so
+  their OAM tables and menus needed the server's watching. Now each game shares its player's name and its
+  spectateSelf snapshot with the other local games (`games.LocalPeersUser`, `engine.Root.Games`; `peerShared`), makes
+  them while any local game's views show it (`spectatesSelf`, so it copies its OAM table and reads its menus as if it
+  watched itself), and wakes the games whose views show it (`peerKick`) when the snapshot changes. The views' game
+  draws a local player from that snapshot in place of what it receives, and doesn't ask the server to watch it
+  (`watchedIndexes`). The page marks every local player "(local)" (was "(you)" for the first only) and shows the
+  ones out of a group too. `TestSpectator_LocalPeers`; `TestTwoGamesRunConcurrently` watches each other under -race.

@@ -46,3 +46,10 @@ type LoggerUser interface {
 type UnpatchedROMUser interface {
 	ProvideUnpatchedROM(rom []byte)
 }
+
+// LocalPeersUser is a Game that wants the games of the other local players of this o2 (one per SNES device); the
+// engine provides a function returning the games of all its local players, this one included, right after creating
+// the game. The function is safe to call from any goroutine.
+type LocalPeersUser interface {
+	ProvideLocalPeers(games func() []Game)
+}

@@ -249,8 +249,8 @@ function SpectateView({session, view, p, aspect, expanded, hidden, onExpand}: Sp
         <div style={headerStyle}>
             <span class="mono" title="Player index">{p && p.index >= 0 ? ("00" + p.index.toString(16).toUpperCase()).slice(-3) : ""}</span>
             <span style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap"
-                  title={p?.local ? "You, drawn from what o2 sends the others" : "The player this view shows"}>
-                {view.player}{p?.local ? " (you)" : ""}</span>
+                  title={p?.local ? "A local player of this o2, drawn from what it sends the others" : "The player this view shows"}>
+                {view.player}{p?.local ? " (local)" : ""}</span>
             <button type="button" title={expanded ? "Show all views" : "Show this view alone"}
                     onClick={onExpand}>{expanded ? "⤡" : "⤢"}</button>
         </div>
@@ -269,22 +269,24 @@ function SpectateView({session, view, p, aspect, expanded, hidden, onExpand}: Sp
     </div>;
 }
 
-// the group's players a view can show, in index order: the server hides spectators. A player's own view is drawn
-// from what it sends, as the others' views draw it; out of a group (not connected, or not joined yet), the player is
-// "game/self" and shows alone:
-function watchable(vm: ViewModel): any[] {
+// the group's players a view can show, in index order: the server hides spectators. Every local player of this o2
+// (locals: each local player's view model) is drawn from what it sends, as the others' views draw it, and marked
+// local; one out of a group (not connected, or not joined yet) is its "game/self" and comes first:
+function watchable(vm: ViewModel, locals: ViewModel[]): any[] {
+    const localNames = new Set(locals.map(l => l.server?.playerName?.trim()).filter(n => n));
     const players = ((vm["game/players"] || []) as any[])
         .filter((p: any) => p.index >= 0 && !p.incompatible && p.name)
-        .sort((a: any, b: any) => a.index - b.index);
-    const self = vm["game/self"] as any;
-    if (self?.name && !players.some((p: any) => p.local)) {
-        players.unshift(self);
-    }
-    return players;
+        .sort((a: any, b: any) => a.index - b.index)
+        .map((p: any) => localNames.has(p.name) ? {...p, local: true} : p);
+    const selves = locals.map(l => l["game/self"] as any)
+        .filter(self => self?.name && !players.some((p: any) => p.name === self.name));
+    return [...selves, ...players];
 }
 
-export function SpectatePage({vm, session, onViews}: {
+export function SpectatePage({vm, locals, session, onViews}: {
     vm: ViewModel,
+    // every local player's view model, the watching one's too:
+    locals: ViewModel[],
     // the local player watching; "" for the first:
     session: string,
     onViews?: (views: ViewState[]) => void
@@ -293,7 +295,7 @@ export function SpectatePage({vm, session, onViews}: {
     const [aspect, setAspect] = useState<Aspect>(loadAspect);
     const [expanded, setExpanded] = useState<number | null>(null);
 
-    const players = watchable(vm);
+    const players = watchable(vm, locals);
     // the first player shown, kept within the list:
     const first = Math.max(0, Math.min(offset, players.length - 1));
     const views: ViewState[] = [];
@@ -367,12 +369,17 @@ const watchOthersKey = "o2.alttp.watchOthers";
 // watcherOf picks the local player whose game serves the views: a spectator first, then a player connected to the
 // server, then any, among those with ALTTP loaded; null when none has:
 function watcherOf(vm: ViewModel, ids: string[]): { id: string, vm: ViewModel } | null {
-    const all = ids.map(id => ({id, vm: sessionViewModel(vm, id)}))
-        .filter(w => w.vm.game?.isCreated && w.vm.game?.gameName === "ALTTP");
+    const all = alttpSessions(vm, ids);
     return all.find(w => w.vm.server?.spectator)
         ?? all.find(w => w.vm.server?.isConnected)
         ?? all[0]
         ?? null;
+}
+
+// alttpSessions returns the local players with ALTTP loaded, with their view models:
+function alttpSessions(vm: ViewModel, ids: string[]): { id: string, vm: ViewModel }[] {
+    return ids.map(id => ({id, vm: sessionViewModel(vm, id)}))
+        .filter(w => w.vm.game?.isCreated && w.vm.game?.gameName === "ALTTP");
 }
 
 // SpectateSection is the page's Spectate views, below the player tabs: one set of views for the page whichever tab
@@ -399,7 +406,7 @@ export function SpectateSection({vm, ids, onViews}: {
 
     return <div class="content" style="width: 100%; box-sizing: border-box">
         {!spectator && <label for="watchOthers"
-                              title="Show the players' screens in a 4x2 grid, yours too as the others see it. While it's open, o2 also receives the room and sprite updates of the places they're in.">
+                              title="Show the players' screens in a 4x2 grid, this o2's local players too as the others see them. While it's open, o2 also receives the room and sprite updates of the places they're in.">
             <input type="checkbox"
                    id="watchOthers"
                    checked={watchOthers}
@@ -411,6 +418,7 @@ export function SpectateSection({vm, ids, onViews}: {
                 watching through {name}
             </div>}
         {/* a different watcher is a different game's views: new sockets for it */}
-        {open && <SpectatePage key={watcher.id} vm={watcher.vm} session={watcher.id} onViews={onViews}/>}
+        {open && <SpectatePage key={watcher.id} vm={watcher.vm} locals={alttpSessions(vm, ids).map(w => w.vm)}
+                               session={watcher.id} onViews={onViews}/>}
     </div>;
 }

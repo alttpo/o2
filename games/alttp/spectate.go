@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"o2/client/protocol05"
+	"o2/games"
 	"o2/games/alttp/spectate"
 	"o2/games/alttp/underworldmap"
 	"slices"
@@ -243,20 +244,35 @@ func (g *Game) spectatePublish(now time.Time) {
 		r.Players = append(r.Players, g.spectateSnap[i])
 	}
 	if self := g.spectateSelf; self != nil && slices.Contains(watched, self) {
-		// the local player, with the facts it uploads, which are those others download:
-		g.facts.init()
-		g.buildLocalFacts()
-		fact := func(n uint8) []byte {
-			if lf := g.facts.local[n]; lf != nil {
-				return lf.data
-			}
-			return nil
+		r.Players = append(r.Players, g.spectateSelfSnapshot())
+	}
+	// the other local players, as their own games draw themselves, in place of what this game receives of them:
+	for _, name := range g.spectatedPlayerNames() {
+		ps := g.peerSelfNamed(name)
+		if ps == nil || ps.snap == nil {
+			continue
 		}
-		g.spectateSelfSnap = spectateSnapshot(g.spectateSelfSnap, self.Index(), self,
-			fact(factLinkGraphics), fact(factFollowerGraphics))
-		r.Players = append(r.Players, g.spectateSelfSnap)
+		r.Players = slices.DeleteFunc(r.Players, func(s *spectate.PlayerSnapshot) bool { return s.Name == name })
+		r.Players = append(r.Players, ps.snap)
 	}
 	h.Publish(r)
+}
+
+// spectateSelfSnapshot returns the snapshot of spectateSelf, the local player as the others see it, with the facts
+// it uploads, which are those others download.
+func (g *Game) spectateSelfSnapshot() *spectate.PlayerSnapshot {
+	self := g.spectateSelf
+	g.facts.init()
+	g.buildLocalFacts()
+	fact := func(n uint8) []byte {
+		if lf := g.facts.local[n]; lf != nil {
+			return lf.data
+		}
+		return nil
+	}
+	g.spectateSelfSnap = spectateSnapshot(g.spectateSelfSnap, self.Index(), self,
+		fact(factLinkGraphics), fact(factFollowerGraphics))
+	return g.spectateSelfSnap
 }
 
 // spectateSnapshot returns the snapshot of player p (index i) for the views: s, the last one, if p hasn't changed
@@ -434,6 +450,7 @@ func (g *Game) spectateSelfSent(targets []uint32, data []byte) {
 	}
 	if !g.spectatesSelf() {
 		g.spectateSelf, g.spectateSelfSnap = nil, nil
+		g.shareSelf(g.sharedName(), nil)
 		return
 	}
 	p := g.spectateSelfPlayer()
@@ -510,10 +527,18 @@ func (g *Game) spectateSelfCatchUp() {
 	g.spectateSelfSent(nil, m.Bytes())
 }
 
-// spectatesSelf reports whether a view shows the local player, connected to the server or not.
+// spectatesSelf reports whether a view shows the local player, connected to the server or not: one of this game's
+// or of another local player's game (see local peers below).
 func (g *Game) spectatesSelf() bool {
+	if !g.canSpectateSelf() {
+		g.shareSelf("", nil)
+		return false
+	}
 	name := g.local.Name()
-	return g.canSpectateSelf() && slices.Contains(g.spectatedPlayerNames(), name)
+	if ps := g.peerShared.Load(); ps == nil || ps.name != name {
+		g.shareSelf(name, nil)
+	}
+	return slices.Contains(g.spectatedPlayerNames(), name) || g.watchedByPeer(name)
 }
 
 // canSpectateSelf reports whether a view can show the local player: a player (not a spectator) with a name, whether
@@ -527,8 +552,107 @@ func (g *Game) canSpectateSelf() bool {
 func (g *Game) spectateSelfFlush() {
 	if g.spectateSelfDirty {
 		g.spectateSelfDirty = false
+		if g.spectateSelf != nil && g.spectatesSelf() {
+			g.shareSelf(g.local.Name(), g.spectateSelfSnapshot())
+		}
 		g.spectatePublish(time.Now())
 	}
+}
+
+// Local peers: o2 runs a game for each of its local players (one per SNES), and whichever game serves the Spectate
+// views draws every local player the same way, from what that player's own game sends, as it draws its own local
+// player (spectateSelf): the OAM table and the menus included, without the server's watching. A game shares its
+// local player's name and the snapshot of its spectateSelf (peerShared) while the views of any local game show it,
+// and wakes the games whose views show it (peerKick) when the snapshot changes. The views' game doesn't ask the
+// server to watch the other local players (watchedIndexes).
+
+// peerSelf is what a game shares of its local player with the other local games: its name, and the snapshot of its
+// spectateSelf while one is made, else nil. It is never changed once shared.
+type peerSelf struct {
+	name string
+	snap *spectate.PlayerSnapshot
+}
+
+// ProvideLocalPeers gives the game the games of all of o2's local players (games.LocalPeersUser).
+func (g *Game) ProvideLocalPeers(peers func() []games.Game) {
+	g.localPeers = peers
+}
+
+// peers returns the games of the other local players.
+func (g *Game) peers() []*Game {
+	if g.localPeers == nil {
+		return nil
+	}
+	var ps []*Game
+	for _, o := range g.localPeers() {
+		if p, ok := o.(*Game); ok && p != g {
+			ps = append(ps, p)
+		}
+	}
+	return ps
+}
+
+// sharedName returns the name of the local player as shared with the other local games, or "".
+func (g *Game) sharedName() string {
+	if ps := g.peerShared.Load(); ps != nil {
+		return ps.name
+	}
+	return ""
+}
+
+// shareSelf shares the local player's name and spectateSelf's snapshot (nil: none) with the other local games, and
+// wakes those whose views show the player when the snapshot changed.
+func (g *Game) shareSelf(name string, snap *spectate.PlayerSnapshot) {
+	old := g.peerShared.Load()
+	if old != nil && old.name == name && old.snap == snap || old == nil && name == "" {
+		return
+	}
+	g.peerShared.Store(&peerSelf{name: name, snap: snap})
+	if old != nil && old.snap != nil && old.name != name {
+		g.kickPeers(old.name)
+	}
+	if snap != nil || old != nil && old.snap != nil {
+		g.kickPeers(name)
+	}
+}
+
+// kickPeers wakes the other local games whose views show the player named name to publish their views.
+func (g *Game) kickPeers(name string) {
+	if name == "" {
+		return
+	}
+	for _, p := range g.peers() {
+		if slices.Contains(p.spectatedPlayerNames(), name) {
+			select {
+			case p.peerKick <- struct{}{}:
+			default:
+			}
+		}
+	}
+}
+
+// watchedByPeer reports whether another local game's views show the local player, named name.
+func (g *Game) watchedByPeer(name string) bool {
+	for _, p := range g.peers() {
+		if slices.Contains(p.spectatedPlayerNames(), name) {
+			return true
+		}
+	}
+	return false
+}
+
+// peerSelfNamed returns what another local game shares of its local player named name, or nil when no other local
+// player is named that.
+func (g *Game) peerSelfNamed(name string) *peerSelf {
+	if name == "" {
+		return nil
+	}
+	for _, p := range g.peers() {
+		if ps := p.peerShared.Load(); ps != nil && ps.name == name {
+			return ps
+		}
+	}
+	return nil
 }
 
 // SetSpectatedPlayers sets the players the spectator's views show, by name (at most spectateMaxViews; the same player

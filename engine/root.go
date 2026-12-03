@@ -98,6 +98,17 @@ func (r *Root) Sessions() []*Session {
 	return append([]*Session(nil), r.sessions...)
 }
 
+// Games returns the games of the sessions that have one, in the sessions' order.
+func (r *Root) Games() []games.Game {
+	var gs []games.Game
+	for _, s := range r.Sessions() {
+		if g := s.getGame(); g != nil {
+			gs = append(gs, g)
+		}
+	}
+	return gs
+}
+
 // Session finds a session by its id.
 func (r *Root) Session(id string) *Session {
 	for _, s := range r.Sessions() {

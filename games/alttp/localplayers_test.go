@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"o2/games"
 	"testing"
 	"time"
 )
@@ -27,6 +28,17 @@ func TestTwoGamesRunConcurrently(t *testing.T) {
 	defer cancel()
 	go func() { _ = server.Run(ctx) }()
 
+	// local players of one o2, each watching the other in its views (see spectate.go's local peers):
+	peers := func() []games.Game { return []games.Game{gs[0].g, gs[1].g} }
+	for i := range gs {
+		gs[i].g.ProvideLocalPeers(peers)
+		v, err := gs[i].g.SpectateHub().Open(1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer v.Close()
+		v.SetPlayer(fmt.Sprintf("p%d", 2-i))
+	}
 	for i := range gs {
 		gs[i].g.ProvideQueue(&testQueue{E: gs[i].e})
 		gs[i].g.Start()

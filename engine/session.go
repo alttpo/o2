@@ -212,6 +212,9 @@ func (s *Session) createGame(rom *snes.ROM, factory games.Factory, unpatched []b
 	if u, ok := game.(games.UnpatchedROMUser); ok && unpatched != nil {
 		u.ProvideUnpatchedROM(append([]byte(nil), unpatched...))
 	}
+	if u, ok := game.(games.LocalPeersUser); ok && s.root != nil {
+		u.ProvideLocalPeers(s.root.Games)
+	}
 
 	// initialize the game state:
 	game.Reset()

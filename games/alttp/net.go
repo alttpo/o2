@@ -322,12 +322,13 @@ func (g *Game) inLocalSector(sector uint32) bool {
 
 // watchedIndexes returns the indexes of the players the Spectate views show, sorted and without duplicates, but the
 // local player's: the server tells each of them it's watched, and they send their whole OAM table to their watchers
-// (see fulloam.go). Watching oneself is free: the views draw the local player from its own SNES.
+// (see fulloam.go). Watching oneself, or another local player, is free: the views draw them from their own SNES.
 func (g *Game) watchedIndexes() []uint16 {
 	var indexes []uint16
 	for _, name := range g.spectatedPlayerNames() {
 		p := g.spectatedPlayer(name)
-		if p == nil || p == g.spectateSelf || p == g.local || p.Index() < 0 {
+		if p == nil || p == g.spectateSelf || p == g.local || p.Index() < 0 || g.peerSelfNamed(name) != nil {
+			// the other local players are drawn from what their own games send (see spectate.go's local peers):
 			continue
 		}
 		indexes = append(indexes, uint16(p.Index()))

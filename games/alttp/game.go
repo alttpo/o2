@@ -85,6 +85,11 @@ type Game struct {
 	spectateSelfSnap   *spectate.PlayerSnapshot
 	spectateSelfTable  map[MessageType]DeserializeFunc
 	spectateSelfDirty  bool
+	// the games of this o2's local players (this one too), the local player as this game shares it with them, and
+	// the signal they give this game when what they share changes (see spectate.go's local peers):
+	localPeers func() []games.Game
+	peerShared atomic.Pointer[peerSelf]
+	peerKick   chan struct{}
 	facts              factsState
 	lastServerRecvTime time.Time // our local clock when we received the last message
 	// the offset of the server's clock from ours, from echo round trips; see clock.go:
@@ -306,6 +311,7 @@ func NewGame(rom *snes.ROM) (g *Game) {
 	g = &Game{
 		rom:                   rom,
 		stopped:               make(chan struct{}),
+		peerKick:              make(chan struct{}, 1),
 		readComplete:          make(chan []snes.Response, 8),
 		resetRequests:         make(chan struct{}, 1),
 		romFunctions:          make(map[romFunction]uint32),

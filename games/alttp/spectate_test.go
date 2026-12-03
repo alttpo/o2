@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"o2/client/protocol05"
+	"o2/games"
 	"o2/games/alttp/spectate"
 	"o2/snes"
 	"o2/util/bsnesheadless"
@@ -685,5 +686,74 @@ func TestSpectator_SelfPotTables(t *testing.T) {
 	}
 	if p.Pots.data[0] != 0x12 || p.Pots.data[1] != 0x34 {
 		t.Errorf("pot tables %x", p.Pots.data[:2])
+	}
+}
+
+// Every local player of an o2 is drawn as the views draw the local player itself: the game whose views show another
+// local player takes that player's own view of itself (with its OAM table and menus) from its game, and doesn't ask the
+// server to watch it, while the other local player reads its OAM table for the views as if it watched itself.
+func TestSpectator_LocalPeers(t *testing.T) {
+	h := newSpectatorScenario(t, false)
+	h.inRoom(0, rmRoom)
+	h.inRoom(1, rmOtherRoom)
+	h.inArea(2, 0x1E)
+	for i := range h.gs {
+		h.gs[i].g.SetTTL(h.gs[i].g.local, 255)
+		h.gs[i].e.WRAM[0xF340] = uint8(i + 1)
+	}
+	h.frames(10)
+	g1, g2 := h.gs[0].g, h.gs[1].g
+	// g1 and g2 are local players of one o2; g3 is another o2's:
+	peers := func() []games.Game { return []games.Game{g1, g2} }
+	g1.ProvideLocalPeers(peers)
+	g2.ProvideLocalPeers(peers)
+
+	hub := g1.SpectateHub()
+	v, err := hub.Open(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v.SetPlayer("g2")
+	w, _ := hub.Open(2)
+	w.SetPlayer("g3")
+	h.frames(40)
+	g1.spectatePublish(time.Now())
+
+	if !g2.spectatesSelf() || g2.spectateSelf == nil {
+		t.Fatalf("g2 doesn't draw itself for g1's views")
+	}
+	if h.gs[1].e.SRAM[gatesAddr&0x7FFF]&gateFullOAM == 0 {
+		t.Errorf("g2's full OAM gate is off")
+	}
+	if idx := g1.watchedIndexes(); !slices.Equal(idx, []uint16{uint16(h.gs[2].g.local.Index())}) {
+		t.Errorf("g1 asks the server to watch %v; want g3's index alone", idx)
+	}
+	ps := g2.peerShared.Load()
+	if ps == nil || ps.name != "g2" || ps.snap == nil {
+		t.Fatalf("g2 shares %+v", ps)
+	}
+	p := hub.Roster().Player("g2")
+	if p != ps.snap {
+		t.Errorf("g1's views show g2 as %p, not as g2 shares itself (%p)", p, ps.snap)
+	}
+	if p.Location != 0x010000|uint32(rmOtherRoom) || p.SRAM[0x340] != 2 || !p.InGame {
+		t.Errorf("g2 drawn at $%06x, sram[$340] %d, in game %v", p.Location, p.SRAM[0x340], p.InGame)
+	}
+	n := 0
+	for _, q := range hub.Roster().Players {
+		if q.Name == "g2" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("g2 is in g1's roster %d times", n)
+	}
+
+	// once no view shows it, g2 stops drawing itself:
+	v.Close()
+	w.Close()
+	h.frames(10)
+	if g2.spectatesSelf() || g2.spectateSelf != nil {
+		t.Errorf("g2 still draws itself with no view of it")
 	}
 }

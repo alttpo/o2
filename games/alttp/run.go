@@ -240,6 +240,13 @@ func (g *Game) run() {
 			}
 			break
 
+		// another local player's view of itself changed, for this game's views (see spectate.go's local peers):
+		case <-g.peerKick:
+			if !g.IsRunning() {
+				return
+			}
+			g.spectatePublish(time.Now())
+
 		// local player requested a reset:
 		case <-g.resetRequests:
 			if !g.IsRunning() {
