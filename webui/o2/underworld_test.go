@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"o2/interfaces"
@@ -145,13 +146,22 @@ func TestOverworldStream(t *testing.T) {
 		t.Fatalf("done %v, id %q, %d areas", done, id, areas)
 	}
 
-	// Hyrule Castle, a large area:
-	r, err := http.Get(srv.URL + "/rom/overworld/area.png?id=" + id + "&area=27")
-	if err != nil || r.StatusCode != 200 || r.Header.Get("Content-Type") != "image/png" {
-		t.Fatalf("area.png: %v %v", err, r.Status)
+	// Hyrule Castle, a large area, at full size and a quarter of it, and a small area's quarter:
+	for _, c := range []struct {
+		q    string
+		size int
+	}{{"area=27", 1024}, {"area=27&thumb=1", 256}, {"area=2&thumb=1", 128}} {
+		r, err := http.Get(srv.URL + "/rom/overworld/area.png?id=" + id + "&" + c.q)
+		if err != nil || r.StatusCode != 200 || r.Header.Get("Content-Type") != "image/png" {
+			t.Fatalf("%s: %v %v", c.q, err, r.Status)
+		}
+		cfg, err := png.DecodeConfig(r.Body)
+		r.Body.Close()
+		if err != nil || cfg.Width != c.size || cfg.Height != c.size {
+			t.Fatalf("%s: %v, %dx%d", c.q, err, cfg.Width, cfg.Height)
+		}
 	}
-	r.Body.Close()
-	r, err = http.Get(srv.URL + "/rom/overworld/walk.json?id=" + id + "&area=27")
+	r, err := http.Get(srv.URL + "/rom/overworld/walk.json?id=" + id + "&area=27")
 	if err != nil || r.StatusCode != 200 {
 		t.Fatalf("walk: %v %v", err, r.Status)
 	}

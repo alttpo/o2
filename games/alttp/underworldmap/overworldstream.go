@@ -15,8 +15,9 @@ const OverworldVersion = 1
 // StreamArea is an area of an OverworldStream.
 type StreamArea struct {
 	*Area
-	// PNG is the area's image at full size:
-	PNG []byte
+	// PNG is the area's image at full size, Thumb ThumbScale times smaller:
+	PNG   []byte
+	Thumb []byte
 }
 
 // OverworldStream is the overworld being drawn, area by area, as Stream is the underworld.
@@ -64,9 +65,17 @@ func (s *OverworldStream) generate(rom []byte) {
 				log.Printf("underworldmap: area $%02x: %v\n", a.Area, err)
 				return
 			}
+			b2 := img.Rect.Size().Div(ThumbScale)
+			thumb := image.NewNRGBA(image.Rect(0, 0, b2.X, b2.Y))
+			downscale(thumb, 0, 0, img, ThumbScale)
+			var t bytes.Buffer
+			if err := enc.Encode(&t, thumb); err != nil {
+				log.Printf("underworldmap: area $%02x: %v\n", a.Area, err)
+				return
+			}
 			s.lock.Lock()
 			defer s.lock.Unlock()
-			s.areas[a.Area] = &StreamArea{Area: a, PNG: b.Bytes()}
+			s.areas[a.Area] = &StreamArea{Area: a, PNG: b.Bytes(), Thumb: t.Bytes()}
 			s.order = append(s.order, a.Area)
 			close(s.changed)
 			s.changed = make(chan struct{})

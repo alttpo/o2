@@ -383,15 +383,16 @@ func Generate(rom []byte, opts Options) (m *Map, err error) {
 
 // downscale draws src into dst at (x0, y0), averaging each scale x scale block of pixels.
 func downscale(dst *image.NRGBA, x0, y0 int, src *image.NRGBA, scale int) {
+	w, h := src.Rect.Dx(), src.Rect.Dy()
 	if scale == 1 {
-		for y := 0; y < RoomPixels; y++ {
-			copy(dst.Pix[dst.PixOffset(x0, y0+y):], src.Pix[src.PixOffset(0, y):src.PixOffset(RoomPixels, y)])
+		for y := 0; y < h; y++ {
+			copy(dst.Pix[dst.PixOffset(x0, y0+y):], src.Pix[src.PixOffset(0, y):src.PixOffset(w, y)])
 		}
 		return
 	}
 	n := scale * scale
-	for y := 0; y < RoomPixels/scale; y++ {
-		for x := 0; x < RoomPixels/scale; x++ {
+	for y := 0; y < h/scale; y++ {
+		for x := 0; x < w/scale; x++ {
 			var r, g, b int
 			for yy := 0; yy < scale; yy++ {
 				o := src.PixOffset(x*scale, y*scale+yy)

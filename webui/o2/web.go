@@ -620,15 +620,19 @@ func (s *WebServer) overworldArea(w http.ResponseWriter, r *http.Request) (*unde
 	return sa, true
 }
 
-// serveOverworldAreaPNG serves the image of an area at full size.
+// serveOverworldAreaPNG serves the image of an area at full size, or a quarter of its size with ?thumb=1.
 func (s *WebServer) serveOverworldAreaPNG(w http.ResponseWriter, r *http.Request) {
 	sa, ok := s.overworldArea(w, r)
 	if !ok {
 		return
 	}
+	b := sa.PNG
+	if r.URL.Query().Get("thumb") == "1" {
+		b = sa.Thumb
+	}
 	w.Header().Set("Content-Type", "image/png")
 	w.Header().Set("Cache-Control", "max-age=86400")
-	_, _ = w.Write(sa.PNG)
+	_, _ = w.Write(b)
 }
 
 // overworldWalk is where Link can be in an area; see underworldmap.AreaWalk.

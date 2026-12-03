@@ -163,6 +163,11 @@ export function roomImageURL(id: number, room: number, full: boolean): string {
     return `/rom/underworld/room.png?id=${id}&room=${room}` + (full ? "&full=1" : "");
 }
 
+// areaThumbURL is the image of an overworld area at a quarter of its size, for the overworld map drawn from its areas:
+export function areaThumbURL(id: number, area: number): string {
+    return `/rom/overworld/area.png?id=${id}&area=${area}&thumb=1`;
+}
+
 function placeImageURL(id: number, p: Place): string {
     return p.kind === "room" ? roomImageURL(id, p.id, true) : `/rom/overworld/area.png?id=${id}&area=${p.id}`;
 }

@@ -1,14 +1,17 @@
 // The world map: the light world, dark world or underworld map of the loaded ROM, with lines between its areas or
 // rooms, the areas and rooms the players are in outlined, the area and room numbers around it, and a dot for each
-// player. A port of alttpo's WorldMapWindow. The underworld's rooms show up one by one as the backend draws them, and
-// in debug mode a point of a room or of an overworld area can be picked to warp Link to, or double-clicked to warp him
+// player. A port of alttpo's WorldMapWindow. The underworld's rooms show up one by one as the backend draws them; the
+// light and dark worlds are the game's map image, or with the Areas checkbox their areas drawn the same way. In debug
+// mode a point of a room or of an overworld area can be picked to warp Link to, or double-clicked to warp him
 // there (see alttp/warpmap.tsx).
 import {useEffect, useRef, useState} from "preact/hooks";
 import {Fragment} from "preact";
 import {ViewModel} from "../viewmodel";
 import {
     areaPixels,
+    areaThumbURL,
     owBlock,
+    owLarge,
     Place,
     roomImageURL,
     targetPlace,
@@ -40,11 +43,13 @@ const enum Screen {
 
 const screenNames = ["Light World", "Dark World", "Underworld"];
 
-// localStorage keys of the map's Auto checkbox and the map picked while it is off:
+// localStorage keys of the map's Auto checkbox, the map picked while it is off, and the Areas checkbox:
 const autoKey = "o2.alttp.map.auto";
 const screenKey = "o2.alttp.map.screen";
+const areasKey = "o2.alttp.map.areas";
 
-// the size of an overworld map image in pixels, which are the units the overworld maps are drawn in:
+// the overworld maps are drawn in units of 16 of the overworld's pixels, the map image's pixels.
+// the size of an overworld map image in pixels:
 const owWidth = 48 * 8;
 const owHeight = 57 * 8;
 // the map image starts this many pixels into the Mode 7 tilemap:
@@ -53,6 +58,8 @@ const owTop = 4 * 8;
 // added to an overworld coordinate before it is divided by 16 to place it on the map:
 const owSprLeft = 2048;
 const owSprTop = 2132;
+// the overworld drawn from its areas is 8x8 areas of 512 pixels, from the overworld's origin:
+const owAreasSize = 8 * areaPixels / 16;
 
 // the underworld map is drawn in the game's own coordinates: 16 columns and 19 rows of rooms of 512x512 pixels, the
 // last row holding only rooms $120..$127:
@@ -81,9 +88,14 @@ interface Geometry {
     cell: number;
 }
 
-function geometryFor(screen: Screen): Geometry {
+// geometryFor is the geometry of the map of the screen; `areas` is the overworld drawn from its areas. On the
+// overworld, (x0, y0) is where the overworld's origin is on the map:
+function geometryFor(screen: Screen, areas: boolean): Geometry {
     if (screen === Screen.Underworld) {
         return {width: uwWidth, height: uwHeight, cols: uwCols, rows: uwRows, x0: 0, y0: 0, cell: uwRoom};
+    }
+    if (areas) {
+        return {width: owAreasSize, height: owAreasSize, cols: 8, rows: 8, x0: 0, y0: 0, cell: areaPixels / 16};
     }
     return {
         width: owWidth,
@@ -185,7 +197,7 @@ function showsOnScreen(p: PlayerPosition, screen: Screen): boolean {
 }
 
 // mapCoord is where the player is on the map, in the map's units:
-function mapCoord(p: PlayerPosition, screen: Screen): [number, number] {
+function mapCoord(p: PlayerPosition, screen: Screen, g: Geometry): [number, number] {
     if (screen === Screen.Underworld) {
         let px = p.x;
         let py = p.y;
@@ -231,7 +243,7 @@ function mapCoord(p: PlayerPosition, screen: Screen): [number, number] {
         py &= 0xfff;
     }
 
-    return [(px + owSprLeft) / 16 - owLeft, (py + owSprTop) / 16 - owTop];
+    return [px / 16 + g.x0, py / 16 + g.y0];
 }
 
 // highlightRects are the rooms or areas the players shown are in, as [c0, r0, c1, r1]; a large area is one rect:
@@ -347,6 +359,8 @@ export function WorldMap({vm, debug, target, setTarget, warp, highlight}: WorldM
 
     const [auto, setAuto] = useState(() => loadSetting(autoKey, "1") === "1");
     const [picked, setPicked] = useState(() => (parseInt(loadSetting(screenKey, "0"), 10) || 0) as Screen);
+    // the light and dark worlds drawn from their areas instead of the game's map image:
+    const [areas, setAreas] = useState(() => loadSetting(areasKey, "0") === "1");
     // the screen the Auto checkbox last followed the local player to:
     const [followed, setFollowed] = useState(Screen.LightWorld);
     useEffect(() => {
@@ -365,8 +379,9 @@ export function WorldMap({vm, debug, target, setTarget, warp, highlight}: WorldM
     ];
     useEffect(() => setFailed({}), [romKey]);
     const uw = useUnderworldStream(romKey);
-    // the overworld's areas at full size, for picking a point of one in debug mode:
-    const ow = useOverworldStream(debug ? romKey : "");
+    // the overworld's areas, for the Areas checkbox and for picking a point of one in debug mode:
+    const ow = useOverworldStream(debug || areas ? romKey : "");
+    const owAreas = areas && screen !== Screen.Underworld;
     const stream = screen === Screen.Underworld ? uw : ow;
 
     // picking a warp target in debug mode:
@@ -390,7 +405,7 @@ export function WorldMap({vm, debug, target, setTarget, warp, highlight}: WorldM
         const el = frame.current;
         if (!picking || !el) return;
         const rect = el.getBoundingClientRect();
-        const g = geometryFor(screen);
+        const g = geometryFor(screen, areas);
         const mx = (e.clientX - rect.left) / rect.width * g.width;
         const my = (e.clientY - rect.top) / rect.height * g.height;
         let place: Place, px: number, py: number;
@@ -406,8 +421,8 @@ export function WorldMap({vm, debug, target, setTarget, warp, highlight}: WorldM
             py = my - r * uwRoom;
         } else {
             // the inverse of mapCoord, in the overworld's coordinates:
-            const wx = (mx + owLeft) * 16 - owSprLeft;
-            const wy = (my + owTop) * 16 - owSprTop;
+            const wx = (mx - g.x0) * 16;
+            const wy = (my - g.y0) * 16;
             const c = Math.floor(wx / areaPixels);
             const r = Math.floor(wy / areaPixels);
             if (c < 0 || c > 7 || r < 0 || r > 7) {
@@ -456,7 +471,7 @@ export function WorldMap({vm, debug, target, setTarget, warp, highlight}: WorldM
         }
     };
 
-    const g = geometryFor(screen);
+    const g = geometryFor(screen, areas);
     const rects = highlightRects(players, screen);
     const loc = locationText(local, screen);
 
@@ -489,6 +504,16 @@ export function WorldMap({vm, debug, target, setTarget, warp, highlight}: WorldM
                     }}>
                 {screenNames.map((name, i) => <option value={i}>{name}</option>)}
             </select>
+            <label title="Draw the light and dark worlds from their areas, as the underworld is from its rooms, instead of the game's map image">
+                <input type="checkbox"
+                       checked={areas}
+                       disabled={screen === Screen.Underworld}
+                       onChange={e => {
+                           const checked = (e.target as HTMLInputElement).checked;
+                           setAreas(checked);
+                           saveSetting(areasKey, checked ? "1" : "0");
+                       }}/>Areas
+            </label>
             <span class="world-map-location mono"
                   title="The room (underworld) or area (overworld) you are in">{loc}</span>
             <label title="Show the map you are on">
@@ -532,7 +557,7 @@ export function WorldMap({vm, debug, target, setTarget, warp, highlight}: WorldM
                              src={url}
                              alt=""
                              class="pixelated"
-                             style={`display: ${i === screen && !failed[url] ? "block" : "none"}`}
+                             style={`display: ${i === screen && !owAreas && !failed[url] ? "block" : "none"}`}
                              onError={() => setFailed(f => ({...f, [url]: true}))}
                              onLoad={() => setFailed(f => (f[url] ? {...f, [url]: false} : f))}/>
                     ))}
@@ -546,15 +571,31 @@ export function WorldMap({vm, debug, target, setTarget, warp, highlight}: WorldM
                                      `width: ${100 / uwCols}%; height: ${100 / uwRows}%`}/>
                         ))}
                     </div>
-                    {screen !== Screen.Underworld && failed[urls[screen]] &&
+                    <div class="world-map-rooms"
+                         style={`display: ${owAreas ? "block" : "none"}; filter: ${underworldFilter}`}>
+                        {ow.id !== 0 && Array.from(ow.items)
+                            .filter(a => (a & 0x40) === (screen === Screen.DarkWorld ? 0x40 : 0))
+                            .map(a => {
+                                // a large area is 2x2 screens:
+                                const size = owLarge[a & 0x3F] ? 2 : 1;
+                                return <img key={ow.id + ":" + a}
+                                            src={areaThumbURL(ow.id, a)}
+                                            alt=""
+                                            style={`left: ${(a & 7) / 8 * 100}%; top: ${((a >> 3) & 7) / 8 * 100}%; ` +
+                                                `width: ${size / 8 * 100}%; height: ${size / 8 * 100}%`}/>;
+                            })}
+                    </div>
+                    {!owAreas && screen !== Screen.Underworld && failed[urls[screen]] &&
                         <div class="world-map-empty">The map could not be drawn from this ROM.</div>}
                     {screen === Screen.Underworld && uw.error &&
                         <div class="world-map-empty">The map could not be drawn from this ROM: {uw.error}</div>}
                     {screen === Screen.Underworld && !uw.done &&
                         <div class="world-map-progress">Drawing the rooms… {uw.items.size}</div>}
-                    {screen !== Screen.Underworld && debug && ow.error &&
+                    {owAreas && ow.error &&
+                        <div class="world-map-empty">The map could not be drawn from this ROM: {ow.error}</div>}
+                    {!owAreas && screen !== Screen.Underworld && debug && ow.error &&
                         <div class="world-map-progress">The areas could not be drawn from this ROM: {ow.error}</div>}
-                    {screen !== Screen.Underworld && debug && romKey && !ow.done &&
+                    {screen !== Screen.Underworld && (debug || areas) && romKey && !ow.done &&
                         <div class="world-map-progress">Drawing the areas… {ow.items.size}</div>}
                     <svg viewBox={`0 0 ${g.width} ${g.height}`} preserveAspectRatio="none">
                         <path d={gridPath(screen, g)} stroke={gridColor} stroke-width={1} fill="none"
@@ -579,8 +620,8 @@ export function WorldMap({vm, debug, target, setTarget, warp, highlight}: WorldM
                             screen === ((target.area & 0x40) ? Screen.DarkWorld : Screen.LightWorld) && (() => {
                                 // the same in the overworld map's units, 16 pixels each:
                                 const [ox, oy] = owOrigin(target.area);
-                                const x = (ox + target.x + owSprLeft) / 16 - owLeft;
-                                const y = (oy + target.y + owSprTop) / 16 - owTop;
+                                const x = (ox + target.x) / 16 + g.x0;
+                                const y = (oy + target.y) / 16 + g.y0;
                                 return <g class="world-map-target">
                                     <circle cx={x + 0.5} cy={y + 1} r={4} fill="none" stroke="rgb(0, 255, 0)"
                                             stroke-width={2} vector-effect="non-scaling-stroke"/>
@@ -603,7 +644,7 @@ export function WorldMap({vm, debug, target, setTarget, warp, highlight}: WorldM
                                                        snapped.current = t;
                                                    }}/>}
                     {players.filter(p => inGame(p) && showsOnScreen(p, screen)).map(p => {
-                        const [x, y] = mapCoord(p, screen);
+                        const [x, y] = mapCoord(p, screen, g);
                         // keyed by the screen too, so that a dot doesn't glide across the map when the map changes:
                         return <div key={screen + ":" + p.index}
                                     class={"world-map-dot" + (p.local ? " world-map-dot-local" : "")}
