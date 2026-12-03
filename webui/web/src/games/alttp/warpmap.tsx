@@ -3,12 +3,12 @@
 //
 // The backend draws the rooms of the loaded ROM one by one (see underworldmap/stream.go), and the overworld's areas
 // (underworldmap/overworldstream.go), and tells which ones are ready over server-sent events (/rom/underworld/events,
-// /rom/overworld/events); the underworld map shows each room as soon as it is. In debug mode, hovering a room or an
-// area shows a zoomed-in view of it under the cursor with where Link would be placed: the nearest point where he can
-// stand that is reachable from its ways in (or any point where he can stand, if it has none), from its walk cells
-// (/rom/underworld/walk.json, /rom/overworld/walk.json; see underworldmap/walk.go and overworldwalk.go). Clicking pins
-// that point as the target of the Warp section's "Warp to map point", and double-clicking warps Link there right
-// away.
+// /rom/overworld/events); the underworld map shows each room as soon as it is. Hovering a room or an area shows a
+// zoomed-in view of it under the cursor, with the rooms or areas around it. In debug mode the view also shows where
+// Link would be placed: the nearest point where he can stand that is reachable from its ways in (or any point where he
+// can stand, if it has none), from its walk cells (/rom/underworld/walk.json, /rom/overworld/walk.json; see
+// underworldmap/walk.go and overworldwalk.go). Clicking pins that point as the target of the Warp section's "Warp to
+// map point", and double-clicking warps Link there right away.
 import {useEffect, useRef, useState} from "preact/hooks";
 import {placeNames} from "./roomnames";
 
@@ -92,6 +92,44 @@ export function owBlock(r: number, c: number): number {
     while (start > 0 && owLarge[r * 8 + start - 1] !== 0) start--;
     const left = start + ((c - start) & ~1);
     return top * 8 + left;
+}
+
+// the underworld map's rooms are 16 to a row, each roomPixels square:
+const roomsPerRow = 16;
+
+// placeOrigin is where a room starts on the underworld map, or an area (its top left screen) in the overworld, in
+// pixels.
+export function placeOrigin(p: Place): [number, number] {
+    if (p.kind === "room") return [(p.id % roomsPerRow) * roomPixels, Math.floor(p.id / roomsPerRow) * roomPixels];
+    return [(p.id & 7) * areaPixels, ((p.id >> 3) & 7) * areaPixels];
+}
+
+// placesAround returns the drawn rooms or areas of place's map that the square of side span at (x, y) (in the map's
+// pixels, as placeOrigin's) covers, with where each starts.
+export function placesAround(place: Place, x: number, y: number, span: number, drawn: (id: number) => boolean):
+    { place: Place, x: number, y: number }[] {
+    const out: { place: Place, x: number, y: number }[] = [];
+    const seen = new Set<number>();
+    const cell = place.kind === "room" ? roomPixels : areaPixels;
+    for (let r = Math.floor(y / cell); r * cell < y + span; r++) {
+        for (let c = Math.floor(x / cell); c * cell < x + span; c++) {
+            let id: number;
+            if (place.kind === "room") {
+                if (r < 0 || c < 0 || c >= roomsPerRow) continue;
+                id = r * roomsPerRow + c;
+            } else {
+                if (r < 0 || c < 0 || r > 7 || c > 7) continue;
+                // the area of the screen, in the place's world:
+                id = owBlock(r, c) | (place.id & 0x40);
+            }
+            if (seen.has(id) || !(id === place.id || drawn(id))) continue;
+            seen.add(id);
+            const p: Place = {kind: place.kind, id};
+            const [ox, oy] = placeOrigin(p);
+            out.push({place: p, x: ox, y: oy});
+        }
+    }
+    return out;
 }
 
 export interface MapStream {
@@ -313,6 +351,10 @@ const lensZoom = 2;
 export interface LensProps {
     mapId: number;
     place: Place;
+    // whether a room or area of the map is drawn, for the ones around place:
+    drawn: (id: number) => boolean;
+    // debug mode: where Link would be placed is shown and picked:
+    debug: boolean;
     // the cursor in the room's or area's pixels:
     px: number;
     py: number;
@@ -334,15 +376,16 @@ export function WarpLens(p: LensProps) {
     useEffect(() => {
         let live = true;
         setWalk(undefined);
+        if (!p.debug) return;
         loadWalk(p.mapId, p.place).then(w => {
             if (live) setWalk(w);
         });
         return () => {
             live = false;
         };
-    }, [p.mapId, kind, id]);
+    }, [p.mapId, kind, id, p.debug]);
 
-    const target = walk ? snap(p.place, walk, p.px, p.py) : null;
+    const target = p.debug && walk ? snap(p.place, walk, p.px, p.py) : null;
     const targetLayer = target?.kind === "room" ? target.layer : 0;
     useEffect(() => p.onSnap(target), [target?.x, target?.y, targetLayer, kind, id, walk]);
 
@@ -351,7 +394,6 @@ export function WarpLens(p: LensProps) {
         if (!c) return;
         const ctx = c.getContext("2d");
         if (!ctx) return;
-        const img = loadImage(p.mapId, p.place, () => setLoaded(n => n + 1));
         const span = lensSize / lensZoom;
         const x0 = Math.round(p.px - span / 2);
         const y0 = Math.round(p.py - span / 2);
@@ -359,12 +401,21 @@ export function WarpLens(p: LensProps) {
         ctx.imageSmoothingEnabled = false;
         ctx.fillStyle = "black";
         ctx.fillRect(0, 0, lensSize, lensSize);
-        if (img.complete && img.naturalWidth) {
-            ctx.drawImage(img, x0, y0, span, span, 0, 0, lensSize, lensSize);
+        // the place and the rooms or areas around it, each where it is on the map:
+        const [ox, oy] = placeOrigin(p.place);
+        for (const n of placesAround(p.place, ox + x0, oy + y0, span, p.drawn)) {
+            const img = loadImage(p.mapId, n.place, () => setLoaded(k => k + 1));
+            if (!img.complete || !img.naturalWidth) continue;
+            // the part of the image in the lens:
+            const sx = Math.max(0, ox + x0 - n.x), sy = Math.max(0, oy + y0 - n.y);
+            const ex = Math.min(img.naturalWidth, ox + x0 + span - n.x), ey = Math.min(img.naturalHeight, oy + y0 + span - n.y);
+            if (ex <= sx || ey <= sy) continue;
+            ctx.drawImage(img, sx, sy, ex - sx, ey - sy,
+                (n.x + sx - ox - x0) * lensZoom, (n.y + sy - oy - y0) * lensZoom, (ex - sx) * lensZoom, (ey - sy) * lensZoom);
         }
 
-        // what Link can't walk on is darkened, pits and deep water tinted red and what does something when walked on
-        // (staircases, conveyors, spikes, ...) yellow, on the layer of the target:
+        // what Link can't walk on is darkened and what does something when walked on (staircases, conveyors,
+        // spikes, ...) tinted yellow, on the layer of the target:
         if (walk) {
             const n = walk.side;
             const l = target ? targetLayer : (walk.layers & 1 ? 0 : 1);
@@ -372,7 +423,11 @@ export function WarpLens(p: LensProps) {
                 for (let col = Math.max(0, Math.floor(x0 / 8)); col < Math.min(n, Math.ceil((x0 + span) / 8)); col++) {
                     const f = walk.cells[l * n * n + row * n + col];
                     if ((f & WalkPassable) === 0) {
-                        ctx.fillStyle = (f & WalkHazard) ? "rgba(255, 0, 0, 0.4)" : "rgba(0, 0, 0, 0.55)";
+                        if (f & WalkHazard) {
+                            // pits and deep water:
+                            continue;
+                        }
+                        ctx.fillStyle = "rgba(0, 0, 0, 0.55)";
                     } else if (f & WalkHazard) {
                         ctx.fillStyle = "rgba(255, 200, 0, 0.3)";
                     } else {
@@ -383,12 +438,10 @@ export function WarpLens(p: LensProps) {
             }
         }
 
-        // where Link would be: his 16x24 body, his feet filled:
+        // where Link would be: his 16x24 body:
         if (target) {
             const lx = (target.x - x0) * lensZoom;
             const ly = (target.y - y0) * lensZoom;
-            ctx.fillStyle = target.reachable ? "rgba(0, 255, 0, 0.35)" : "rgba(255, 200, 0, 0.45)";
-            ctx.fillRect(lx, ly + 8 * lensZoom, 16 * lensZoom, 16 * lensZoom);
             ctx.strokeStyle = target.reachable ? "rgb(0, 255, 0)" : "rgb(255, 200, 0)";
             ctx.lineWidth = 1;
             ctx.strokeRect(lx + 0.5, ly + 0.5, 16 * lensZoom - 1, 24 * lensZoom - 1);
@@ -405,7 +458,8 @@ export function WarpLens(p: LensProps) {
         ctx.stroke();
     }, [p.mapId, kind, id, p.px, p.py, walk, loaded, target?.x, target?.y, targetLayer]);
 
-    const caption = walk === undefined ? "loading…"
+    const caption = !p.debug ? ""
+        : walk === undefined ? "loading…"
         : walk === null ? "can't warp here"
             : target ? `→ ($${hex(target.x, 3)}, $${hex(target.y, 3)})` + (target.kind === "room" ? " " + layerText(target) : "") +
                 (target.reachable ? "" : " (maybe cut off)")

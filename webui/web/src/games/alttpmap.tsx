@@ -379,18 +379,22 @@ export function WorldMap({vm, debug, target, setTarget, warp, highlight}: WorldM
     ];
     useEffect(() => setFailed({}), [romKey]);
     const uw = useUnderworldStream(romKey);
-    // the overworld's areas, for the Areas checkbox and for picking a point of one in debug mode:
-    const ow = useOverworldStream(debug || areas ? romKey : "");
+    // the overworld's areas, for the Areas checkbox and the zoomed-in view (and picking a point of one in debug mode):
+    const ow = useOverworldStream(romKey);
     const owAreas = areas && screen !== Screen.Underworld;
     const stream = screen === Screen.Underworld ? uw : ow;
 
-    // picking a warp target in debug mode:
+    // the zoomed-in view under the cursor, and picking a warp target with it in debug mode:
     const frame = useRef<HTMLDivElement>(null);
     const [hover, setHover] = useState<Hover | null>(null);
     const snapped = useRef<WarpTarget | null>(null);
-    const picking = debug && stream.id !== 0;
+    const zooming = stream.id !== 0;
+    const picking = debug && zooming;
     useEffect(() => {
-        if (!picking) setHover(null);
+        if (!zooming) setHover(null);
+    }, [zooming]);
+    useEffect(() => {
+        if (!picking) snapped.current = null;
     }, [picking]);
     useEffect(() => {
         if (!debug) return;
@@ -403,7 +407,7 @@ export function WorldMap({vm, debug, target, setTarget, warp, highlight}: WorldM
 
     const onPointerMove = (e: PointerEvent) => {
         const el = frame.current;
-        if (!picking || !el) return;
+        if (!zooming || !el) return;
         const rect = el.getBoundingClientRect();
         const g = geometryFor(screen, areas);
         const mx = (e.clientX - rect.left) / rect.width * g.width;
@@ -637,7 +641,8 @@ export function WorldMap({vm, debug, target, setTarget, warp, highlight}: WorldM
                         <div class="world-map-axis world-map-axis-left" style={`top: ${a.at}%; color: ${axisColor}`}>{a.text}</div>
                         <div class="world-map-axis world-map-axis-right" style={`top: ${a.at}%; color: ${axisColor}`}>{a.text}</div>
                     </Fragment>))}
-                    {picking && hover && <WarpLens mapId={stream.id} place={hover.place} px={hover.px} py={hover.py}
+                    {zooming && hover && <WarpLens mapId={stream.id} place={hover.place} px={hover.px} py={hover.py}
+                                                   drawn={id => stream.items.has(id)} debug={debug}
                                                    left={hover.left} top={hover.top}
                                                    flipX={hover.flipX} flipY={hover.flipY}
                                                    onSnap={t => {

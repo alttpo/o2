@@ -513,7 +513,7 @@ h5, h6 {
     user-select: none;
 }
 
-/* the zoomed-in view of the room under the cursor while a warp target is picked: */
+/* the zoomed-in view of the room or area under the cursor (and in debug mode, where a warp would put Link): */
 .warp-lens {
     position: absolute;
     z-index: 2;

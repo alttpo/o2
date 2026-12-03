@@ -267,8 +267,11 @@ choice.
   in-map entrances of the US ROM: all match to within a pixel except the two house starts ($00, $43).
 - The warp is done only when Link is at the point ($22/$20), not merely in the room, since stage 1's entrance may
   start in that room.
-- The lens darkens blocked cells, tints pits/deep water red and triggers (stairs, conveyors, spikes) yellow, and
-  shows Link's 16×24 body with his feet filled.
+- The lens darkens blocked cells and tints triggers (stairs, conveyors, spikes) yellow, and shows the outline of
+  Link's 16×24 body. (Pits and deep water were tinted red and his feet filled green; both were dropped at the user's
+  request.) Outside debug mode the lens still follows the cursor as a plain zoom, without the walk cells, Link's box
+  or the warp caption, and it draws the rooms or areas around the one under the cursor where it reaches past its
+  edges (`placesAround`), instead of black.
 - Ice ($0E, $0F) and spikes ($0D, $44) are floor: Link walks and stands on them (Ice Palace's $04F).
 - The fall starts dark: the fall's fade out (Module07_07 steps 00 and 01) showed the room Link was in with the
   target's scroll already set, shifted. The warp sets the palettes as the fade out leaves them (its colors black,
@@ -312,8 +315,8 @@ choice.
   frame he walks down out of). Ledges are walked both ways. Hyrule Castle's inner moat is attribute $00, so it counts
   as floor.
 - Endpoints `/rom/overworld/events` (event `area`), `/rom/overworld/area.png?id&area` (full size only),
-  `/rom/overworld/walk.json?id&area` → `{area, size, cells}`. The page starts the overworld stream only in debug
-  mode, and keeps the Mode 7 overview as the background: the area images are only shown in the lens.
+  `/rom/overworld/walk.json?id&area` → `{area, size, cells}`. The page starts the overworld stream whenever a ROM is
+  loaded (the lens zooms in any mode), and keeps the Mode 7 overview as the background unless Areas is checked.
 - The op is `{t:"warp", w:"area", r: parent area, x, y}` (the area's pixels). `prepareAreaWarp` rejects
   unstandable points; `emitDebugAreaWarp` writes the cache and goes through `emitWarpDoor` with room $0100 and the
   area's world. It stays queued until Link stands at the point in module $09 (`debugAreaWarpDone`).
