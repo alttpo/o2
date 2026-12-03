@@ -487,9 +487,10 @@ in parallel and a slow one never holds up the others.
 ## Limitations (accepted)
 
 - Enemies, bosses, items dropped on the floor and ancillae not in a player's OAM list aren't drawn for players whose
-  client doesn't send its whole OAM table (19), nor while the server doesn't support watching; dialogs, the item
-  menu and randomizers' own HUD parts aren't drawn, and the HUD's item box is empty for players who don't send their
-  selected item (20).
+  client doesn't send its whole OAM table (19), nor while the server doesn't support watching; randomizers' own HUD
+  parts aren't drawn, and the HUD's item box is empty for players who don't send their selected item (20). The item
+  menu, text boxes and the file select are drawn only for o2 players that are watched (21); the overworld and
+  dungeon maps, the intro, the attract mode and the credits aren't (the last three are title cards).
   A room's other objects (crystal switches, statues, NPCs, keys) are drawn as the room loads them (15), not as they
   move afterwards, and the overworld's NPCs aren't drawn.
 - Screen transitions draw the room or area being entered beside the one left once its scene has loaded (a few ms
@@ -752,3 +753,29 @@ in parallel and a slow one never holds up the others.
   half magic and 999 rupees; a bottle; the mirror with keys in a dungeon); `TestFullOAM_OnlyWhileWatched` checks the
   item reaches a watcher's view and the player's own. Not drawn: the floor shown on entering a dungeon, the super
   bomb's countdown, the hearts' refill animation, the item menu and dialogs.
+- [x] 21. The item menu, text boxes and the file select, and no camera picker (`underworldmap/menus.go`,
+  `underworldmap/fileselect.go`, `spectate/menus.go`, `spectate/ppu.go`, `games/alttp/menustate.go`):
+  - Views always show the player's own camera (the Game/Centered picker and the centered camera are gone; a stale
+    player keeps their last scroll). Empty places in the grid are tiles the size of a view. Modules views don't draw
+    show a title card over black (`StatusTitleCard`): INTRO ($00), ATTRACT ($14), loading the game ($05), the
+    Triforce room ($19), the credits ($1A), and the file select's modules until their state came.
+  - Drawn with the game's own code in emulators of the hub's (`underworldmap.Menus`), found through RunInterface's
+    table of Module0E's submodules in any version: the item menu (`ItemMenu`: BG3's second screen, from the save data
+    and $0200-$0207, $040C), text (`TextSession`: each view follows the player's messages, drawing on between their
+    states and catching up as their game did: A held through waits, pressed where the text stopped short, directions
+    to make the choice; a session that starts at a choice draws the message it was made in first, which o2 keeps), and
+    the file select's modules (`FileSelect`: an emulator that keeps the sprite sheets runs from the title screen's PPU
+    setup through the menu into the player's module, pressing A where they chose, then a frame at their cursor; drawn
+    by a Mode 1 PPU renderer). Views draw BG3 as the game has it: the HUD on its first screen, the menu on its second
+    at the player's BG3 scroll, the text box over the first with its tiles from $7C00.
+  - Bandwidth: o2 reads these bytes only while it's watched and in the menu, and sends them in `MsgMenuState` (0x28)
+    to its watchers alone: the item menu on change (its flashing timer is counted on by views), the text on a change
+    of message, window, render state or choice and its progress at most every 4 frames, the file select's cursors on
+    change and the save slots' shown parts (25 bytes each) when they change. In modules that aren't synced, where
+    o2 sent nothing at all, it now sends its watchers the module too.
+  - Checked against bsnes-headless: `TestMenusItemMenuMatchesGame` and `TestMenusTextMatchesGame` word for word
+    (tilemaps and text tiles, with choices), `TestEndToEndMenus` and `TestEndToEndFileSelect` pixel for pixel (the
+    menu opening, open and closing; a message and its choices; the file select's menu, copying, erasing and naming).
+    Known differences: the title screen's leftover colours in sprite palette 5's left half (a file's sword and
+    shield in the file select); during a dialog the game stops the animated BG tiles, views don't; states read in
+    the middle of a lagging frame (a text scroll) are drawn a frame later.
