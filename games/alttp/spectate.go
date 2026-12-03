@@ -319,6 +319,11 @@ func spectateSnapshot(s *spectate.PlayerSnapshot, i int, p *Player, link, follow
 	if w, ok := p.WRAM[spectate.HUDItemOffs]; ok && w != nil {
 		s.HUDItem, s.HUDItemValid = uint8(w.Value), true
 	}
+	for i := range s.DropSlots {
+		if w, ok := p.WRAM[underworldmap.DropSlotsWRAM+uint16(i)]; ok && w != nil {
+			s.DropSlots[i] = uint8(w.Value)
+		}
+	}
 	if m := p.Menu; m != nil {
 		s.Menu = &spectate.MenuSnapshot{
 			Dungeon: binary.LittleEndian.Uint16(m.wram[0x040C:]), ItemAt: m.itemAt,

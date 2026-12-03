@@ -8,6 +8,7 @@ package spectate
 
 import (
 	"errors"
+	"log"
 	"o2/games/alttp/underworldmap"
 	"sync"
 	"sync/atomic"
@@ -68,6 +69,9 @@ type PlayerSnapshot struct {
 	OAMXOffs, OAMYOffs int16
 	// OAMSheets are the 4 sprite sheets the player's OBJ name table 1 has, which the table's chrs $100-$1FF show:
 	OAMSheets [4]uint8
+	// DropSlots are the items in a door or overworld randomizer's standing items' graphics slots, sent with the OAM
+	// table (underworldmap.DropSlotsWRAM), whose chrs the table's items on the floor show (underworldmap.DropGfx):
+	DropSlots [underworldmap.DropSlotsMax]uint8
 	// Chrs are the bindings of chrs $00-$3F to fact tiles, Palettes the player's sprite palettes (those in PalMask
 	// received), and LinkFact and FollowerFact the facts' contents, nil until downloaded:
 	Chrs         [0x40]Chr
@@ -186,6 +190,10 @@ type Hub struct {
 	nameTable1  map[[4]uint8][]byte
 	// hud is the HUD's graphics (SetHUD), set once:
 	hud atomic.Pointer[hudGfx]
+	// drops draws the standing items' graphics slots of a door or overworld randomizer (nil for other ROMs), made
+	// the first time a view draws a player's whole OAM table:
+	dropsOnce sync.Once
+	drops     *underworldmap.DropGfx
 	// doorLeft and doorRight are the map16 tiles of a wooden door opened as Link enters it (findDoorOpenTiles):
 	doorLeft, doorRight uint16
 
@@ -266,6 +274,22 @@ func (h *Hub) roomEntrance(room uint16) (uint8, bool) {
 		return (*f)(room)
 	}
 	return 0, false
+}
+
+// dropGfx returns what draws the standing items' graphics slots, or nil if the ROM has none.
+func (h *Hub) dropGfx() *underworldmap.DropGfx {
+	h.dropsOnce.Do(func() {
+		if _, ok := underworldmap.FindDropGfxTables(h.rom); !ok {
+			return
+		}
+		d, err := underworldmap.NewDropGfx(h.rom)
+		if err != nil {
+			log.Printf("spectate: standing items' graphics: %v\n", err)
+			return
+		}
+		h.drops = d
+	})
+	return h.drops
 }
 
 func (h *Hub) commonChrs(p *PlayerSnapshot) []byte {

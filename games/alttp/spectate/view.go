@@ -407,7 +407,7 @@ func (r *renderer) draw(pix []byte, roster *Roster, name string, now time.Time, 
 		}
 	}
 	// rupees spin by themselves, as the animated BG tiles change:
-	if r.sprites.drawPlayersOver(roster, p, x, y, &r.cgram, r.h.commonChrs(p), objChr, r.h.rupeeTiles(r.layers.Frame), now) {
+	if r.sprites.drawPlayersOver(roster, p, x, y, &r.cgram, r.h.commonChrs(p), objChr, r.h.rupeeTiles(r.layers.Frame), r.h.dropGfx(), now) {
 		r.animated = true
 	}
 	sc := screensOf(screen)

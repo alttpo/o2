@@ -3,6 +3,7 @@ package alttp
 import (
 	"bytes"
 	"encoding/binary"
+	"o2/games/alttp/underworldmap"
 	"testing"
 
 	"github.com/alttpo/snes/asm"
@@ -201,6 +202,10 @@ func TestLagCheck_Budgets(t *testing.T) {
 			e.WRAM[0xF3CC], e.WRAM[0x0FB3] = 0x01, 0x01
 			last := int(followerOAMRegions[1][1]) + 3
 			copy(e.WRAM[0x0800+(last-1)*4:], []byte{0x40, 0x50, 0x20, 0x28, 0x40, 0x58, 0x22, 0x28})
+			// a randomizer's standing items in their graphics slots:
+			for i := 0; i < underworldmap.DropSlotsMax; i++ {
+				e.WRAM[underworldmap.DropSlotsWRAM+i] = uint8(0x10*k + i + 1)
+			}
 		})
 	}
 
@@ -214,6 +219,10 @@ func TestLagCheck_Budgets(t *testing.T) {
 	wantY := binary.LittleEndian.Uint16(e.WRAM[0xE8:]) - binary.LittleEndian.Uint16(e.WRAM[0x11C:])
 	if x, y := binary.LittleEndian.Uint16(full[fullOAMScroll:]), binary.LittleEndian.Uint16(full[fullOAMScroll+2:]); x != wantX || y != wantY {
 		t.Errorf("the full OAM copy's scroll (%04x,%04x); want (%04x,%04x)", x, y, wantX, wantY)
+	}
+	if d := underworldmap.DropSlotsWRAM; !bytes.Equal(full[fullOAMDrops:fullOAMDrops+underworldmap.DropSlotsMax], e.WRAM[d:d+underworldmap.DropSlotsMax]) {
+		t.Errorf("the full OAM copy's standing item slots % x; want % x", full[fullOAMDrops:fullOAMDrops+underworldmap.DropSlotsMax],
+			e.WRAM[d:d+underworldmap.DropSlotsMax])
 	}
 	if n := full[fullOAMCount]; n != 3 {
 		t.Errorf("the full OAM copy counted %d copies; want 3", n)

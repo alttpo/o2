@@ -30,6 +30,9 @@ type Game struct {
 	// altText is where a randomizer's own text is, if the ROM has it (see menustate.go):
 	altText   underworldmap.AltText
 	altTextOK bool
+	// dropSlotsOK is whether the ROM has the standing items' graphics slots (see underworldmap/dropgfx.go), which
+	// are sent with the whole OAM table:
+	dropSlotsOK bool
 
 	// queue can be nil at any time
 	// queue is replaced (or cleared on disconnect) by other goroutines; access it with getQueue/setQueue:
@@ -353,6 +356,7 @@ func NewGame(rom *snes.ROM) (g *Game) {
 
 	g.initSerde()
 	g.altText, g.altTextOK = underworldmap.FindAltText(rom.Contents)
+	_, g.dropSlotsOK = underworldmap.FindDropGfxTables(rom.Contents)
 	g.fillRomFunctions()
 	g.initSpriteSync()
 	g.initSwordShieldGfx()

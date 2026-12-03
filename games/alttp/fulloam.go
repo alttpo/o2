@@ -7,6 +7,7 @@ import (
 	"io"
 	"o2/client/protocol05"
 	"o2/games/alttp/spectate"
+	"o2/games/alttp/underworldmap"
 	"o2/snes"
 	"time"
 
@@ -47,15 +48,17 @@ const (
 	fullOAMAddr = uint32(0x707C20)
 	// layout of the copy: the OAM buffer's 128 entries of x, y, chr, attributes, then the extended attributes, one
 	// byte per entry (size << 1 | x bit 8), then the scroll offsets they were drawn with (x, y), the sprite sheets of
-	// name table 1 (sprite_gfx_subset_0..3), the item selected ($0202, and $0203) for the views' HUD, then a count of
-	// the copies:
+	// name table 1 (sprite_gfx_subset_0..3), the item selected ($0202, and $0203) for the views' HUD, a count of
+	// the copies, then the standing items' graphics slots of the door and overworld randomizers
+	// (underworldmap.DropSlotsWRAM, which views draw those items' chrs from; see underworldmap/dropgfx.go):
 	fullOAMEntries = 0
 	fullOAMExt     = fullOAMEntries + 0x200
 	fullOAMScroll  = fullOAMExt + 0x80
 	fullOAMSheets  = fullOAMScroll + 4
 	fullOAMItem    = fullOAMSheets + 4
 	fullOAMCount   = fullOAMItem + 2
-	fullOAMSize    = fullOAMCount + 1
+	fullOAMDrops   = fullOAMCount + 1
+	fullOAMSize    = fullOAMDrops + underworldmap.DropSlotsMax
 	// spriteSheetsWRAM is sprite_gfx_subset_0..3, the sheets InitializeTilesets loaded into name table 1:
 	spriteSheetsWRAM = 0x7EC2FC
 	// o2 reads it in reads of at most fullOAMReadSize bytes:
@@ -65,10 +68,10 @@ const (
 	fullOAMRefresh = 8
 	// fullOAMPaletteRefresh is how often the palettes it uses are sent again:
 	fullOAMPaletteRefresh = 64
-	// fullOAMCopyCycles is the time check's budget for the copy (lagcheck.go), in cycles of 8 master clocks: the DMA
-	// of 640 bytes takes 640 of them (8 master clocks a byte), which the test emulator doesn't count, and the rest 196
+	// fullOAMCopyCycles is the time check's budget for the copy (lagcheck.go), in cycles of 8 master clocks: the DMAs
+	// of 655 bytes take 655 of them (8 master clocks a byte), which the test emulator doesn't count, and the rest 235
 	// (lagcheck_test.go):
-	fullOAMCopyCycles = 900
+	fullOAMCopyCycles = 940
 )
 
 // the copy is between the SRAM stub and the patch signature:
@@ -85,8 +88,8 @@ var fullOAMPak = func() uint32 {
 }()
 
 // emitFullOAMCopy copies the OAM buffer to fullOAMAddr with DMA channel 5 from the WRAM port, as emitLinkOAMCopy does,
-// with the scroll offsets and the sprite sheets, and counts the copy. Called with A and X 8-bit; leaves them so. About
-// 840 cycles with its time check (see fullOAMCopyCycles); 12 for the gate test while the gate is off (cycles_test.go).
+// with the scroll offsets, the sprite sheets and the standing items' graphics slots, and counts the copy. Called with A and X 8-bit; leaves them so. About
+// 890 cycles with its time check (see fullOAMCopyCycles); 12 for the gate test while the gate is off (cycles_test.go).
 func emitFullOAMCopy(a *asm.Emitter) {
 	a.Comment("copy the OAM buffer and its extended attributes to SRAM for the players watching (see fulloam.go):")
 	a.PHP()
@@ -133,6 +136,14 @@ func emitFullOAMCopy(a *asm.Emitter) {
 	a.LDA_imm16_w(0x0080)
 	a.STA_abs(0x4355)
 	a.STX_abs(0x420B)
+	a.Comment("the standing items' graphics slots (DynamicDropGFXSlots), after the count:")
+	a.LDA_imm16_w(underworldmap.DropSlotsWRAM)
+	a.STA_abs(0x2181)
+	a.LDA_imm16_w(uint16((fullOAMAddr + fullOAMDrops) & 0xFFFF))
+	a.STA_abs(0x4352)
+	a.LDA_imm16_w(underworldmap.DropSlotsMax)
+	a.STA_abs(0x4355)
+	a.STX_abs(0x420B)
 	a.SEP(0x20)
 	a.LDA_long(fullOAMAddr + fullOAMCount)
 	a.INC()
@@ -159,6 +170,9 @@ type fullOAMState struct {
 	// the item selected last sent with it, if itemSent:
 	item     uint8
 	itemSent bool
+	// the standing items' graphics slots last sent with it, if dropsSent:
+	drops     [underworldmap.DropSlotsMax]byte
+	dropsSent bool
 }
 
 // fullOAMWanted reports whether the patch should copy the OAM table: while other clients watch the local player, or a
@@ -289,7 +303,7 @@ func (g *Game) sendFullOAM() {
 		audience++
 	}
 	if audience > s.audience {
-		s.sent, s.paletteSent, s.itemSent = changeSender{}, [8]bool{}, false
+		s.sent, s.paletteSent, s.itemSent, s.dropsSent = changeSender{}, [8]bool{}, false, false
 	}
 	s.audience = audience
 
@@ -300,6 +314,10 @@ func (g *Game) sendFullOAM() {
 	item := s.buf[fullOAMItem]
 	h := fnv.New64a()
 	_, _ = h.Write(s.buf[fullOAMScroll : fullOAMItem+1])
+	drops := [underworldmap.DropSlotsMax]byte(s.buf[fullOAMDrops:])
+	if g.dropSlotsOK {
+		_, _ = h.Write(drops[:])
+	}
 	var used [8]bool
 	for _, e := range entries {
 		_, _ = h.Write(e[:])
@@ -335,6 +353,16 @@ func (g *Game) sendFullOAM() {
 		s.item, s.itemSent = item, true
 		_ = m.add(func(w io.Writer) error { return SerializeWRAMValue(w, spectate.HUDItemOffs, uint16(item)) })
 	}
+	if g.dropSlotsOK && (refresh || !s.dropsSent || s.drops != drops) {
+		// the standing items' graphics slots, for the views to draw those items' chrs (underworldmap.DropGfx), as WRAM
+		// values too:
+		s.drops, s.dropsSent = drops, true
+		var v [underworldmap.DropSlotsMax]uint16
+		for i, b := range drops {
+			v[i] = uint16(b)
+		}
+		_ = m.add(func(w io.Writer) error { return SerializeWRAMValues(w, underworldmap.DropSlotsWRAM, v[:]) })
+	}
 	if err := m.add(func(w io.Writer) error { return SerializeOAM(w, xoffs, yoffs, sheets, entries) }); err != nil {
 		g.log.Printf("alttp: oam: %v\n", err)
 		return
@@ -360,10 +388,17 @@ func (g *Game) sendWatchers(data []byte, segs []int) {
 
 // SerializeWRAMValue writes a WRAM message (MsgWRAM) of one value at offs, with no timestamp.
 func SerializeWRAMValue(w io.Writer, offs uint16, value uint16) error {
-	var b [10]byte
-	b[0], b[1] = uint8(MsgWRAM), 1
+	return SerializeWRAMValues(w, offs, []uint16{value})
+}
+
+// SerializeWRAMValues writes a WRAM message (MsgWRAM) of values at offs, offs+1 and on, with no timestamps.
+func SerializeWRAMValues(w io.Writer, offs uint16, values []uint16) error {
+	b := make([]byte, 4, 4+6*len(values))
+	b[0], b[1] = uint8(MsgWRAM), uint8(len(values))
 	binary.LittleEndian.PutUint16(b[2:], offs)
-	binary.LittleEndian.PutUint16(b[8:], value)
-	_, err := w.Write(b[:])
+	for _, v := range values {
+		b = append(b, 0, 0, 0, 0, uint8(v), uint8(v>>8))
+	}
+	_, err := w.Write(b)
 	return err
 }

@@ -794,3 +794,15 @@ in parallel and a slow one never holds up the others.
   draws a local player from that snapshot in place of what it receives, and doesn't ask the server to watch it
   (`watchedIndexes`). The page marks every local player "(local)" (was "(you)" for the first only) and shows the
   ones out of a group too. `TestSpectator_LocalPeers`; `TestTwoGamesRunConcurrently` watches each other under -race.
+- [x] 23. Items standing on the floor in the door and overworld randomizers (heart piece, boss heart, pot and enemy
+  drops, bonk items): z3randomizer's keydrop/dynamic_si_vram.asm uploads each item's 2x2 chrs into a slot of the
+  common sprite sheets the room or area doesn't use (FreeUWGraphics/FreeOWGraphics: a water warp's, a heart piece's...),
+  so views drew those sheets' tiles (a water warp for the hammer in Spectacle Rock Cave). The OAM copy now carries
+  the slots' items (DynamicDropGFXSlots, $7E07F1, 15 bytes; one more DMA, the copy's budget 940 cycles), sent to
+  watchers as WRAM values when they change, only for ROMs that have the slots. Views find the slot tables,
+  StandingItemGraphicsOffsets, ItemReceiptGraphicsROM and DecompressAllItemGraphics in the ROM by signature
+  (`underworldmap.DropGfx`), run DecompressAllItemGraphics once to have BigDecompressionBuffer ($7F8000), and draw
+  each slot's chrs from its item's graphics. `TestDropGfx` (the hammer's chrs as a DR game's VRAM had them) and
+  `TestDrawOAM_DropSlots` need a DR/OR ROM in `ALTTP_RANDO_ROM`; `TestFullOAM_OnlyWhileWatched` sends the slots.
+  Not covered: ROMs without the slots (DR 1.5.6 and older, VT) draw standing items with chr $24 from the item
+  receipt buffer ($7EBD40), which views don't draw; the slots' overflow chrs.

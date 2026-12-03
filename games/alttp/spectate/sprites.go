@@ -90,10 +90,23 @@ func (sp *spritePlane) drawPlayer(p *PlayerSnapshot, cx, cy int, cgram *[0x100]u
 // drawOAM draws a player's whole OAM table into sp, back to front, as their screen at camera (cx, cy) shows it: chrs
 // $00-$3F as drawPlayer does, the rupees' chrs $0B and $1B (unless bound) from rupee (their tiles of the frame shown,
 // RupeeTiles), $40-$FF from the common chr table, and name table 1 from the room's or area's own sprite sheets
-// (objChr, Scene.ObjChr). It reports whether it drew a rupee, which animates.
-func (sp *spritePlane) drawOAM(p *PlayerSnapshot, cx, cy int, cgram *[0x100]uint16, common, objChr, rupee []byte) (rupees bool) {
+// (objChr, Scene.ObjChr), but for the chrs of the items in the player's standing items' graphics slots (DropSlots),
+// which drops draws (nil for a ROM without them). It reports whether it drew a rupee, which animates.
+func (sp *spritePlane) drawOAM(p *PlayerSnapshot, cx, cy int, cgram *[0x100]uint16, common, objChr, rupee []byte, drops *underworldmap.DropGfx) (rupees bool) {
 	pal := p.palettes(cgram)
+	var dropChrs map[uint16][]byte
+	if drops != nil {
+		drops.Chrs(p.DropSlots[:], p.InUnderworld(), func(c uint16, tile []byte) {
+			if dropChrs == nil {
+				dropChrs = make(map[uint16][]byte)
+			}
+			dropChrs[c] = tile
+		})
+	}
 	sp.drawList(p.OAM, int(p.OAMXOffs)-cx, int(p.OAMYOffs)-cy, &pal, func(c uint16) []byte {
+		if t, ok := dropChrs[c]; ok {
+			return t
+		}
 		switch {
 		case (c == rupeeTop || c == rupeeBottom) && !p.Chrs[c].OK:
 			if len(rupee) < 64 {
@@ -289,7 +302,7 @@ func (sp *spritePlane) drawTile(x, y int, t []byte, pal *[16]uint16, hflip, vfli
 // draw, and in the same place, or in a screen transition (they send their sprites to both places then).
 func (sp *spritePlane) drawPlayers(r *Roster, p *PlayerSnapshot, cx, cy int, cgram *[0x100]uint16, common []byte, now time.Time) {
 	clear(sp[:])
-	sp.drawPlayersOver(r, p, cx, cy, cgram, common, nil, nil, now)
+	sp.drawPlayersOver(r, p, cx, cy, cgram, common, nil, nil, nil, now)
 }
 
 // drawObjects draws a room's objects (underworldmap.ObjectSprite: crystal switches, statues, NPCs) into sp, back to
@@ -338,12 +351,13 @@ func (sp *spritePlane) drawObjects(s *underworldmap.Scene, cx, cy int, cgram *[0
 }
 
 // drawPlayersOver is drawPlayers over what sp has. While p's whole OAM table is fresh, it is drawn instead of p's
-// sprites (objChr is the room's or area's OBJ chrs it shows, rupee the rupees' tiles it shows, RupeeTiles):
+// sprites (objChr is the room's or area's OBJ chrs it shows, rupee the rupees' tiles it shows, RupeeTiles, drops
+// draws its standing items' slots):
 // everything p's screen shows, enemies and all. It reports whether it drew a rupee.
-func (sp *spritePlane) drawPlayersOver(r *Roster, p *PlayerSnapshot, cx, cy int, cgram *[0x100]uint16, common, objChr, rupee []byte, now time.Time) (rupees bool) {
+func (sp *spritePlane) drawPlayersOver(r *Roster, p *PlayerSnapshot, cx, cy int, cgram *[0x100]uint16, common, objChr, rupee []byte, drops *underworldmap.DropGfx, now time.Time) (rupees bool) {
 	draw := func(o *PlayerSnapshot) {
 		if o == p && o.InGame && o.OAMFresh(now) {
-			rupees = sp.drawOAM(o, cx, cy, cgram, common, objChr, rupee)
+			rupees = sp.drawOAM(o, cx, cy, cgram, common, objChr, rupee, drops)
 			return
 		}
 		if !o.InGame || isBadTimeToDraw(o.Module, o.SubModule) || now.Sub(o.SpritesAt) >= remoteSpritesStale {
