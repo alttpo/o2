@@ -6,6 +6,7 @@ import (
 	"o2/engine"
 	"o2/games"
 	"o2/games/alttp/spectate"
+	"o2/games/alttp/underworldmap"
 	"o2/interfaces"
 	"o2/snes"
 	"o2/util"
@@ -26,6 +27,9 @@ type Game struct {
 	// unpatchedROM is the ROM's contents before o2 patched it, which the debug warp's underworld map is made from; nil
 	// if the engine didn't provide it:
 	unpatchedROM []byte
+	// altText is where a randomizer's own text is, if the ROM has it (see menustate.go):
+	altText   underworldmap.AltText
+	altTextOK bool
 
 	// queue can be nil at any time
 	// queue is replaced (or cleared on disconnect) by other goroutines; access it with getQueue/setQueue:
@@ -81,15 +85,15 @@ type Game struct {
 	spectate     spectateViews
 	spectateSnap [MaxPlayers]*spectate.PlayerSnapshot
 	// the local player as others see it, while a view shows it, and its snapshot (see spectate.go):
-	spectateSelf       *Player
-	spectateSelfSnap   *spectate.PlayerSnapshot
-	spectateSelfTable  map[MessageType]DeserializeFunc
-	spectateSelfDirty  bool
+	spectateSelf      *Player
+	spectateSelfSnap  *spectate.PlayerSnapshot
+	spectateSelfTable map[MessageType]DeserializeFunc
+	spectateSelfDirty bool
 	// the games of this o2's local players (this one too), the local player as this game shares it with them, and
 	// the signal they give this game when what they share changes (see spectate.go's local peers):
-	localPeers func() []games.Game
-	peerShared atomic.Pointer[peerSelf]
-	peerKick   chan struct{}
+	localPeers         func() []games.Game
+	peerShared         atomic.Pointer[peerSelf]
+	peerKick           chan struct{}
 	facts              factsState
 	lastServerRecvTime time.Time // our local clock when we received the last message
 	// the offset of the server's clock from ours, from echo round trips; see clock.go:
@@ -348,6 +352,7 @@ func NewGame(rom *snes.ROM) (g *Game) {
 	g.ROMStatus = romStatusWaiting
 
 	g.initSerde()
+	g.altText, g.altTextOK = underworldmap.FindAltText(rom.Contents)
 	g.fillRomFunctions()
 	g.initSpriteSync()
 	g.initSwordShieldGfx()

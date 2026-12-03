@@ -1,11 +1,13 @@
 package alttp
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
 	"io"
 	"time"
 
+	"o2/games/alttp/underworldmap"
 	"o2/snes"
 
 	"github.com/alttpo/snes/mapping/lorom"
@@ -24,7 +26,9 @@ import (
 //   - text ($0E $02, the save menu $0E $0B, choosing where to start $1B, the save options after death $12): the text
 //     state $1CD0-$1CF4, as soon as the message, its window, the messaging module, the render state or the choice
 //     change, and how far it's drawn (the read position and the scroll's counter) at most every menuTextEvery frames,
-//     since views draw the text on by themselves between;
+//     since views draw the text on by themselves between; and in a randomizer's ROM its own text, which the message
+//     shows in place of the game's while its flag is set (underworldmap.AltText: the dungeon item notices and the
+//     like), the flag and the text up to its end ($7F) in menuSpaceAltText, sent with the rest when either changes;
 //   - the file select ($01-$04): the cursors ($C8-$CD, in the main WRAM read already), the name being entered
 //     ($0B10-$0B16, $0630, and the slot it's for, $0200), and the save files' names, hearts, swords, shields, armor
 //     and deaths from the cart's SRAM.
@@ -57,6 +61,8 @@ const (
 	// menuSpaceO2 are values o2 keeps rather than the game: offset 0, the message a choice was made in (see
 	// menuTextParent):
 	menuSpaceO2 = 2
+	// menuSpaceAltText is a randomizer's own text (see underworldmap.AltText): offset 0 its flag, then its buffer:
+	menuSpaceAltText = 3
 	// the save slots, 0x500 bytes each from the cart's SRAM at $700000:
 	saveSlots    = 3
 	saveSlotSize = 0x500
@@ -80,6 +86,7 @@ type menuRemote struct {
 	wram [menuWRAMSize]byte
 	sram [menuSRAMSize]byte
 	o2   [2]byte
+	alt  [1 + underworldmap.AltTextSize]byte
 	// when each kind last arrived (zero: never):
 	itemAt, textAt, fileSelectAt, saveFilesAt time.Time
 }
@@ -159,6 +166,12 @@ func (g *Game) enqueueMenuReads(q []snes.Read) []snes.Read {
 		}
 	case menuInText(m, sub):
 		q = g.readEnqueue(q, 0xF50000|uint32(menuTextSpan.offs), menuTextSpan.n, nil)
+		if g.altTextOK {
+			q = g.readEnqueue(q, 0xF50000+g.altText.Flag, 1, nil)
+			for o := uint32(0); o < underworldmap.AltTextSize; o += 0x80 {
+				q = g.readEnqueue(q, 0xF50000+g.altText.Buffer+o, 0x80, nil)
+			}
+		}
 	case menuInFileSelect(m):
 		// (the cursors are in the main read):
 		for _, s := range menuFileSelectSpans[1:] {
@@ -177,6 +190,28 @@ func (g *Game) enqueueMenuReads(q []snes.Read) []snes.Read {
 		g.menuState.saveFilesFrame = 0
 	}
 	return q
+}
+
+// menuAltText returns the randomizer's own text as menuSpaceAltText has it, and its spans: its flag, and while it's
+// set the text up to its end ($7F); nil without one.
+func (g *Game) menuAltText() (mem []byte, spans []menuSpan) {
+	if !g.altTextOK {
+		return nil, nil
+	}
+	mem = []byte{g.wram[g.altText.Flag]}
+	spans = []menuSpan{{0, 1}}
+	if mem[0] == 0 {
+		return
+	}
+	buf := g.wram[g.altText.Buffer : g.altText.Buffer+underworldmap.AltTextSize]
+	if n := bytes.IndexByte(buf, 0x7F); n >= 0 {
+		buf = buf[:n+1]
+	}
+	mem = append(mem, buf...)
+	for o := 1; o < len(mem); o += 0x80 {
+		spans = append(spans, menuSpan{uint16(o), uint8(min(0x80, len(mem)-o))})
+	}
+	return
 }
 
 // menuSaveSlotPak is the FX Pak Pro address of offs in save slot k of the cart's SRAM ($700000 on).
@@ -275,7 +310,8 @@ func (g *Game) sendMenuState() {
 		}
 		st.menuTextParent(t)
 		copy(key[0x23:], st.o2[:])
-		h, full := hash64(key[:]), hash64(t)
+		alt, altSpans := g.menuAltText()
+		h, full := hash64(append(key[:], alt...)), hash64(t)
 		st.textAge++
 		if !st.textControlOK || st.textControl != h || full != st.textFull && st.textAge >= menuTextEvery ||
 			st.textAge >= menuRefresh {
@@ -285,6 +321,11 @@ func (g *Game) sendMenuState() {
 			_ = m.add(func(w io.Writer) error {
 				return SerializeMenuState(w, menuSpaceO2, st.o2[:], []menuSpan{{0, 2}})
 			})
+			if alt != nil {
+				_ = m.add(func(w io.Writer) error {
+					return SerializeMenuState(w, menuSpaceAltText, alt, altSpans)
+				})
+			}
 			st.textControl, st.textFull, st.textControlOK, st.textAge = h, full, true, 0
 		}
 	case menuInFileSelect(local.Module):
@@ -344,6 +385,8 @@ func (g *Game) DeserializeMenuState(p *Player, r io.Reader) (err error) {
 		mem = p.Menu.sram[:]
 	case menuSpaceO2:
 		mem = p.Menu.o2[:]
+	case menuSpaceAltText:
+		mem = p.Menu.alt[:]
 	default:
 		return fmt.Errorf("error deserializing menu state: space %d", space)
 	}
@@ -364,7 +407,7 @@ func (g *Game) DeserializeMenuState(p *Player, r io.Reader) (err error) {
 			p.Menu.saveFilesAt = now
 			continue
 		}
-		if space == menuSpaceO2 {
+		if space == menuSpaceO2 || space == menuSpaceAltText {
 			continue
 		}
 		switch {

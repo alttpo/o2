@@ -779,6 +779,12 @@ in parallel and a slow one never holds up the others.
     Known differences: the title screen's leftover colours in sprite palette 5's left half (a file's sword and
     shield in the file select); during a dialog the game stops the animated BG tiles, views don't; states read in
     the middle of a lagging frame (a text scroll) are drawn a frame later.
+  - A randomizer's own text (z3randomizer's DialogOverride: the dungeon item notices, "This is a small key to Desert
+    Palace", hints) is read from its buffer ($7F5700) while its flag ($7F5035) is set, in place of the message the
+    game decompressed (message 0). Both are found in the ROM (`underworldmap.FindAltText`); o2 reads them in text
+    while watched and sends the flag and the text up to its $7F in `MsgMenuState` space 3, and the view's session
+    writes them before the message starts (`TextState.Alt`). `TestMenusAltText` (a DR ROM in `ALTTP_RANDO_ROM`)
+    draws messages given as that text as the game draws them. An o2 older than this rejects space 3.
 - [x] 22. Every local player is "local": with several local players in one o2 (MULTI_PLAYER_PLAN.md), the views'
   game drew only its own player from what it sends; the others came through the server like remote players, so
   their OAM tables and menus needed the server's watching. Now each game shares its player's name and its

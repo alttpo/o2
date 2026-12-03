@@ -1,6 +1,7 @@
 package alttp
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
 	"io"
@@ -328,6 +329,13 @@ func spectateSnapshot(s *spectate.PlayerSnapshot, i int, p *Player, link, follow
 		}
 		copy(s.Menu.Item[:], m.wram[0x0200:])
 		copy(s.Menu.Text[:], m.wram[menuTextSpan.offs:])
+		if m.alt[0] != 0 {
+			alt := m.alt[1:]
+			if n := bytes.IndexByte(alt, 0x7F); n >= 0 {
+				alt = alt[:n+1]
+			}
+			s.Menu.TextAlt = bytes.Clone(alt)
+		}
 		copy(s.Menu.Cursors[:], m.wram[0x00C8:])
 		copy(s.Menu.NameEntry[:], m.wram[0x0B10:])
 	}

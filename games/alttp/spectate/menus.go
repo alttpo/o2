@@ -119,6 +119,7 @@ func textState(p *PlayerSnapshot) underworldmap.TextState {
 		Message:         binary.LittleEndian.Uint16(b[0x20:]),
 		Number:          binary.LittleEndian.Uint16(b[0x22:]),
 		Parent:          p.Menu.TextParent,
+		Alt:             p.Menu.TextAlt,
 	}
 }
 

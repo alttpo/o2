@@ -98,6 +98,9 @@ type MenuSnapshot struct {
 	Text       [0x25]byte
 	TextParent uint16
 	TextAt     time.Time
+	// TextAlt is the randomizer's own text the message shows in place of the game's, up to its end ($7F), while its
+	// flag is set (see underworldmap.AltText), nil while it isn't:
+	TextAlt []byte
 	// the file select's cursors ($C8-$CD), the name entry's state ($0B10-$0B16), scroll ($0630) and slot ($0200):
 	Cursors      [6]byte
 	NameEntry    [7]byte

@@ -1,6 +1,7 @@
 package underworldmap
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -36,6 +37,43 @@ type Menus struct {
 	owner *TextSession
 	// itemMemo are the item menus drawn, by what they were drawn from:
 	itemMemo map[itemMenuKey]*[0x400]uint16
+	// alt is where the randomizer's own text is, if the ROM has it (see FindAltText):
+	alt   AltText
+	altOK bool
+}
+
+// AltText is where a randomizer's own text is: the z3randomizer base ROM (VT, door and overworld randomizers, SMZ3)
+// writes the texts it makes up (the dungeon item notices, "This is a small key to Desert Palace", hints) to a buffer
+// of its own (DialogBuffer) and sets a flag (AltTextFlag); its DialogOverride, which RenderText calls for each byte
+// of the message, then reads the buffer in place of the message the game decompressed. Flag and Buffer are WRAM
+// offsets ($7F5035 and $7F5700: $15035 and $15700).
+type AltText struct {
+	Flag, Buffer uint32
+}
+
+// AltTextSize is the size of the buffer: the text, ending with $7F.
+const AltTextSize = 0x100
+
+// FindAltText finds DialogOverride in rom, `LDA.l AltTextFlag : BEQ + : LDA.l DialogBuffer,X : RTL : + LDA.l
+// $7F1200,X : RTL`, and returns where its flag and buffer are.
+func FindAltText(rom []byte) (a AltText, ok bool) {
+	for i := 0; i+16 <= len(rom); i++ {
+		b := rom[i:]
+		if b[0] != 0xAF || b[4] != 0xF0 || b[5] != 0x05 || b[6] != 0xBF || b[10] != 0x6B || b[11] != 0xBF ||
+			b[12] != 0x00 || b[13] != 0x12 || b[14] != 0x7F || b[15] != 0x6B {
+			continue
+		}
+		if b[3]&0xFE != 0x7E || b[9]&0xFE != 0x7E {
+			continue
+		}
+		a.Flag = uint32(b[3]&1)<<16 | uint32(b[2])<<8 | uint32(b[1])
+		a.Buffer = uint32(b[9]&1)<<16 | uint32(b[8])<<8 | uint32(b[7])
+		if a.Buffer+AltTextSize > 0x20000 {
+			continue
+		}
+		return a, true
+	}
+	return a, false
 }
 
 // NewMenus makes the menus' emulator for rom (the unpatched ROM the players run).
@@ -60,7 +98,9 @@ func NewMenus(rom []byte) (*Menus, error) {
 		return nil, fmt.Errorf("underworldmap: text pointers: %w", err)
 	}
 	e.snapWRAM, e.snapPPU = e.sys.WRAM, *e.ppu
-	return &Menus{rom: rom, e: e, itemMenu: t[1], renderText: t[2], itemMemo: make(map[itemMenuKey]*[0x400]uint16)}, nil
+	m := &Menus{rom: rom, e: e, itemMenu: t[1], renderText: t[2], itemMemo: make(map[itemMenuKey]*[0x400]uint16)}
+	m.alt, m.altOK = FindAltText(rom)
+	return m, nil
 }
 
 // findInterfaceTable finds RunInterface, `LDX $11 : LDA.l .low,X : STA $00 : LDA.l .high,X : STA $01 : LDA.l .bank,X :
@@ -260,6 +300,9 @@ type TextState struct {
 	// Parent is the message the player's choice was drawn over (0 if not known or none), which a session that
 	// starts at a choice draws first:
 	Parent uint16
+	// Alt is the randomizer's own text the message shows in place of the game's while its flag is set (see
+	// AltText), nil while it isn't:
+	Alt []byte
 }
 
 // TextScreen is a text box as the screen shows it: BG3's first screen with the box drawn, the box's rectangle in it
@@ -337,7 +380,8 @@ func (s *TextSession) Step(st TextState, frames int) (*TextScreen, error) {
 	w := e.sys.WRAM[:]
 	// another kind of text (the module or the messaging module changed) starts over; another message is either the
 	// choice made (see choose) or starts over:
-	restart := !s.started || st.MessagingModule != s.at.MessagingModule || st.Module != s.at.Module
+	restart := !s.started || st.MessagingModule != s.at.MessagingModule || st.Module != s.at.Module ||
+		!bytes.Equal(st.Alt, s.at.Alt)
 	if s.started && !restart && st.Message == s.at.Message {
 		// a message drawn further back than the last state is another one:
 		restart = textBehind(st.Render, st.ReadPos, st.Scroll, &s.at)
@@ -349,6 +393,7 @@ func (s *TextSession) Step(st TextState, frames int) (*TextScreen, error) {
 		}
 	}
 	s.at = st
+	s.at.Alt = bytes.Clone(st.Alt)
 	if binary.LittleEndian.Uint16(w[wramTextMessage:]) != st.Message {
 		if err := s.choose(&st); err != nil {
 			return nil, err
@@ -413,6 +458,10 @@ func (s *TextSession) start(st *TextState, parent bool) error {
 	}
 	binary.LittleEndian.PutUint16(w[wramTextMessage:], st.Message)
 	binary.LittleEndian.PutUint16(w[wramTextNumber:], st.Number)
+	if m := s.m; m.altOK && st.Alt != nil {
+		w[m.alt.Flag] = 1
+		copy(w[m.alt.Buffer:m.alt.Buffer+AltTextSize], st.Alt)
+	}
 	w[wramTextModule] = st.MessagingModule
 	if st.MessagingModule == 1 {
 		// initialize first:

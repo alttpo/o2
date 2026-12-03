@@ -304,6 +304,27 @@ func TestMenuState_OnlyWhileWatched(t *testing.T) {
 		binary.LittleEndian.Uint16(q.Menu.Text[0x20:]) != 0x0002 || q.Menu.TextParent != 0x0088 {
 		t.Fatalf("g2's view of g1's text: %+v", q.Menu)
 	}
+	// a randomizer's own text in message 0 (a dungeon item notice), then its flag cleared:
+	g1.g.altText, g1.g.altTextOK = underworldmap.AltText{Flag: 0x15035, Buffer: 0x15700}, true
+	alt := append(bytes.Repeat([]byte{0x00, 0xD0}, 0x70), 0x7F)
+	altFlag := uint8(1)
+	extra = func() {
+		g1.e.WRAM[0x15035] = altFlag
+		copy(g1.e.WRAM[0x15700:], alt)
+	}
+	binary.LittleEndian.PutUint16(text[0x20:], 0)
+	text[0x18] = 0
+	h.frames(10)
+	q = g2.SpectateHub().Roster().Player("g1")
+	if q == nil || q.Menu == nil || !bytes.Equal(q.Menu.TextAlt, alt) {
+		t.Fatalf("g2's view of g1's randomizer text: % x", q.Menu.TextAlt)
+	}
+	altFlag = 0
+	h.frames(10)
+	if q = g2.SpectateHub().Roster().Player("g1"); q.Menu.TextAlt != nil {
+		t.Fatalf("g2's view of g1's randomizer text with its flag cleared: % x", q.Menu.TextAlt)
+	}
+	extra = nil
 	// the file select: its cursors and the save files from the cart's SRAM:
 	module, sub = 0x01, 0x05
 	extra = func() {
