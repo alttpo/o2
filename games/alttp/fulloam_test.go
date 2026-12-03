@@ -137,7 +137,7 @@ func TestFullOAM_OnlyWhileWatched(t *testing.T) {
 	}
 	h.s.onDeliver = func(from, to int, pkt []byte) {
 		if m, err := protocol05.Decode(pkt); err == nil && from == 0 && m.Kind == protocol05.RelayAll {
-			if bytes.Contains(m.Data, []byte{byte(MsgOAM)}) {
+			if hasMessage(m.Data, MsgOAM) {
 				got[to]++
 			}
 		}
@@ -250,13 +250,13 @@ func TestMenuState_OnlyWhileWatched(t *testing.T) {
 	got := map[int]int{}
 	h.s.onDeliver = func(from, to int, pkt []byte) {
 		if m, err := protocol05.Decode(pkt); err == nil && from == 0 && m.Kind == protocol05.RelayAll {
-			if bytes.Contains(m.Data, []byte{byte(MsgMenuState)}) {
+			if hasMessage(m.Data, MsgMenuState) {
 				got[to]++
 			}
 		}
 	}
 	h.s.onRequest = func(from int, pkt []byte) {
-		if from == 0 && bytes.Contains(pkt, []byte{byte(MsgMenuState)}) {
+		if q, err := protocol05.DecodeRequest(pkt); err == nil && from == 0 && hasMessage(q.Data, MsgMenuState) {
 			sent++
 		}
 	}
@@ -373,4 +373,22 @@ func TestMenuState_OnlyWhileWatched(t *testing.T) {
 	if got[1] != n {
 		t.Errorf("unwatched again: %d menu states relayed", got[1]-n)
 	}
+}
+
+// hasMessage reports whether game packet data (a frame byte, then messages, each its type and its length) has a
+// message of type t. Matching the type's byte anywhere in the packet would also find it in other messages' bodies.
+func hasMessage(data []byte, t MessageType) bool {
+	for o := 1; o < len(data); {
+		mt := MessageType(data[o])
+		o++
+		n, w, ok := readMsgLen(data[o:])
+		if !ok || o+w+n > len(data) {
+			return false
+		}
+		if mt == t {
+			return true
+		}
+		o += w + n
+	}
+	return false
 }
