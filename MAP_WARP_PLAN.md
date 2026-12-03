@@ -267,9 +267,8 @@ choice.
   in-map entrances of the US ROM: all match to within a pixel except the two house starts ($00, $43).
 - The warp is done only when Link is at the point ($22/$20), not merely in the room, since stage 1's entrance may
   start in that room.
-- The lens darkens blocked cells and tints triggers (stairs, conveyors, spikes) yellow, and shows the outline of
-  Link's 16×24 body. (Pits and deep water were tinted red and his feet filled green; both were dropped at the user's
-  request.) Outside debug mode the lens still follows the cursor as a plain zoom, without the walk cells, Link's box
+- The lens shows the outline of Link's 16×24 body. (It used to darken blocked cells, tint pits and deep water red
+  and triggers yellow, and fill his feet green; all were dropped at the user's request.) Outside debug mode the lens still follows the cursor as a plain zoom, without the walk cells, Link's box
   or the warp caption, and it draws the rooms or areas around the one under the cursor where it reaches past its
   edges (`placesAround`), instead of black.
 - Ice ($0E, $0F) and spikes ($0D, $44) are floor: Link walks and stands on them (Ice Palace's $04F).

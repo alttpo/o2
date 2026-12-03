@@ -414,30 +414,6 @@ export function WarpLens(p: LensProps) {
                 (n.x + sx - ox - x0) * lensZoom, (n.y + sy - oy - y0) * lensZoom, (ex - sx) * lensZoom, (ey - sy) * lensZoom);
         }
 
-        // what Link can't walk on is darkened and what does something when walked on (staircases, conveyors,
-        // spikes, ...) tinted yellow, on the layer of the target:
-        if (walk) {
-            const n = walk.side;
-            const l = target ? targetLayer : (walk.layers & 1 ? 0 : 1);
-            for (let row = Math.max(0, Math.floor(y0 / 8)); row < Math.min(n, Math.ceil((y0 + span) / 8)); row++) {
-                for (let col = Math.max(0, Math.floor(x0 / 8)); col < Math.min(n, Math.ceil((x0 + span) / 8)); col++) {
-                    const f = walk.cells[l * n * n + row * n + col];
-                    if ((f & WalkPassable) === 0) {
-                        if (f & WalkHazard) {
-                            // pits and deep water:
-                            continue;
-                        }
-                        ctx.fillStyle = "rgba(0, 0, 0, 0.55)";
-                    } else if (f & WalkHazard) {
-                        ctx.fillStyle = "rgba(255, 200, 0, 0.3)";
-                    } else {
-                        continue;
-                    }
-                    ctx.fillRect((col * 8 - x0) * lensZoom, (row * 8 - y0) * lensZoom, 8 * lensZoom, 8 * lensZoom);
-                }
-            }
-        }
-
         // where Link would be: his 16x24 body:
         if (target) {
             const lx = (target.x - x0) * lensZoom;
