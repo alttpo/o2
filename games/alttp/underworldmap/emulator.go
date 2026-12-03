@@ -43,9 +43,13 @@ type emu struct {
 	pcRunSprites       uint32
 	// pcOperateShutters runs OperateShutterDoors once (see readShutters):
 	pcOperateShutters uint32
+	// spriteSheets keeps InitializeTilesets loading the sprite sheets (newEmuWith):
+	spriteSheets bool
 	// pcCallLong calls the long routine in its operand at callLongOperand, then DoNMIUpdates (see callLong):
 	pcCallLong      uint32
 	callLongOperand uint32
+	// pcModuleFrame runs a frame of the module in $10 with the NMI's updates:
+	pcModuleFrame uint32
 	// pcPeekEntrance runs only LoadUnderworldEntrance, to find the room an entrance starts in; 0 if the ROM doesn't
 	// call it where the vanilla game does:
 	pcPeekEntrance uint32
@@ -83,10 +87,17 @@ type emu struct {
 }
 
 func newEmu(rom []byte, a *romAddresses) (e *emu, err error) {
+	return newEmuWith(rom, a, false)
+}
+
+// newEmuWith is newEmu; with spriteSheets, InitializeTilesets loads the sprite sheets too, as the game does (the
+// file select draws its sprites from them).
+func newEmuWith(rom []byte, a *romAddresses, spriteSheets bool) (e *emu, err error) {
 	e = &emu{
-		a:   a,
-		sys: &emulator.System{},
-		ppu: &emulator.PPU{},
+		a:            a,
+		sys:          &emulator.System{},
+		ppu:          &emulator.PPU{},
+		spriteSheets: spriteSheets,
 	}
 	s := e.sys
 	s.Devices = []emulator.Device{e.ppu}
@@ -160,9 +171,11 @@ func (e *emu) patchROM() error {
 	a = e.romEmitter(e.a.roomDrawLampCones)
 	a.RTS()
 
-	a = e.romEmitter(e.a.initializeTilesetsSprites)
-	a.WDM(wdmTilesetsEnter)
-	a.JMP_abs_imm16_w(uint16(e.a.initializeTilesetsBG))
+	if !e.spriteSheets {
+		a = e.romEmitter(e.a.initializeTilesetsSprites)
+		a.WDM(wdmTilesetsEnter)
+		a.JMP_abs_imm16_w(uint16(e.a.initializeTilesetsBG))
+	}
 
 	a = e.romEmitter(e.a.uploadRoomTilemaps)
 	a.JMP_abs_imm16_w(uint16(e.a.uploadRoomTilemapsDone))
@@ -361,6 +374,15 @@ func (e *emu) emitRoutines() (err error) {
 	a.RTL()
 
 	e.emitCallLong(a)
+
+	// a frame of the module in $10: RunModule, then the NMI's updates:
+	e.pcModuleFrame = a.Label("moduleFrame")
+	a.SEP(0x30)
+	a.JSL(r.runModule)
+	a.SEP(0x30)
+	a.JSR_abs(uint16(r.prepareOAMForTransfer))
+	a.JSR_abs(uint16(r.doNMIUpdates))
+	a.STP()
 
 	return a.Finalize()
 }

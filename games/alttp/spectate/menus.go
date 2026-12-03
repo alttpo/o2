@@ -167,3 +167,32 @@ func (r *renderer) closeText() {
 		r.text = nil
 	}
 }
+
+// drawFileSelect draws the file select's modules ($01-$04) with the game's own (underworldmap.Menus.FileSelect), from
+// the player's cursors and save files, or shows the module's title card until they came.
+func (r *renderer) drawFileSelect(pix []byte, p *PlayerSnapshot, now time.Time) uint8 {
+	r.animated, r.fading = false, false
+	r.closeText()
+	m := p.Menu
+	menus := r.h.menus()
+	if m == nil || m.FileSelectAt.IsZero() || m.SaveFilesAt.IsZero() || menus == nil {
+		fillBlack(pix)
+		return StatusTitleCard
+	}
+	st := underworldmap.FileSelectState{Module: p.Module, SubModule: p.SubModule, SubSubModule: p.SubSubModule,
+		Cursors: m.Cursors, NameEntry: m.NameEntry, NameScroll: m.NameScroll, NameSlot: m.NameSlot,
+		SaveFiles: m.SaveFiles, Frame: uint8(r.frameAt(now))}
+	s, err := menus.FileSelect(st)
+	if err != nil {
+		if e := err.Error(); e != r.lastErr {
+			r.lastErr = e
+			log.Printf("spectate: file select: %v\n", err)
+		}
+		fillBlack(pix)
+		return StatusTitleCard
+	}
+	// the fairy's wings flap and the copy's header blinks by the frame counter:
+	r.animated = true
+	renderPPU(pix, s, r.ramp)
+	return StatusOK
+}

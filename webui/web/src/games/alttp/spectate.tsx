@@ -178,8 +178,8 @@ function EmptyView({id, aspect, hidden}: { id: number, aspect: Aspect, hidden: b
 // the title card shown for a module the views don't draw (the intro, the attract mode, the credits and the like), by
 // module:
 const titleCards: Record<number, string> = {
-    0x00: "Title screen", 0x01: "File select", 0x02: "Copying a file", 0x03: "Erasing a file", 0x04: "Naming a file",
-    0x05: "Loading the game", 0x06: "Entering the dungeon", 0x14: "Attract mode",
+    0x00: "INTRO", 0x01: "File select", 0x02: "Copying a file", 0x03: "Erasing a file", 0x04: "Naming a file",
+    0x05: "Loading the game", 0x06: "Entering the dungeon", 0x14: "ATTRACT",
     0x17: "Save and quit", 0x18: "Ganon emerges", 0x19: "Triforce room", 0x1A: "Credits", 0x1B: "Choosing where to start",
 };
 

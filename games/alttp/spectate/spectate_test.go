@@ -127,8 +127,9 @@ func TestView(t *testing.T) {
 
 	v.SetPlayer("field")
 	waitFor(t, "the field", func() bool { s, n, _, _ := log.last(); return s&^StatusStale == StatusOK && n == 0x18 })
+	// in the file select, without its state yet: its title card
 	v.SetPlayer("menu")
-	waitFor(t, "not in game", func() bool { s, _, _, _ := log.last(); return s == StatusNotInGame })
+	waitFor(t, "the file select's title card", func() bool { s, _, _, _ := log.last(); return s == StatusTitleCard })
 	v.SetPlayer("gone")
 	waitFor(t, "gone", func() bool { s, _, _, _ := log.last(); return s == StatusNoPlayer })
 

@@ -306,6 +306,7 @@ func spectateSnapshot(s *spectate.PlayerSnapshot, i int, p *Player, link, follow
 		s.Menu = &spectate.MenuSnapshot{
 			Dungeon: binary.LittleEndian.Uint16(m.wram[0x040C:]), ItemAt: m.itemAt,
 			TextAt: m.textAt, NameScroll: binary.LittleEndian.Uint16(m.wram[0x0630:]), FileSelectAt: m.fileSelectAt,
+			NameSlot:  binary.LittleEndian.Uint16(m.wram[0x0200:]),
 			SaveFiles: append([]byte(nil), m.sram[:]...), SaveFilesAt: m.saveFilesAt,
 			TextParent: binary.LittleEndian.Uint16(m.o2[:]),
 		}

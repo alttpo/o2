@@ -227,8 +227,12 @@ func TestMenuState_OnlyWhileWatched(t *testing.T) {
 	// g1 in its item menu, then in a message and its choice:
 	var module, sub uint8 = 0x0E, 0x01
 	text := make([]byte, 0x25)
+	var extra func()
 	g1.beforeEmulate = func() {
 		e := g1.e
+		if extra != nil {
+			extra()
+		}
 		e.WRAM[0x10], e.WRAM[0x11] = module, sub
 		copy(e.WRAM[0x0200:], []byte{4, 0, 3, 0, 0, 0, 0, 0x21})
 		e.WRAM[0x040C] = 0xFF
@@ -300,6 +304,25 @@ func TestMenuState_OnlyWhileWatched(t *testing.T) {
 		binary.LittleEndian.Uint16(q.Menu.Text[0x20:]) != 0x0002 || q.Menu.TextParent != 0x0088 {
 		t.Fatalf("g2's view of g1's text: %+v", q.Menu)
 	}
+	// the file select: its cursors and the save files from the cart's SRAM:
+	module, sub = 0x01, 0x05
+	extra = func() {
+		e := g1.e
+		// (the frame counter, which the game's main loop counts in any module):
+		e.WRAM[0x1A]++
+		e.WRAM[0xC8] = 2
+		copy(e.SRAM[0x500+0x3D9:], []byte{0x10, 0, 0x11, 0})
+		e.SRAM[0x500+0x3E5], e.SRAM[0x500+0x3E6] = 0xAA, 0x55
+	}
+	h.frames(40)
+	q = g2.SpectateHub().Roster().Player("g1")
+	if q == nil || q.Module != 0x01 || q.SubModule != 0x05 || q.InGame || q.Menu == nil || q.Menu.FileSelectAt.IsZero() || q.Menu.Cursors[0] != 2 ||
+		q.Menu.SaveFilesAt.IsZero() || q.Menu.SaveFiles[0x500+0x3D9] != 0x10 || q.Menu.SaveFiles[0x500+0x3E6] != 0x55 {
+		t.Fatalf("g2's view of g1's file select: module $%02x $%02x in game %v; cursors % x at %v; save files at %v, % x", q.Module, q.SubModule, q.InGame, q.Menu.Cursors, q.Menu.FileSelectAt, q.Menu.SaveFilesAt, q.Menu.SaveFiles[0x500+0x3D9:0x500+0x3E7])
+	}
+	extra = nil
+	module, sub = 0x0E, 0x02
+
 	// the text's progress alone is sent at most every menuTextEvery frames:
 	n = got[1]
 	for i := 0; i < 32; i++ {

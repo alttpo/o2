@@ -312,6 +312,10 @@ func (r *renderer) draw(pix []byte, roster *Roster, name string, now time.Time, 
 		r.animated, r.fading = false, false
 		return StatusTitleCard
 	}
+	if p.Module >= 0x01 && p.Module <= 0x04 {
+		// the file select, copying, erasing and naming a file:
+		return r.drawFileSelect(pix, p, now)
+	}
 	if !p.InGame {
 		return StatusNotInGame
 	}

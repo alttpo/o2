@@ -26,7 +26,8 @@ import (
 //     change, and how far it's drawn (the read position and the scroll's counter) at most every menuTextEvery frames,
 //     since views draw the text on by themselves between;
 //   - the file select ($01-$04): the cursors ($C8-$CD, in the main WRAM read already), the name being entered
-//     ($0B10-$0B16, $0630), and the save files' names, hearts, swords, shields and deaths from the cart's SRAM.
+//     ($0B10-$0B16, $0630, and the slot it's for, $0200), and the save files' names, hearts, swords, shields, armor
+//     and deaths from the cart's SRAM.
 //
 // MsgMenuState: `space u8 (0 WRAM, 1 the cart's SRAM), n u8, n × (offset u16, length u8, bytes)`. alttpo never
 // watches, so never receives it.
@@ -40,8 +41,11 @@ type menuSpan struct {
 var (
 	menuItemSpans = []menuSpan{{0x0200, 8}, {0x040C, 2}}
 	menuTextSpan  = menuSpan{0x1CD0, 0x25}
+	// the module, in the modules that aren't synced, where no location is sent (the title, the file select,
+	// loading, the attract mode, choosing where to start):
+	menuModuleSpans = []menuSpan{{0x0010, 2}, {0x00B0, 1}}
 	// the file select's cursors and the name entry's:
-	menuFileSelectSpans = []menuSpan{{0x00C8, 6}, {0x0B10, 7}, {0x0630, 2}}
+	menuFileSelectSpans = []menuSpan{{0x00C8, 6}, {0x0B10, 7}, {0x0630, 2}, {0x0200, 2}}
 	// a save file's parts the file select shows, offsets in a slot of the cart's SRAM: sword, shield and armor
 	// ($359-$35B), the hearts ($36C), the name and the slot's mark ($3D9-$3E6), the deaths ($405):
 	menuSaveFileSpans = []menuSpan{{0x359, 3}, {0x36C, 1}, {0x3D9, 14}, {0x405, 2}}
@@ -61,7 +65,7 @@ const (
 	// menuRefresh is how often an unchanged menu state is sent again, in frames; menuSaveFilesRefresh the files':
 	menuRefresh          = 60
 	menuSaveFilesRefresh = 240
-	// menuSaveFilesReadEvery is how often the save files are read in the file select, in frames:
+	// menuSaveFilesReadEvery is how often the save files are read in the file select, in WRAM read cycles:
 	menuSaveFilesReadEvery = 8
 )
 
@@ -82,7 +86,10 @@ type menuRemote struct {
 
 // menuState is what the local player last sent of it.
 type menuState struct {
-	item, fileSelect, saveFiles changeSender
+	item, fileSelect, saveFiles, module changeSender
+	// unsyncedFrame is the frame counter ($1A) sendUnsynced last sent at:
+	unsyncedFrame   uint8
+	unsyncedFrameOK bool
 	// textControl is the text's state but its progress, as last sent, textFull all of it, and textAge the frames
 	// since it was:
 	textControl    uint64
@@ -137,30 +144,15 @@ func (g *Game) menuStateWanted() bool {
 	return g.fullOAMWanted() && g.ROMVerified
 }
 
-// enqueueMenuReads adds the reads of the menu the local player is in, while someone watches them: its WRAM on the
-// read cycles that read WRAM, and in the file select the save files on those that read SRAM (sram), every
-// menuSaveFilesReadEvery frames.
-func (g *Game) enqueueMenuReads(q []snes.Read, sram bool) []snes.Read {
+// enqueueMenuReads adds the reads of the menu the local player is in, while someone watches them, on the read
+// cycles that read WRAM (which also come round in the modules that aren't synced, unlike those that read SRAM): its
+// WRAM, and in the file select the save files every menuSaveFilesReadEvery cycles.
+func (g *Game) enqueueMenuReads(q []snes.Read) []snes.Read {
 	if !g.menuStateWanted() {
 		return q
 	}
 	m, sub := Module(g.wram[0x10]), g.wram[0x11]
 	switch {
-	case sram:
-		st := &g.menuState
-		if !menuInFileSelect(m) {
-			st.saveFilesFrame = 0
-			break
-		}
-		if st.saveFilesFrame--; st.saveFilesFrame > 0 {
-			break
-		}
-		st.saveFilesFrame = menuSaveFilesReadEvery / 8
-		for k := 0; k < saveSlots; k++ {
-			for _, s := range menuSaveFileSpans {
-				q = g.readEnqueue(q, menuSaveSlotPak(k, s.offs), s.n, menuSaveFileRead{slot: k, span: s})
-			}
-		}
 	case menuInItemMenu(m, sub):
 		for _, s := range menuItemSpans {
 			q = g.readEnqueue(q, 0xF50000|uint32(s.offs), s.n, nil)
@@ -172,14 +164,19 @@ func (g *Game) enqueueMenuReads(q []snes.Read, sram bool) []snes.Read {
 		for _, s := range menuFileSelectSpans[1:] {
 			q = g.readEnqueue(q, 0xF50000|uint32(s.offs), s.n, nil)
 		}
+		st := &g.menuState
+		if st.saveFilesFrame--; st.saveFilesFrame <= 0 {
+			st.saveFilesFrame = menuSaveFilesReadEvery
+			for k := 0; k < saveSlots; k++ {
+				for _, s := range menuSaveFileSpans {
+					q = g.readEnqueue(q, menuSaveSlotPak(k, s.offs), s.n, nil)
+				}
+			}
+		}
+	default:
+		g.menuState.saveFilesFrame = 0
 	}
 	return q
-}
-
-// menuSaveFileRead marks a read of a save file's part.
-type menuSaveFileRead struct {
-	slot int
-	span menuSpan
 }
 
 // menuSaveSlotPak is the FX Pak Pro address of offs in save slot k of the cart's SRAM ($700000 on).
@@ -191,14 +188,14 @@ func menuSaveSlotPak(k int, offs uint16) uint32 {
 	return pak
 }
 
-// readMenuResponse keeps a save file's part from an SRAM read response.
+// readMenuResponse keeps a save file's part from an SRAM read response, found by its address.
 func (g *Game) readMenuResponse(rsp snes.Response) {
-	r, ok := rsp.Extra.(menuSaveFileRead)
-	if !ok || len(rsp.Data) != int(r.span.n) {
+	o := int(rsp.Address) - int(menuSaveSlotPak(0, 0))
+	if o < 0 || o+len(rsp.Data) > menuSRAMSize {
 		return
 	}
 	st := &g.menuState
-	copy(st.sram[r.slot*saveSlotSize+int(r.span.offs):], rsp.Data)
+	copy(st.sram[o:], rsp.Data)
 	st.sramFresh = true
 }
 
@@ -245,7 +242,8 @@ func (g *Game) sendMenuState() {
 		audience++
 	}
 	if audience > st.audience {
-		st.item, st.fileSelect, st.saveFiles, st.textControlOK = changeSender{}, changeSender{}, changeSender{}, false
+		st.item, st.fileSelect, st.saveFiles, st.module = changeSender{}, changeSender{}, changeSender{}, changeSender{}
+		st.textControlOK = false
 	}
 	st.audience = audience
 	local := g.local
@@ -254,6 +252,9 @@ func (g *Game) sendMenuState() {
 		g.addOnChange(m, cs, every, func(w io.Writer) error {
 			return SerializeMenuState(w, space, mem, spans)
 		})
+	}
+	if _, synced := modulesOKForSync[uint8(local.Module)]; !synced {
+		add(&st.module, menuRefresh, menuSpaceWRAM, g.wram[:], menuModuleSpans)
 	}
 	switch {
 	case menuInItemMenu(local.Module, local.SubModule):
@@ -305,6 +306,26 @@ func (g *Game) sendMenuState() {
 	}
 }
 
+// sendUnsynced sends what views show of the local player in a module that isn't synced, where nothing else is sent
+// (see sendPackets): its module and menu state, to the players watching it and its own views, once a game frame.
+// Called on every read of the SNES in those modules.
+func (g *Game) sendUnsynced() {
+	st := &g.menuState
+	if f := g.wram[0x1A]; st.unsyncedFrameOK && f == st.unsyncedFrame {
+		return
+	} else {
+		st.unsyncedFrame, st.unsyncedFrameOK = f, true
+	}
+	if g.spectating() || g.local.Index() < 0 && !g.spectatesSelf() || g.IsResetting() {
+		return
+	}
+	if g.spectatesSelf() {
+		g.spectateSelfPlayer()
+	}
+	g.sendMenuState()
+	g.spectateSelfFlush()
+}
+
 // DeserializeMenuState reads MsgMenuState into p.Menu.
 func (g *Game) DeserializeMenuState(p *Player, r io.Reader) (err error) {
 	var hdr [2]byte
@@ -347,9 +368,18 @@ func (g *Game) DeserializeMenuState(p *Player, r io.Reader) (err error) {
 			continue
 		}
 		switch {
+		case offs == 0x0010 && l == 2:
+			// the module of an unsynced one (the file select, the title...), which no location tells:
+			if _, synced := modulesOKForSync[mem[0x10]]; !synced {
+				p.Module, p.SubModule = Module(mem[0x10]), mem[0x11]
+			}
+		case offs == 0x00B0 && l == 1:
+			if _, synced := modulesOKForSync[uint8(p.Module)]; !synced {
+				p.SubSubModule = mem[0xB0]
+			}
 		case offs == int(menuTextSpan.offs):
 			p.Menu.textAt = now
-		case offs == 0x0200:
+		case offs == 0x0200 && l == 8:
 			p.Menu.itemAt = now
 		case offs == 0x00C8:
 			p.Menu.fileSelectAt = now

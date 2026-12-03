@@ -98,10 +98,11 @@ type MenuSnapshot struct {
 	Text       [0x25]byte
 	TextParent uint16
 	TextAt     time.Time
-	// the file select's cursors ($C8-$CD), the name entry's state ($0B10-$0B16) and scroll ($0630):
+	// the file select's cursors ($C8-$CD), the name entry's state ($0B10-$0B16), scroll ($0630) and slot ($0200):
 	Cursors      [6]byte
 	NameEntry    [7]byte
 	NameScroll   uint16
+	NameSlot     uint16
 	FileSelectAt time.Time
 	// SaveFiles are the cart's save slots ($700000, 0x500 bytes each) as far as sent (the parts the file select
 	// shows), SaveFilesAt when they came:

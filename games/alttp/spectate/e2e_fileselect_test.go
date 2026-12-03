@@ -1,0 +1,112 @@
+package spectate
+
+import (
+	"fmt"
+	"image"
+	"image/color"
+	"image/png"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+// The file select's screens drawn by a view are the emulator's pixel for pixel: the menu, copying a file, erasing one
+// and naming one, from the player's cursors and save files as o2 sends them.
+func TestEndToEndFileSelect(t *testing.T) {
+	h := startHeadless(t)
+	hub := NewHub(testROM(t), nil)
+	for deadline := time.Now().Add(20 * time.Second); hub.menus() == nil; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the menus' emulator never came")
+		}
+	}
+	dir := t.TempDir()
+	h.Do("frame 200")
+	for i := 0; i < 60; i++ {
+		if b := h.Read(0x7E0010, 2); b[0] == 0x01 && b[1] == 0x05 {
+			break
+		}
+		h.Do("input 1 start")
+		h.Do("frame 4")
+		h.Do("input 1")
+		h.Do("frame 20")
+	}
+	rd := newRenderer(hub)
+	rd.ramp = &LinearRamp
+	for _, step := range []struct {
+		name string
+		keys []string
+	}{
+		{"menu", nil},
+		{"menu_cursor", []string{"down"}},
+		{"copy", []string{"down", "down", "a"}},
+		{"copy_target", []string{"a"}},
+		{"copy_confirm", []string{"a"}},
+		{"back", []string{"down", "a"}},
+		{"erase", []string{"down", "down", "down", "down", "a"}},
+		{"erase_confirm", []string{"a"}},
+		{"name", []string{"down", "a", "up", "up", "up", "up", "a"}},
+		{"name_typed", []string{"a", "right", "right", "a", "down", "a"}},
+	} {
+		for _, k := range step.keys {
+			h.Do("input 1 %s", k)
+			h.Do("frame 3")
+			h.Do("input 1")
+			h.Do("frame 12")
+		}
+		h.Do("frame 20")
+		b := h.Read(0x7E0000, 0x100)
+		now := time.Now()
+		p := &PlayerSnapshot{Name: "p", Module: b[0x10], SubModule: b[0x11], SubSubModule: b[0xB0], Updated: now}
+		m := &MenuSnapshot{FileSelectAt: now, SaveFilesAt: now, NameScroll: h.U16(0x7E0630), NameSlot: h.U16(0x7E0200)}
+		copy(m.Cursors[:], b[0xC8:])
+		copy(m.NameEntry[:], h.Read(0x7E0B10, 7))
+		m.SaveFiles = make([]byte, 3*0x500)
+		for k := 0; k < 3; k++ {
+			for _, s := range [][2]int{{0x359, 3}, {0x36C, 1}, {0x3D9, 14}, {0x405, 2}} {
+				o := k*0x500 + s[0]
+				copy(m.SaveFiles[o:], h.Read(0x700000+uint32(o), s[1]))
+			}
+		}
+		p.Menu = m
+		frame := int(b[0x1A])
+		rd.frameAt = func(time.Time) int { return frame }
+		h.Do("frame 1")
+		path := filepath.Join(dir, "screen.bmp")
+		h.Do("screenshot %s", path)
+		emu, err := readBMP(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := &Roster{Players: []*PlayerSnapshot{p}}
+		buf := make([]byte, FrameSize)
+		if st := rd.render(buf, r, "p", now); st != StatusOK {
+			t.Fatalf("%s: status %d", step.name, st)
+		}
+		pix := buf[FrameHeaderSize:]
+		diff := 0
+		out := image.NewNRGBA(image.Rect(0, 0, 512, 224))
+		for y := 0; y < 224; y++ {
+			for x := 0; x < 256; x++ {
+				e := emu.NRGBAAt(x, y)
+				o := pix[(y*256+x)*4:]
+				out.SetNRGBA(x, y, e)
+				out.SetNRGBA(256+x, y, color.NRGBA{R: o[0], G: o[1], B: o[2], A: 0xFF})
+				if e.R>>3 != o[0]>>3 || e.G>>3 != o[1]>>3 || e.B>>3 != o[2]>>3 {
+					diff++
+				}
+			}
+		}
+		if d := os.Getenv("O2_E2E_OUT"); d != "" {
+			f, _ := os.Create(filepath.Join(d, "fileselect_"+step.name+".png"))
+			_ = png.Encode(f, out)
+			_ = f.Close()
+		}
+		share := float64(diff) / (256 * 224)
+		t.Logf("%s: module $%02x $%02x: %.2f%% of pixels differ", step.name, p.Module, p.SubModule, share*100)
+		if share > 0 {
+			t.Errorf("%s: %s", step.name, fmt.Sprintf("%.2f%% of pixels differ from the emulator's", share*100))
+		}
+	}
+}

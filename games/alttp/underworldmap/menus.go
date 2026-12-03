@@ -25,8 +25,11 @@ import (
 // version of the game has the same, so the menus and texts are those of the ROM the players run (a randomizer's
 // own).
 type Menus struct {
-	mu sync.Mutex
-	e  *emu
+	mu  sync.Mutex
+	rom []byte
+	e   *emu
+	// fileSelect runs the file select's modules (see fileselect.go):
+	fileSelect fileSelect
 	// the long addresses of Module0E_01_ItemMenu and RenderText:
 	itemMenu, renderText uint32
 	// owner is the text session whose state the emulator holds, nil after anything else ran:
@@ -57,7 +60,7 @@ func NewMenus(rom []byte) (*Menus, error) {
 		return nil, fmt.Errorf("underworldmap: text pointers: %w", err)
 	}
 	e.snapWRAM, e.snapPPU = e.sys.WRAM, *e.ppu
-	return &Menus{e: e, itemMenu: t[1], renderText: t[2], itemMemo: make(map[itemMenuKey]*[0x400]uint16)}, nil
+	return &Menus{rom: rom, e: e, itemMenu: t[1], renderText: t[2], itemMemo: make(map[itemMenuKey]*[0x400]uint16)}, nil
 }
 
 // findInterfaceTable finds RunInterface, `LDX $11 : LDA.l .low,X : STA $00 : LDA.l .high,X : STA $01 : LDA.l .bank,X :
