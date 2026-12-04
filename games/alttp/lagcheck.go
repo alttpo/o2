@@ -156,7 +156,7 @@ var updCalleeCycles = map[romFunction]int{
 	fnOverworldDrawMap16Persist:     400,               // 248
 	fnRoomDraw16x16Single:           updRoomDrawCycles, // 627
 	fnOverworldRevealSecret:         400,               // 223
-	fnRevealPotItem:                 400,               // 186
+	fnRevealPotItem:                 400,               // 186; see updPotHookCycles
 	fnSpawnThrowableTerrainSilently: 1_000,             // 586
 	fnUnderworldLightTorch:          1_500,             // 1,000
 	fnUpdateTilemapWithCommonObject: 1_000,             // 662
@@ -173,6 +173,10 @@ const (
 	updMap16RevealCycles = 400 + 1_000 + 400
 	// manipUpdate: up to two RoomDraw_16x16Single (a moved block), or one with RevealPotItem and the spawn:
 	updManipEntryCycles = 2*updRoomDrawCycles + 400 + 1_000 + 500
+	// updPotHookCycles is what manipUpdate's entries cost more with the pot shuffle's RevealPotItem (the Door and
+	// Overworld Randomizers; see revealPotHooked): the hook's 366 cycles on the DR ROM (LAGCOST_ROM) where the game's
+	// routine takes 186, and the pot counters kept around it (emitSavePotCounters, emitRestorePotCounters: about 650).
+	updPotHookCycles = 300 + 1_000
 	// openChests: drawing an open chest:
 	updChestEntryCycles = updRoomDrawCycles + 300
 	// flyingTilesErase: UpdateTilemapWithCommonObject:

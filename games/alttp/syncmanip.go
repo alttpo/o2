@@ -565,7 +565,11 @@ func (g *Game) generateManipUpdate(newEmitter func() *asm.Emitter, index uint32)
 		}
 	}
 	data = binary.LittleEndian.AppendUint16(data, updateTableEnd)
-	table, ok := g.updData.add(data, updTableBaseCycles+len(items)*updManipEntryCycles)
+	entry := updManipEntryCycles
+	if revealPotHooked(g.rom, g.romFunctions[fnRevealPotItem]) {
+		entry += updPotHookCycles
+	}
+	table, ok := g.updData.add(data, updTableBaseCycles+len(items)*entry)
 	if !ok {
 		return nil, nil
 	}

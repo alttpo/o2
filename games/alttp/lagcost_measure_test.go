@@ -77,7 +77,7 @@ func jpROMFunctions(t *testing.T) map[romFunction]uint32 {
 	if os.Getenv("LAGCOST") == "" {
 		t.Skip("set LAGCOST=1 to measure")
 	}
-	contents, err := os.ReadFile(jpROMPath)
+	contents, err := os.ReadFile(measureROMPath())
 	if err != nil {
 		t.Skipf("no JP ROM: %v", err)
 	}
@@ -93,6 +93,7 @@ func jpROMFunctions(t *testing.T) map[romFunction]uint32 {
 func TestLagCost_GameRoutines(t *testing.T) {
 	fns := jpROMFunctions(t)
 	g := newFightGame(t, 0)
+	swapMeasureROM(t, g)
 	w := g.e.WRAM[:]
 	c := &g.e.CPU
 	measure := func(name string, fn romFunction, rtl romFunction, m8, x8 bool, setup func()) {
@@ -237,4 +238,31 @@ func TestLagCost_ModuleEndLines(t *testing.T) {
 			t.Logf("lines %3d..%3d: %d frames", l, l+15, hist[l])
 		}
 	}
+}
+
+// On the DR ROM (LAGCOST_ROM="DR_433935650_IAAAAgA4OAAAAAA=.sfc"; VT's crashes after the overworld's routines, which
+// cost the same as DR's) the randomizers' hooks cost: UpdatePaletteArmorGloves 823, Overworld_CreatePyramidHole 2,354,
+// RevealPotItem 366 (the pot shuffle's), RoomTag_SpawnPrize 171,714; the others are JP's.
+
+// measureROMPath is the ROM whose routines are measured: LAGCOST_ROM (a randomizer's, built on JP 1.0: the game starts
+// on the JP ROM, whose save it loads, and the ROM is swapped in after; see swapMeasureROM), else the JP ROM.
+func measureROMPath() string {
+	if p := os.Getenv("LAGCOST_ROM"); p != "" {
+		return p
+	}
+	return jpROMPath
+}
+
+// swapMeasureROM puts LAGCOST_ROM in the game's place once it has started, if it is set.
+func swapMeasureROM(t *testing.T, g *realGame) {
+	p := os.Getenv("LAGCOST_ROM")
+	if p == "" {
+		return
+	}
+	rom, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copy(g.e.ROM[:], rom)
+	copy(g.e.ROM[len(rom):], rom)
 }
