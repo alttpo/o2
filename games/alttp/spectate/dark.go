@@ -31,15 +31,17 @@ const (
 // darkness is how the game lights the dark room a player is in.
 type darkness struct {
 	on bool
-	// lamp is whether the player has the lamp, torches the number of torches lit in the room:
+	// lamp is whether the room shows the lamp's cone (the player has the lamp, in the vanilla game), torches the
+	// number of torches lit in the room:
 	lamp    bool
 	torches int
 }
 
 // darknessOf returns how the dark room s is lit for player p, with the torches the room lights as it loads and those
 // the players in it lit (the game lights every player's torches in the room; see synctorches.go). Room $104 (Link's house) is lit once the uncle left
-// (Module_PreDungeon), whatever its header says.
-func darknessOf(s *underworldmap.Scene, roster *Roster, p *PlayerSnapshot) (d darkness) {
+// (Module_PreDungeon), whatever its header says. The lamp's cone shows as menus' LampCone says for a randomizer's
+// ROM (z3randomizer's LampCheck: without the lamp in the sewers, by the seed), else with the lamp; menus may be nil.
+func darknessOf(s *underworldmap.Scene, roster *Roster, p *PlayerSnapshot, menus *underworldmap.Menus) (d darkness) {
 	if !s.Wrap || !s.LightsOut {
 		return
 	}
@@ -48,6 +50,11 @@ func darknessOf(s *underworldmap.Scene, roster *Roster, p *PlayerSnapshot) (d da
 	}
 	d.on = true
 	d.lamp = len(p.SRAM) > sramLamp && p.SRAM[sramLamp] != 0
+	if menus != nil {
+		if cone, ok := menus.LampCone(p.SRAM, p.Dungeon); ok {
+			d.lamp = cone
+		}
+	}
 	var lit uint16
 	for _, o := range roster.Players {
 		if o.TorchesValid && locationsEqual(o.Location, p.Location) {

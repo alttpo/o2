@@ -364,7 +364,7 @@ func (r *renderer) draw(pix []byte, roster *Roster, name string, now time.Time, 
 	// the first line the SNES shows is scanline 1, so screen row n shows BG line VOFS + n + 1 (sprites' Y already
 	// counts from there):
 	bx, by := scene.OverlayScroll(x, y)
-	dark := darknessOf(scene, roster, p)
+	dark := darknessOf(scene, roster, p, r.h.menus())
 	if p.BGOffsValid {
 		// BG1's own scroll, as far from BG2's as the player's (moving water and floors, layers offset from each other,
 		// overlays drifting, the lamp's cone in a dark room):
@@ -415,7 +415,7 @@ func (r *renderer) draw(pix []byte, roster *Roster, name string, now time.Time, 
 	if screen == scene {
 		sc = dark.apply(sc, screen.Effect)
 	} else {
-		sc = darknessOf(screen, roster, p).apply(sc, screen.Effect)
+		sc = darknessOf(screen, roster, p, r.h.menus()).apply(sc, screen.Effect)
 	}
 	if r.noSub {
 		sc.sub = 0

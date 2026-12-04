@@ -45,6 +45,10 @@ type Menus struct {
 	rebuildHUD   uint32
 	rebuildHUDOK bool
 	hudMemo      map[hudKey]*[HUDWords]uint16
+	// setOverlayIfLamp is z3randomizer's SetOverlayIfLamp, if the ROM has it (see lamp.go), and lampMemo its results:
+	setOverlayIfLamp uint32
+	lampOK           bool
+	lampMemo         map[lampKey]bool
 }
 
 // AltText is where a randomizer's own text is: the z3randomizer base ROM (VT, door and overworld randomizers, SMZ3)
@@ -107,6 +111,8 @@ func NewMenus(rom []byte) (*Menus, error) {
 	m.alt, m.altOK = FindAltText(rom)
 	m.rebuildHUD, m.rebuildHUDOK = findRebuildHUD(rom)
 	m.hudMemo = make(map[hudKey]*[HUDWords]uint16)
+	m.setOverlayIfLamp, m.lampOK = findSetOverlayIfLamp(rom)
+	m.lampMemo = make(map[lampKey]bool)
 	return m, nil
 }
 

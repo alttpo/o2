@@ -874,3 +874,11 @@ in parallel and a slow one never holds up the others.
   z3randomizer's `HexToDec` uses for numbers of 1000 and up. `hudTilemap` is drawn until the emulator is made.
   `TestHUDFromROM_Vanilla` (US and JP: the ROM's HUD is `hudTilemap`'s word for word), `TestHUDFromROM_Randomizer`
   (VT: 4 digits of rupees, the potion's tile), and `TestEndToEndHUD` now compares the ROM-built HUD with bsnes.
+- [x] 28. The randomizers' lamp cone: views showed the lamp's cone in dark rooms only for players with the lamp. In
+  z3randomizer's ROMs, `LampCheck` decides instead. It is called from `SetOverlayIfLamp`, the `JSL` replacing
+  `LDA.b #$01 : STA.b $1D` at $01:F503. It also shows the cone without the lamp in the sewers when the seed says so
+  (ALTTPR's `LampConeSewers`, the Door Randomizer's `LampCone`, both $B0:8038, which also has an "always" bit). Views
+  now run `SetOverlayIfLamp` in the menus' emulator (`underworldmap.Menus.LampCone`, by the lamp and $040C) and keep
+  the vanilla rule for other ROMs. `TestLampCone` (JP, VT, DR; the seed's byte off and on),
+  `TestDarknessOf_RandomizerLampCheck`. Not covered: `LightConeModifier` ($7F50C4, WRAM that third-party tools set)
+  is taken as 0.

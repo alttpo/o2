@@ -2,6 +2,7 @@ package spectate
 
 import (
 	"o2/games/alttp/underworldmap"
+	"os"
 	"testing"
 	"time"
 )
@@ -63,19 +64,19 @@ func TestDarknessOf(t *testing.T) {
 	if !scene.LightsOut {
 		t.Fatalf("the house isn't dark")
 	}
-	if d := darknessOf(scene, r, house); !d.on || d.lamp || d.cone() {
+	if d := darknessOf(scene, r, house, nil); !d.on || d.lamp || d.cone() {
 		t.Errorf("dark house without the lamp: %+v", d)
 	}
 	house.SRAM[sramLamp] = 1
-	if d := darknessOf(scene, r, house); !d.cone() {
+	if d := darknessOf(scene, r, house, nil); !d.cone() {
 		t.Errorf("dark house with the lamp: %+v", d)
 	}
 	house.TorchesValid, house.TorchesLit = true, 0x0003
-	if d := darknessOf(scene, r, house); d.cone() || d.torches != 2 {
+	if d := darknessOf(scene, r, house, nil); d.cone() || d.torches != 2 {
 		t.Errorf("dark house with 2 torches: %+v", d)
 	}
 	house.SRAM[sramProgressFlags] = 0x10
-	if d := darknessOf(scene, r, house); d.on {
+	if d := darknessOf(scene, r, house, nil); d.on {
 		t.Errorf("house lit after the uncle left: %+v", d)
 	}
 }
@@ -88,5 +89,32 @@ func TestLampConeScroll(t *testing.T) {
 	bx, by := lampConeScroll(0x0800, 0x2000, 0x0877, 0x2058, 1)
 	if bx&0x1FF != 0x100 || by&0x1FF != 0x1FE {
 		t.Errorf("bx $%x by $%x", bx, by)
+	}
+}
+
+// In a randomizer's ROM the lamp's cone is z3randomizer's LampCheck's: in the sewers ($040C = 0) without the lamp too,
+// with the seed's LampConeSewers on (the ALTTPR ROM's is).
+func TestDarknessOf_RandomizerLampCheck(t *testing.T) {
+	rom, err := os.ReadFile("../alttpr - NoGlitches-standard-ganon_ry08z8Q5y5.sfc")
+	if err != nil {
+		t.Skipf("ROM not available: %v", err)
+	}
+	h := NewHub(rom, nil)
+	var menus *underworldmap.Menus
+	waitFor(t, "the menus' emulator", func() bool { menus = h.menus(); return menus != nil })
+	r := testRoster(time.Now())
+	p := r.Player("house")
+	scene := &underworldmap.Scene{Wrap: true, LightsOut: true, Room: 0x0002}
+	p.Dungeon = 0x00
+	if d := darknessOf(scene, r, p, menus); !d.cone() {
+		t.Errorf("the sewers without the lamp: expected the cone; got %+v", d)
+	}
+	p.Dungeon = 0x08
+	if d := darknessOf(scene, r, p, menus); d.cone() {
+		t.Errorf("another dungeon without the lamp: expected no cone; got %+v", d)
+	}
+	p.SRAM[sramLamp] = 1
+	if d := darknessOf(scene, r, p, menus); !d.cone() {
+		t.Errorf("another dungeon with the lamp: expected the cone; got %+v", d)
 	}
 }
