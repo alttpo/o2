@@ -212,6 +212,8 @@ type Hub struct {
 
 	mu    sync.Mutex
 	views [MaxViews + 1]*View
+	// maps are the world maps' sprite streams open (see mapsprites.go):
+	maps []*MapSprites
 	// onViews is told the players the views show whenever that changes, so that the game joins their sectors:
 	onViews func(players []string)
 }
@@ -369,6 +371,9 @@ func (h *Hub) Publish(r *Roster) {
 		if v != nil {
 			v.wake()
 		}
+	}
+	for _, m := range h.maps {
+		m.wake()
 	}
 }
 

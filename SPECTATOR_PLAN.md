@@ -907,3 +907,20 @@ in parallel and a slow one never holds up the others.
   The e2e harness itself had US assumptions: it waited for file select submodule $05 (JP's is $04), it sent views
   fewer save file bytes than o2 does, the snapshot had no $040C, and some tests gave the hub the US ROM whatever
   bsnes ran.
+- [x] 31. The randomizers' item counter, players' sprites on the map, and scales:
+  - z3randomizer's HUD draws the seed's total after the slash from `TotalItemCountTiles` ($7ECF00), which its
+    `Init_PostRAMClear` fills; the menus' emulator now runs that part of the ROM's init (`findItemCountInit`). Outdoors,
+    with the compass or map counters on, `NewHUD_DrawDungeonCounters` skips the item counter, and the game keeps it on
+    screen because it updates the HUD with `RebuildHUD_update`, which doesn't copy the template; views now rebuild the
+    HUD as indoors outside a dungeon, then update it where the player is (`findRebuildHUDUpdate`, `emu.callNear`).
+    `TestHUDFromROM_ItemCounter`.
+  - The world map draws each player's sprites where it drew dots: `/ws/spectate/map` (`spectate.MapSprites`) sends a
+    player's sprite list drawn as the views draw it, cropped and placed relative to their coordinates, whenever it
+    changes. While one is open the game publishes its roster (with the local player's `spectateSelf` and every
+    player's facts) as for views, but joins no sectors, so a player in a place o2 doesn't hear sprites in keeps the
+    last image sent, and one never heard from is a dot. The map draws them at the thumbnails' scale (a quarter of the
+    game's pixels; on the game's overworld map image, a quarter of its pixels), and the zoomed-in view at its own.
+    `TestMapSprite`, `TestSpectator_MapSprites`.
+  - The map's size follows the page's width only, in whole multiples of its pixels where it fits (the overworld map
+    image's 384, the area thumbnails' 1024, the room thumbnails' 2048), or at a scale picked (1x-8x, scrolling).
+    Views have a scale too (1x-6x of 224 lines; views at a scale picked wrap).

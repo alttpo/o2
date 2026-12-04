@@ -807,3 +807,35 @@ func TestSpectator_GameOverChrsMatchGame(t *testing.T) {
 		t.Errorf("%d of %d words of the game over's chrs differ from VRAM", bad, len(vram))
 	}
 }
+
+// TestSpectator_MapSprites: a world map's sprite stream, with no view open, has the game publish every player, the
+// local player too (drawn from what it sends, as its own view would), and joins no sectors.
+func TestSpectator_MapSprites(t *testing.T) {
+	h := newSpectatorScenario(t, false)
+	h.inRoom(0, rmRoom)
+	h.inRoom(1, rmOtherRoom)
+	h.inArea(2, 0x1E)
+	for i := range h.gs {
+		h.gs[i].g.SetTTL(h.gs[i].g.local, 255)
+	}
+	g := h.gs[0].g
+	hub := g.SpectateHub()
+	m := hub.OpenMapSprites()
+	h.frames(20)
+	r := hub.Roster()
+	for _, name := range []string{"g1", "g2", "g3"} {
+		if r.Player(name) == nil {
+			t.Errorf("%s not published to the map", name)
+		}
+	}
+	if p := r.Player("g1"); p != nil && p.Location != 0x010000|uint32(rmRoom) {
+		t.Errorf("g1 published at $%06x", p.Location)
+	}
+	if s := h.s.hub.Sectors(0); !slices.Equal(s, []uint32{0x010000 | uint32(rmRoom)}) {
+		t.Errorf("g1 with a map open in sectors %x", s)
+	}
+	m.Close()
+	if hub.HasMaps() {
+		t.Error("the map's stream is still open")
+	}
+}

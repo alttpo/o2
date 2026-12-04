@@ -1,12 +1,15 @@
 // The world map: the light world, dark world or underworld map of the loaded ROM, with lines between its areas or
-// rooms, the areas and rooms the players are in outlined, the area and room numbers around it, and a dot for each
-// player. A port of alttpo's WorldMapWindow. The underworld's rooms show up one by one as the backend draws them; the
+// rooms, the areas and rooms the players are in outlined, the area and room numbers around it, and each player's
+// sprites (see alttp/mapsprites.tsx) at the scale of the map's thumbnails, a quarter of the game's pixels (a dot for a
+// player whose sprites o2 hasn't had yet). A port of alttpo's WorldMapWindow. The map is as wide as the page lets it be,
+// in a whole multiple of its pixels where it fits, or at a scale picked. The underworld's rooms show up one by one as the backend draws them; the
 // light and dark worlds are the game's map image, or with the Areas checkbox their areas drawn the same way. In debug
 // mode a point of a room or of an overworld area can be picked to warp Link to, or double-clicked to warp him
 // there (see alttp/warpmap.tsx).
 import {useEffect, useRef, useState} from "preact/hooks";
 import {Fragment} from "preact";
 import {ViewModel} from "../viewmodel";
+import {SpriteCanvas, SpriteStore, useSpriteStore, useStoreVersion} from "./alttp/mapsprites";
 import {
     areaPixels,
     areaThumbURL,
@@ -47,6 +50,10 @@ const screenNames = ["Light World", "Dark World", "Underworld"];
 const autoKey = "o2.alttp.map.auto";
 const screenKey = "o2.alttp.map.screen";
 const areasKey = "o2.alttp.map.areas";
+const scaleKey = "o2.alttp.map.scale";
+
+// the scales the map can be shown at, in whole multiples of its pixels; 0 fits it to the page's width:
+const mapScales = [0, 1, 2, 3, 4, 5, 6, 8];
 
 // the overworld maps are drawn in units of 16 of the overworld's pixels, the map image's pixels.
 // the size of an overworld map image in pixels:
@@ -196,8 +203,31 @@ function showsOnScreen(p: PlayerPosition, screen: Screen): boolean {
     return false;
 }
 
+// nativeWidth is the width of the map's own pixels: the overworld's map image, its areas' thumbnails (a quarter of
+// their size, 128 pixels to a screen) or the underworld's rooms' (128 pixels to a room):
+function nativeWidth(screen: Screen, areas: boolean): number {
+    if (screen === Screen.Underworld) return uwCols * uwRoom / 4;
+    return areas ? 8 * areaPixels / 4 : owWidth;
+}
+
+// spriteUnits is the size of a pixel of a player's sprites in the map's units: a quarter of a game pixel, as the
+// thumbnails of rooms and areas show them. On the game's overworld map image, whose pixels are 16 of the game's,
+// that's the thumbnails' scale too: a pixel of the sprites is a quarter of one of the image's.
+function spriteUnits(screen: Screen, areas: boolean): number {
+    if (screen === Screen.Underworld) return 1;
+    return areas ? 1 / 16 : 1 / 4;
+}
+
 // mapCoord is where the player is on the map, in the map's units:
 function mapCoord(p: PlayerPosition, screen: Screen, g: Geometry): [number, number] {
+    const [px, py] = worldCoord(p, screen);
+    if (screen === Screen.Underworld) return [px, py];
+    return [px / 16 + g.x0, py / 16 + g.y0];
+}
+
+// worldCoord is where the player is in the game's pixels: in the underworld, from the top left of room $000, as the
+// rooms are laid out on the map; on the overworld, from the top left of the world.
+function worldCoord(p: PlayerPosition, screen: Screen): [number, number] {
     if (screen === Screen.Underworld) {
         let px = p.x;
         let py = p.y;
@@ -243,7 +273,7 @@ function mapCoord(p: PlayerPosition, screen: Screen, g: Geometry): [number, numb
         py &= 0xfff;
     }
 
-    return [px / 16 + g.x0, py / 16 + g.y0];
+    return [px, py];
 }
 
 // highlightRects are the rooms or areas the players shown are in, as [c0, r0, c1, r1]; a large area is one rect:
@@ -333,8 +363,77 @@ export interface WorldMapProps {
     setTarget: (t: WarpTarget | null) => void;
     // warps Link to the target, on a double click:
     warp: (t: WarpTarget) => void;
-    // a ring of a colour around the dots of these players, by name (the spectator's views):
+    // a ring of a colour around these players, by name (the spectator's views):
     highlight?: Map<string, string>;
+    // the local player whose game serves the players' sprites; "" for the first:
+    session?: string;
+}
+
+// useWidth returns the width of an element's content box, following it as it changes:
+function useWidth(ref: { current: HTMLElement | null }): number {
+    const [width, setWidth] = useState(0);
+    useEffect(() => {
+        const el = ref.current;
+        if (!el || typeof ResizeObserver === "undefined") return;
+        const fit = () => {
+            const cs = getComputedStyle(el);
+            setWidth(el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight));
+        };
+        const ro = new ResizeObserver(fit);
+        ro.observe(el);
+        fit();
+        return () => ro.disconnect();
+    }, [ref.current]);
+    return width;
+}
+
+// a player on the map: where they are, in the map's units, and in the game's pixels for the zoomed-in view:
+interface Placed {
+    p: PlayerPosition;
+    x: number;
+    y: number;
+    wx: number;
+    wy: number;
+}
+
+// MapPlayers draws the players on the map: each one's sprites, a pixel of them `units` of the map's, or a dot until
+// o2 has had them. It re-renders by itself as the sprites change, without the map.
+function MapPlayers({placed, store, g, units, cssPerUnit, highlight, screen}: {
+    placed: Placed[],
+    store: SpriteStore,
+    g: Geometry,
+    units: number,
+    cssPerUnit: number,
+    highlight?: Map<string, string>,
+    screen: Screen,
+}) {
+    useStoreVersion(store);
+    // sprites shrunk are smoothed; sprites shown larger than their pixels stay sharp:
+    const sharp = units * cssPerUnit >= 1;
+    return <Fragment>
+        {placed.map(({p, x, y}) => {
+            const img = store.images.get(p.name);
+            const ring = highlight?.get(p.name);
+            // keyed by the screen too, so that a player doesn't glide across the map when the map changes:
+            if (!img) {
+                return <div key={screen + ":" + p.index}
+                            class={"world-map-dot" + (p.local ? " world-map-dot-local" : "")}
+                            title={p.name}
+                            style={`left: ${x / g.width * 100}%; top: ${y / g.height * 100}%; ` +
+                                `background-color: ${cssColor(p.color)}; border-color: ${cssColor(p.color, 0.75)}` +
+                                (ring ? `; box-shadow: 0 0 0 3px ${ring}` : "")}/>;
+            }
+            const left = x + img.dx * units, top = y + img.dy * units;
+            return <SpriteCanvas key={screen + ":" + p.index}
+                                 img={img}
+                                 class={"world-map-sprite" + (p.local ? " world-map-dot-local" : "")}
+                                 title={p.name}
+                                 style={`left: ${left / g.width * 100}%; top: ${top / g.height * 100}%; ` +
+                                     `width: ${img.w * units / g.width * 100}%; height: ${img.h * units / g.height * 100}%; ` +
+                                     `image-rendering: ${sharp ? "pixelated" : "auto"}` +
+                                     (ring ? `; filter: drop-shadow(0 0 1px ${ring}) drop-shadow(0 0 1px ${ring}) drop-shadow(0 0 1px ${ring})` : "")}/>;
+        })}
+    </Fragment>;
 }
 
 // owOrigin is where an overworld area starts in the overworld's coordinates, the same in both worlds:
@@ -353,7 +452,7 @@ interface Hover {
     flipY: boolean;
 }
 
-export function WorldMap({vm, debug, target, setTarget, warp, highlight}: WorldMapProps) {
+export function WorldMap({vm, debug, target, setTarget, warp, highlight, session}: WorldMapProps) {
     const players = (vm["game/positions"] || []) as PlayerPosition[];
     const local = players.find(p => p.local);
 
@@ -361,6 +460,11 @@ export function WorldMap({vm, debug, target, setTarget, warp, highlight}: WorldM
     const [picked, setPicked] = useState(() => (parseInt(loadSetting(screenKey, "0"), 10) || 0) as Screen);
     // the light and dark worlds drawn from their areas instead of the game's map image:
     const [areas, setAreas] = useState(() => loadSetting(areasKey, "0") === "1");
+    // the map's scale, a whole multiple of its pixels, or 0 to fit the page's width:
+    const [scale, setScale] = useState(() => {
+        const n = parseInt(loadSetting(scaleKey, "0"), 10);
+        return mapScales.includes(n) ? n : 0;
+    });
     // the screen the Auto checkbox last followed the local player to:
     const [followed, setFollowed] = useState(Screen.LightWorld);
     useEffect(() => {
@@ -379,6 +483,8 @@ export function WorldMap({vm, debug, target, setTarget, warp, highlight}: WorldM
     ];
     useEffect(() => setFailed({}), [romKey]);
     const uw = useUnderworldStream(romKey);
+    // the players' sprites:
+    const sprites = useSpriteStore(session ?? "", !!romKey);
     // the overworld's areas, for the Areas checkbox and the zoomed-in view (and picking a point of one in debug mode):
     const ow = useOverworldStream(romKey);
     const owAreas = areas && screen !== Screen.Underworld;
@@ -386,6 +492,9 @@ export function WorldMap({vm, debug, target, setTarget, warp, highlight}: WorldM
 
     // the zoomed-in view under the cursor, and picking a warp target with it in debug mode:
     const frame = useRef<HTMLDivElement>(null);
+    // the room the map has, which only the page's width decides:
+    const axes = useRef<HTMLDivElement>(null);
+    const room = useWidth(axes);
     const [hover, setHover] = useState<Hover | null>(null);
     const snapped = useRef<WarpTarget | null>(null);
     const zooming = stream.id !== 0;
@@ -477,6 +586,18 @@ export function WorldMap({vm, debug, target, setTarget, warp, highlight}: WorldM
 
     const g = geometryFor(screen, areas);
     const rects = highlightRects(players, screen);
+
+    // the map's width: a whole multiple of its pixels, the most that fit the page's width when fitting it (or all of
+    // the width if not even one does), or as picked (scrolling across if wider than the page):
+    const native = nativeWidth(screen, areas);
+    const fit = Math.floor(room / native);
+    const frameWidth = scale > 0 ? scale * native : (fit >= 1 ? fit * native : Math.max(room, 1));
+    const units = spriteUnits(screen, areas);
+    const placed: Placed[] = players.filter(p => inGame(p) && showsOnScreen(p, screen)).map(p => {
+        const [x, y] = mapCoord(p, screen, g);
+        const [wx, wy] = worldCoord(p, screen);
+        return {p, x, y, wx, wy};
+    });
     const loc = locationText(local, screen);
 
     const axisTop: { text: string, at: number }[] = [];
@@ -508,6 +629,16 @@ export function WorldMap({vm, debug, target, setTarget, warp, highlight}: WorldM
                     }}>
                 {screenNames.map((name, i) => <option value={i}>{name}</option>)}
             </select>
+            <label title="The map's scale: a whole multiple of its pixels (the overworld map's, or the rooms' and areas' thumbnails, a quarter of the game's pixels), or fitted to the page's width">
+                scale:&nbsp;<select value={scale}
+                                    onChange={e => {
+                                        const n = parseInt((e.target as HTMLSelectElement).value, 10);
+                                        setScale(n);
+                                        saveSetting(scaleKey, n.toString());
+                                    }}>
+                {mapScales.map(n => <option value={n}>{n === 0 ? "fit width" : `${n}x`}</option>)}
+            </select>
+            </label>
             <label title="Draw the light and dark worlds from their areas, as the underworld is from its rooms, instead of the game's map image">
                 <input type="checkbox"
                        checked={areas}
@@ -536,7 +667,7 @@ export function WorldMap({vm, debug, target, setTarget, warp, highlight}: WorldM
             </label>
         </div>
         {!romKey ? <div class="world-map-empty">Load a ROM to see the map.</div> : (
-            <div class="world-map-axes">
+            <div class={"world-map-axes" + (scale > 0 ? " world-map-axes-scroll" : "")} ref={axes}>
                 <div class={"world-map-frame" + (picking ? " world-map-picking" : "")}
                      ref={frame}
                      onPointerMove={onPointerMove}
@@ -555,7 +686,7 @@ export function WorldMap({vm, debug, target, setTarget, warp, highlight}: WorldM
                              setTarget(null);
                          }
                      }}
-                     style={`aspect-ratio: ${g.width} / ${g.height}; width: min(100%, calc(80vh * ${g.width} / ${g.height}))`}>
+                     style={`aspect-ratio: ${g.width} / ${g.height}; width: ${frameWidth}px; flex: none`}>
                     {urls.map((url, i) => (
                         <img key={i}
                              src={url}
@@ -645,19 +776,12 @@ export function WorldMap({vm, debug, target, setTarget, warp, highlight}: WorldM
                                                    drawn={id => stream.items.has(id)} debug={debug}
                                                    left={hover.left} top={hover.top}
                                                    flipX={hover.flipX} flipY={hover.flipY}
+                                                   players={placed} sprites={sprites}
                                                    onSnap={t => {
                                                        snapped.current = t;
                                                    }}/>}
-                    {players.filter(p => inGame(p) && showsOnScreen(p, screen)).map(p => {
-                        const [x, y] = mapCoord(p, screen, g);
-                        // keyed by the screen too, so that a dot doesn't glide across the map when the map changes:
-                        return <div key={screen + ":" + p.index}
-                                    class={"world-map-dot" + (p.local ? " world-map-dot-local" : "")}
-                                    title={p.name}
-                                    style={`left: ${x / g.width * 100}%; top: ${y / g.height * 100}%; ` +
-                                        `background-color: ${cssColor(p.color)}; border-color: ${cssColor(p.color, 0.75)}` +
-                                        (highlight?.has(p.name) ? `; box-shadow: 0 0 0 3px ${highlight.get(p.name)}` : "")}/>;
-                    })}
+                    <MapPlayers placed={placed} store={sprites} g={g} units={units} cssPerUnit={frameWidth / g.width}
+                                highlight={highlight} screen={screen}/>
                 </div>
             </div>
         )}

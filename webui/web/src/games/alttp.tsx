@@ -236,7 +236,7 @@ export function GameViewALTTP({ch, vm, highlight}: GameViewProps) {
                     </Fragment>))}
                 </div>
             </div>
-            <WorldMap vm={vm} debug={false} target={null} setTarget={setWarpTarget} warp={() => {}}
+            <WorldMap vm={vm} debug={false} target={null} setTarget={setWarpTarget} warp={() => {}} session={ch.sessionId}
                       highlight={highlight}/>
         </div>;
     }
@@ -565,7 +565,7 @@ export function GameViewALTTP({ch, vm, highlight}: GameViewProps) {
             <DebugSections ch={ch} vm={vm} warpTarget={warpTarget} setWarpTarget={setWarpTarget}/>
         </div>
         <div style="grid-column: 1 / -1; margin-top: 0.5em">
-            <WorldMap vm={vm} debug={!!game.debugMode} target={warpTarget} setTarget={setWarpTarget}
+            <WorldMap vm={vm} debug={!!game.debugMode} target={warpTarget} setTarget={setWarpTarget} session={ch.sessionId}
                       warp={t => {
                           if (game.debugMode) ch.command("game", "debug", {ops: [warpOp(t)]});
                       }}

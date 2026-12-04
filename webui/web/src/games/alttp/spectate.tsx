@@ -18,6 +18,16 @@ const gridCols = 4;
 // localStorage keys of the first player shown and of the views' aspect ratio:
 const offsetKey = "o2.spectate.offset";
 const aspectKey = "o2.spectate.aspect";
+const scaleKey = "o2.spectate.scale";
+
+// the views' scales: a whole multiple of the SNES's 224 lines (and of its 256 pixels at 8:7); 0 fits the views to
+// the page's width, in whole multiples where they fit:
+const viewScales = [0, 1, 2, 3, 4, 5, 6];
+
+function loadScale(): number {
+    const n = parseInt(localStorage.getItem(scaleKey) || "0", 10);
+    return viewScales.includes(n) ? n : 0;
+}
 
 // The views' aspect ratio: "8:7" shows the SNES's 256x224 pixels square, as emulators do by default; "4:3" stretches
 // them to a TV's shape, as the SNES drew them on one (each pixel 8:7 wide).
@@ -115,22 +125,28 @@ type SpectateViewProps = {
     // the player, from the players list:
     p: any;
     aspect: Aspect;
+    // the scale picked, 0 to fit:
+    scale: number;
     expanded: boolean;
     hidden: boolean;
     onExpand: () => void;
 };
 
-// useCanvasWidth returns the width of a tile's canvas: a whole multiple of the frame's width at the aspect ratio when
-// the tile fits one, so that every line is a whole number of screen lines high (and at 8:7, pixels stay square and
-// sharp).
-function useCanvasWidth(tileRef: { current: HTMLDivElement | null }, aspect: Aspect): string {
+// useCanvasWidth returns the width of a tile's canvas: the scale picked, or a whole multiple of the frame's width at
+// the aspect ratio when the tile fits one, so that every line is a whole number of screen lines high (and at 8:7,
+// pixels stay square and sharp).
+function useCanvasWidth(tileRef: { current: HTMLDivElement | null }, aspect: Aspect, scale: number): string {
     const [canvasWidth, setCanvasWidth] = useState("100%");
     useEffect(() => {
+        const fw = aspectWidth[aspect];
+        if (scale > 0) {
+            setCanvasWidth(`${scale * fw}px`);
+            return;
+        }
         const tile = tileRef.current;
         if (!tile || typeof ResizeObserver === "undefined") {
             return;
         }
-        const fw = aspectWidth[aspect];
         const fit = () => {
             const w = tile.clientWidth - 8;
             setCanvasWidth(w >= fw ? `${Math.floor(Math.floor(w / fw) * fw)}px` : "100%");
@@ -139,7 +155,7 @@ function useCanvasWidth(tileRef: { current: HTMLDivElement | null }, aspect: Asp
         ro.observe(tile);
         fit();
         return () => ro.disconnect();
-    }, [aspect]);
+    }, [aspect, scale]);
     return canvasWidth;
 }
 
@@ -159,9 +175,9 @@ const headerStyle = "display: flex; gap: 0.25em; align-items: center";
 const captionStyle = "display: flex; gap: 0.5em; font-size: 0.85em; min-height: 1.3em";
 
 // EmptyView is a place in the grid without a player, the size of a view, without a socket.
-function EmptyView({id, aspect, hidden}: { id: number, aspect: Aspect, hidden: boolean }) {
+function EmptyView({id, aspect, scale, hidden}: { id: number, aspect: Aspect, scale: number, hidden: boolean }) {
     const tileRef = useRef<HTMLDivElement>(null);
-    const canvasWidth = useCanvasWidth(tileRef, aspect);
+    const canvasWidth = useCanvasWidth(tileRef, aspect, scale);
     return <div class="spectate-view" ref={tileRef} style={tileStyle(id, hidden, true) + "; opacity: 0.4"}>
         <div style={headerStyle}>
             <span style="flex: 1">&nbsp;</span>
@@ -183,12 +199,12 @@ const titleCards: Record<number, string> = {
     0x17: "Save and quit", 0x18: "Ganon emerges", 0x19: "Triforce room", 0x1A: "Credits", 0x1B: "Choosing where to start",
 };
 
-function SpectateView({session, view, p, aspect, expanded, hidden, onExpand}: SpectateViewProps) {
+function SpectateView({session, view, p, aspect, scale, expanded, hidden, onExpand}: SpectateViewProps) {
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const tileRef = useRef<HTMLDivElement>(null);
     const workerRef = useRef<Worker | null>(null);
     const [info, setInfo] = useState<FrameInfo>({status: -1, n: 0, module: 0, connected: false});
-    const canvasWidth = useCanvasWidth(tileRef, aspect);
+    const canvasWidth = useCanvasWidth(tileRef, aspect, scale);
 
     // one worker and socket for the life of the tile:
     useEffect(() => {
@@ -297,6 +313,7 @@ export function SpectatePage({vm, locals, session, onViews}: {
 }) {
     const [offset, setOffset] = useState<number>(loadOffset);
     const [aspect, setAspect] = useState<Aspect>(loadAspect);
+    const [scale, setScale] = useState<number>(loadScale);
     const [expanded, setExpanded] = useState<number | null>(null);
 
     const players = watchable(vm, locals);
@@ -313,6 +330,7 @@ export function SpectatePage({vm, locals, session, onViews}: {
     }, [key]);
     useEffect(() => localStorage.setItem(offsetKey, String(offset)), [offset]);
     useEffect(() => localStorage.setItem(aspectKey, aspect), [aspect]);
+    useEffect(() => localStorage.setItem(scaleKey, String(scale)), [scale]);
 
     const step = (d: number) => setOffset(Math.max(0, Math.min(first + d, players.length - 1)));
     const shown = views.filter(v => v.player).length;
@@ -328,6 +346,12 @@ export function SpectatePage({vm, locals, session, onViews}: {
                                      onChange={e => setAspect((e.currentTarget as HTMLSelectElement).value as Aspect)}>
                     <option value="8:7">8:7 (square pixels)</option>
                     <option value="4:3">4:3</option>
+                </select>
+            </label>
+            <label title="The views' scale: a whole multiple of the SNES's lines (and pixels, at 8:7), or fitted to the page's width. Views at a scale picked wrap onto as many rows as they need.">
+                scale:&nbsp;<select value={scale}
+                                    onChange={e => setScale(parseInt((e.currentTarget as HTMLSelectElement).value, 10))}>
+                    {viewScales.map(n => <option value={n}>{n === 0 ? "fit width" : `${n}x`}</option>)}
                 </select>
             </label>
             <span title="The players shown, in player index order">
@@ -350,15 +374,19 @@ export function SpectatePage({vm, locals, session, onViews}: {
             <button type="button" disabled={first + maxViews >= players.length} title="Start a page of players later"
                     onClick={() => step(maxViews)}>»</button>
         </div>
-        <div style={`display: grid; gap: 0.5em; grid-template-columns: repeat(${cols}, minmax(0, 1fr))`}>
+        <div style={scale > 0
+            // at a scale picked, each view is as wide as its picture, and they wrap:
+            ? "display: flex; flex-wrap: wrap; gap: 0.5em; justify-content: center"
+            : `display: grid; gap: 0.5em; grid-template-columns: repeat(${cols}, minmax(0, 1fr))`}>
             {views.map(v => {
                 const hidden = exp !== null && exp !== v.id;
                 if (!v.player) {
                     // no player for this place: an empty tile the size of a view, without a socket:
-                    return <EmptyView key={v.id} id={v.id} aspect={aspect} hidden={hidden}/>;
+                    return <EmptyView key={v.id} id={v.id} aspect={aspect} scale={scale} hidden={hidden}/>;
                 }
                 return <SpectateView key={v.id} session={session} view={v} p={players[first + v.id - 1]}
                                      aspect={aspect}
+                                     scale={scale}
                                      hidden={hidden}
                                      expanded={exp === v.id}
                                      onExpand={() => setExpanded(exp === v.id ? null : v.id)}/>;

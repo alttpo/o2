@@ -75,3 +75,45 @@ func (s *WebServer) serveSpectate(w http.ResponseWriter, r *http.Request) {
 	})
 	log.Printf("spectate: view %d closed: %v\n", id, err)
 }
+
+// serveSpectateMap serves /ws/spectate/map?p=<id>: a binary websocket of the players' sprites for a world map
+// (spectate.MapSprites), a message for each player whose sprites changed.
+func (s *WebServer) serveSpectateMap(w http.ResponseWriter, r *http.Request) {
+	if s.commandHandler == nil {
+		http.NotFound(w, r)
+		return
+	}
+	cmd, err := s.commandHandler.CommandFor(sessionView(r, "game"), "spectate")
+	if err != nil {
+		http.Error(w, "no game", http.StatusServiceUnavailable)
+		return
+	}
+	var hub *spectate.Hub
+	if err = cmd.Execute(&hub); err != nil || hub == nil {
+		http.Error(w, "no game", http.StatusServiceUnavailable)
+		return
+	}
+	conn, _, _, err := ws.UpgradeHTTP(r, w)
+	if err != nil {
+		log.Println(fmt.Errorf("spectate: map: %w", err))
+		return
+	}
+	defer conn.Close()
+	m := hub.OpenMapSprites()
+	defer m.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	// the reader ends the stream when the socket closes:
+	go func() {
+		defer cancel()
+		for {
+			if _, _, err := wsutil.ReadClientData(conn); err != nil {
+				return
+			}
+		}
+	}()
+	_ = m.Run(ctx, func(msg []byte) error {
+		return wsutil.WriteServerBinary(conn, msg)
+	})
+}

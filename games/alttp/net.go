@@ -252,7 +252,7 @@ func (g *Game) tickNet(now time.Time) {
 	}
 	g.tickSector(now)
 	g.tickWatch(now)
-	if h := g.spectateHubIfAny(); ns.spectator || (h != nil && h.HasViews()) {
+	if h := g.spectateHubIfAny(); ns.spectator || (h != nil && (h.HasViews() || h.HasMaps())) {
 		g.spectateFetchFacts(now)
 	}
 	g.tickFacts(now)

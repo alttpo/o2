@@ -241,7 +241,12 @@ func (g *Game) spectateHubIfAny() *spectate.Hub {
 // spectatePublish publishes the players to the views. Called on the game loop after anything a view draws changed.
 func (g *Game) spectatePublish(now time.Time) {
 	h := g.spectateHubIfAny()
-	if h == nil || !h.HasViews() {
+	if h == nil {
+		return
+	}
+	// a world map draws every player's sprites (spectate.MapSprites):
+	maps := h.HasMaps()
+	if !maps && !h.HasViews() {
 		return
 	}
 	r := &spectate.Roster{Sectors: g.net.sectors, MultiSector: g.net.multiSector}
@@ -267,7 +272,7 @@ func (g *Game) spectatePublish(now time.Time) {
 		s := g.spectateSnap[i]
 		// the facts of the players a view may draw, those in a watched player's place:
 		var link, follower []byte
-		if slices.ContainsFunc(watched, func(w *Player) bool { return locationsEqual(w.Location, p.Location) }) {
+		if maps || slices.ContainsFunc(watched, func(w *Player) bool { return locationsEqual(w.Location, p.Location) }) {
 			link, follower = g.remoteLinkFact(p, now).data, g.remoteFollowerFact(p, now).data
 		} else if s != nil {
 			link, follower = s.LinkFact, s.FollowerFact
@@ -275,7 +280,7 @@ func (g *Game) spectatePublish(now time.Time) {
 		g.spectateSnap[i] = spectateSnapshot(s, i, p, link, follower)
 		r.Players = append(r.Players, g.spectateSnap[i])
 	}
-	if self := g.spectateSelf; self != nil && slices.Contains(watched, self) {
+	if self := g.spectateSelf; self != nil && (maps || slices.Contains(watched, self)) {
 		r.Players = append(r.Players, g.spectateSelfSnapshot())
 	}
 	// the other local players, as their own games draw themselves, in place of what this game receives of them:
@@ -598,7 +603,14 @@ func (g *Game) spectatesSelf() bool {
 	if ps := g.peerShared.Load(); ps == nil || ps.name != name {
 		g.shareSelf(name, nil)
 	}
-	return slices.Contains(g.spectatedPlayerNames(), name) || g.watchedByPeer(name)
+	return slices.Contains(g.spectatedPlayerNames(), name) || g.watchedByPeer(name) || g.spectateMaps()
+}
+
+// spectateMaps reports whether a world map draws the players' sprites (spectate.MapSprites), which draws the local
+// player as the views do, from spectateSelf.
+func (g *Game) spectateMaps() bool {
+	h := g.spectateHubIfAny()
+	return h != nil && h.HasMaps()
 }
 
 // canSpectateSelf reports whether a view can show the local player: a player (not a spectator) with a name, whether
@@ -805,7 +817,9 @@ func (g *Game) spectateFetchFacts(now time.Time) {
 			watched = append(watched, p)
 		}
 	}
-	if len(watched) == 0 {
+	// a world map draws every player (spectate.MapSprites):
+	maps := g.spectateMaps()
+	if len(watched) == 0 && !maps {
 		return
 	}
 	for i := range g.players {
@@ -813,7 +827,7 @@ func (g *Game) spectateFetchFacts(now time.Time) {
 		if p.Index() < 0 || p.Ttl <= 0 || !g.net.info[i].compatible {
 			continue
 		}
-		if !slices.ContainsFunc(watched, func(w *Player) bool { return locationsEqual(w.Location, p.Location) }) {
+		if !maps && !slices.ContainsFunc(watched, func(w *Player) bool { return locationsEqual(w.Location, p.Location) }) {
 			continue
 		}
 		g.remoteLinkFact(p, now)

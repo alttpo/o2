@@ -11,6 +11,7 @@
 // map point", and double-clicking warps Link there right away.
 import {useEffect, useRef, useState} from "preact/hooks";
 import {placeNames} from "./roomnames";
+import {SpriteStore, useStoreVersion} from "./mapsprites";
 
 // the walk cell flags (underworldmap.Walk*):
 const WalkStandable = 1 << 0;
@@ -365,11 +366,20 @@ export interface LensProps {
     flipY: boolean;
     // called with where Link would be placed (null if nowhere or not known yet):
     onSnap: (t: WarpTarget | null) => void;
+    // the players on the map, where they are in the game's pixels (wx, wy: from room $000's top left in the
+    // underworld, the world's top left on the overworld), whose sprites the store has, drawn at the lens's scale:
+    players?: { p: { name: string }, wx: number, wy: number }[];
+    sprites?: SpriteStore;
 }
+
+const noSprites = new SpriteStore();
 
 export function WarpLens(p: LensProps) {
     const canvas = useRef<HTMLCanvasElement>(null);
     const [loaded, setLoaded] = useState(0);
+    const sprites = p.sprites ?? noSprites;
+    const spritesVersion = useStoreVersion(sprites);
+    const playersKey = (p.players ?? []).map(q => `${q.p.name}@${q.wx},${q.wy}`).join(";");
 
     const {kind, id} = p.place;
     const [walk, setWalk] = useState<PlaceWalk | null | undefined>(undefined);
@@ -414,6 +424,15 @@ export function WarpLens(p: LensProps) {
                 (n.x + sx - ox - x0) * lensZoom, (n.y + sy - oy - y0) * lensZoom, (ex - sx) * lensZoom, (ey - sy) * lensZoom);
         }
 
+        // the players, at full scale:
+        for (const q of p.players ?? []) {
+            const img = sprites.images.get(q.p.name);
+            if (!img) continue;
+            const sx = (q.wx + img.dx - ox - x0) * lensZoom, sy = (q.wy + img.dy - oy - y0) * lensZoom;
+            if (sx >= lensSize || sy >= lensSize || sx + img.w * lensZoom <= 0 || sy + img.h * lensZoom <= 0) continue;
+            ctx.drawImage(img.canvas, sx, sy, img.w * lensZoom, img.h * lensZoom);
+        }
+
         // where Link would be: his 16x24 body:
         if (target) {
             const lx = (target.x - x0) * lensZoom;
@@ -432,7 +451,7 @@ export function WarpLens(p: LensProps) {
         ctx.moveTo(cx, cx - 8);
         ctx.lineTo(cx, cx + 8);
         ctx.stroke();
-    }, [p.mapId, kind, id, p.px, p.py, walk, loaded, target?.x, target?.y, targetLayer]);
+    }, [p.mapId, kind, id, p.px, p.py, walk, loaded, target?.x, target?.y, targetLayer, spritesVersion, playersKey]);
 
     const caption = !p.debug ? ""
         : walk === undefined ? "loading…"

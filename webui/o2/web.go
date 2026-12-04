@@ -90,6 +90,7 @@ func NewWebServer(listenAddr string) *WebServer {
 
 	// the spectator's views, a websocket each (see spectate.go):
 	s.mux.Handle("/ws/spectate/", http.HandlerFunc(s.serveSpectate))
+	s.mux.Handle("/ws/spectate/map", http.HandlerFunc(s.serveSpectateMap))
 
 	// download the patched ROM:
 	s.mux.Handle("/rom/patched.smc", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

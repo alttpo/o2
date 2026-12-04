@@ -985,3 +985,15 @@ button.dbg-btn:hover:not(:disabled) {
     font-size: 0.7em;
     padding: 0 0.4em;
 }
+
+/* a player's sprites on the world map, placed by their coordinates; they glide between updates as dots did: */
+.world-map-sprite {
+    position: absolute;
+    transition: left 50ms linear, top 50ms linear;
+}
+
+/* a map at a scale picked can be wider than the page: */
+.world-map-axes-scroll {
+    overflow-x: auto;
+    justify-content: safe center;
+}
