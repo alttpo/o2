@@ -15,7 +15,10 @@ import (
 )
 
 // SRAM layout in bank $70. $706000..$707FFF is free in vanilla, which uses $700000..$701FFF, and in z3randomizer
-// based ROMs, which use $700000..$705FFF (their save backup is $704000..$705FFF):
+// based ROMs, which use $700000..$705FFF (their save backup is $704000..$705FFF). z3randomizer's memory map
+// (LTTP_RND_GeneralBugfixes.asm) names $70:6000 (8K) "Scratch buffers", but no code of its mainline or Door Randomizer
+// trees addresses it (sram.asm's last label is SaveBackupSRAM, $704000); a randomizer that starts using it would
+// clash with all of this:
 //
 //	$706000..$7062FF  zeroed by the patched init code on reset:
 //	  $706000           capture tables: ancilla types ($40 bytes) and chrs ($100 bytes); see emitCaptureExtras
