@@ -71,7 +71,7 @@ func TestFindDoorOpenTiles(t *testing.T) {
 // view finds the same door under Link and opens it with the same tiles.
 func TestEndToEndDoorOpens(t *testing.T) {
 	h := startHeadless(t)
-	hub := NewHub(testROM(t), nil)
+	hub := NewHub(e2eROMData(t), nil)
 	h.ALTTPPlaying()
 	h.warpArea(0x18, 0x272, 0x2B0, map[uint32]uint8{0x7EF3C5: 3})
 	h.Do("frame 20")
@@ -118,7 +118,7 @@ func TestEndToEndDoorOpens(t *testing.T) {
 // (it doesn't load that part of the palette): the view draws the screen in them, as the game does.
 func TestEndToEndDesertPalette(t *testing.T) {
 	h := startHeadless(t)
-	hub := NewHub(testROM(t), nil)
+	hub := NewHub(e2eROMData(t), nil)
 	dir := t.TempDir()
 	h.ALTTPPlaying()
 	h.warpArea(0x30, 0x3C0, 0x300, map[uint32]uint8{0x7EF3C5: 3})

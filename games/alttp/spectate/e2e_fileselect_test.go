@@ -13,18 +13,26 @@ import (
 
 // The file select's screens drawn by a view are the emulator's pixel for pixel: the menu, copying a file, erasing one
 // and naming one, from the player's cursors and save files as o2 sends them.
-func TestEndToEndFileSelect(t *testing.T) {
+func TestEndToEndFileSelect(t *testing.T) { e2eEachROM(t, testEndToEndFileSelect) }
+
+func testEndToEndFileSelect(t *testing.T) {
 	h := startHeadless(t)
-	hub := NewHub(testROM(t), nil)
+	rom := e2eROMData(t)
+	hub := NewHub(rom, nil)
 	for deadline := time.Now().Add(20 * time.Second); hub.menus() == nil; time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("the menus' emulator never came")
 		}
 	}
 	dir := t.TempDir()
+	// the menu is submodule $05, $04 in JP 1.0 and the randomizers built on it (which have a submodule less):
+	menu := uint8(0x05)
+	if rom[0x7FD9] == 0x00 && rom[0x7FDB] == 0 {
+		menu = 0x04
+	}
 	h.Do("frame 200")
 	for i := 0; i < 60; i++ {
-		if b := h.Read(0x7E0010, 2); b[0] == 0x01 && b[1] == 0x05 {
+		if b := h.Read(0x7E0010, 2); b[0] == 0x01 && b[1] == menu {
 			break
 		}
 		h.Do("input 1 start")
@@ -62,12 +70,16 @@ func TestEndToEndFileSelect(t *testing.T) {
 		m := &MenuSnapshot{FileSelectAt: now, SaveFilesAt: now, NameScroll: h.U16(0x7E0630), NameSlot: h.U16(0x7E0200)}
 		copy(m.Cursors[:], b[0xC8:])
 		copy(m.NameEntry[:], h.Read(0x7E0B10, 7))
+		// the parts of the files o2 sends (menuSaveFileSpans, and z3randomizer's file name, menuSaveFileName):
 		m.SaveFiles = make([]byte, 3*0x500)
+		spans := [][2]int{{0x500, 24}}
 		for k := 0; k < 3; k++ {
-			for _, s := range [][2]int{{0x359, 3}, {0x36C, 1}, {0x3D9, 14}, {0x405, 2}} {
-				o := k*0x500 + s[0]
-				copy(m.SaveFiles[o:], h.Read(0x700000+uint32(o), s[1]))
+			for _, s := range [][2]int{{0x340, 0x50}, {0x3D9, 14}, {0x401, 6}, {0x470, 1}} {
+				spans = append(spans, [2]int{k*0x500 + s[0], s[1]})
 			}
+		}
+		for _, s := range spans {
+			copy(m.SaveFiles[s[0]:], h.Read(0x700000+uint32(s[0]), s[1]))
 		}
 		p.Menu = m
 		frame := int(b[0x1A])
@@ -82,7 +94,7 @@ func TestEndToEndFileSelect(t *testing.T) {
 		r := &Roster{Players: []*PlayerSnapshot{p}}
 		buf := make([]byte, FrameSize)
 		if st := rd.render(buf, r, "p", now); st != StatusOK {
-			t.Fatalf("%s: status %d", step.name, st)
+			t.Fatalf("%s: status %d (module $%02x/$%02x)", step.name, st, p.Module, p.SubModule)
 		}
 		pix := buf[FrameHeaderSize:]
 		diff := 0

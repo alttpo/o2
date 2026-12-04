@@ -24,9 +24,37 @@ import (
 
 const (
 	e2eHeadless = "../../../../bsnes-as/bsnes/out/bsnes-headless"
-	e2eROM      = "../../../../alttp-us.sfc"
-	e2eSRAM     = "../../../../alttp-us.srm"
 )
+
+// e2eROM and e2eSRAM are the ROM the game runs and the views draw from, and its save: the US ROM, or O2_E2E_ROM and
+// O2_E2E_SRAM (a JP or randomizer ROM; the tests that only hold for the US ROM skip with them, see e2eUSOnly).
+var (
+	e2eROM  = envOr("O2_E2E_ROM", "../../../../alttp-us.sfc")
+	e2eSRAM = envOr("O2_E2E_SRAM", "../../../../alttp-us.srm")
+)
+
+func envOr(k, v string) string {
+	if e := os.Getenv(k); e != "" {
+		return e
+	}
+	return v
+}
+
+// e2eROMData is the ROM the game runs, for the views.
+func e2eROMData(t testing.TB) []byte {
+	rom, err := os.ReadFile(e2eROM)
+	if err != nil {
+		t.Skip(err)
+	}
+	return rom
+}
+
+// e2eUSOnly skips a test whose cases hold for the US ROM only (its addresses, its save's progress) with another ROM.
+func e2eUSOnly(t testing.TB) {
+	if os.Getenv("O2_E2E_ROM") != "" {
+		t.Skip("US ROM only")
+	}
+}
 
 type headless struct {
 	*bsnesheadless.Emu
@@ -48,6 +76,29 @@ func startHeadless(t *testing.T) *headless {
 	return h
 }
 
+// e2eOtherROMs are JP 1.0 and a randomizer built on it (VT), with saves, for the tests that run on them too:
+var e2eOtherROMs = []struct{ name, rom, sram string }{
+	{"JP", "../../../../alttp-jp.sfc", "../../../../alttp-jp.srm"},
+	{"VT", "../alttpr - NoGlitches-standard-ganon_ry08z8Q5y5.sfc", "../alttpr - NoGlitches-standard-ganon_ry08z8Q5y5.o2.srm"},
+}
+
+// e2eEachROM runs body on e2eROM, then (unless O2_E2E_ROM chose one) on e2eOtherROMs that are there, as e2eROM.
+func e2eEachROM(t *testing.T, body func(t *testing.T)) {
+	t.Run("e2eROM", body)
+	if os.Getenv("O2_E2E_ROM") != "" {
+		return
+	}
+	for _, r := range e2eOtherROMs {
+		if _, err := os.Stat(r.rom); err != nil {
+			continue
+		}
+		rom, sram := e2eROM, e2eSRAM
+		e2eROM, e2eSRAM = r.rom, r.sram
+		t.Run(r.name, body)
+		e2eROM, e2eSRAM = rom, sram
+	}
+}
+
 func (h *headless) module() (uint8, uint8) {
 	b := h.Read(0x7E0010, 2)
 	return b[0], b[1]
@@ -59,8 +110,8 @@ func (h *headless) snapshot() *PlayerSnapshot {
 	m, sub := h.module()
 	p := &PlayerSnapshot{
 		Name: "p", InGame: true, Module: m, SubModule: sub, SubSubModule: h.Read(0x7E00B0, 1)[0],
-		DungeonEntrance: h.U16(0x7E010E),
-		X:               h.U16(0x7E0022), Y: h.U16(0x7E0020),
+		DungeonEntrance: h.U16(0x7E010E), Dungeon: h.U16(0x7E040C),
+		X: h.U16(0x7E0022), Y: h.U16(0x7E0020),
 		XOffs:   int16(h.U16(0x7E00E2) - h.U16(0x7E011A)),
 		YOffs:   int16(h.U16(0x7E00E8) - h.U16(0x7E011C)),
 		Updated: time.Now(),
@@ -348,9 +399,13 @@ func compareRendered(t *testing.T, rd *renderer, p *PlayerSnapshot, emu *image.N
 
 func TestEndToEnd(t *testing.T) {
 	h := startHeadless(t)
-	hub := NewHub(testROM(t), nil)
+	hub := NewHub(e2eROMData(t), nil)
 	dir := t.TempDir()
 	h.ALTTPPlaying()
+	// the save is one at the opening, in Link's bed:
+	if room := h.U16(0x7E00A0); h.Read(0x7E001B, 1)[0] == 0 || room != 0x0104 {
+		t.Skipf("the save doesn't start at the opening (room $%03x)", room)
+	}
 
 	// limit is the share of pixels that may differ (besides the palette, if paletteFiltered):
 	check := func(name string, paletteFiltered, noSub, sprites bool, limit float64) {
@@ -448,7 +503,7 @@ func (h *headless) warpArea(area uint8, x, y uint16, sram map[uint32]uint8) {
 // shows the area being entered beside the one left while the player still reports the one left.
 func TestEndToEndAreas(t *testing.T) {
 	h := startHeadless(t)
-	hub := NewHub(testROM(t), nil)
+	hub := NewHub(e2eROMData(t), nil)
 	dir := t.TempDir()
 	h.ALTTPPlaying()
 
@@ -473,7 +528,7 @@ func TestEndToEndAreas(t *testing.T) {
 
 	// the animated tiles VRAM has over a few frames are the scene's frames:
 	p = h.snapshot()
-	scene, err := underworldmap.NewLoader(testROM(t)).LoadArea(p.Area(), p.SRAM)
+	scene, err := underworldmap.NewLoader(e2eROMData(t)).LoadArea(p.Area(), p.SRAM)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -549,7 +604,7 @@ func TestEndToEndAreas(t *testing.T) {
 // Master Sword's grove and the place under the bridge, isn't the Lost Woods).
 func TestEndToEndSpecialAreas(t *testing.T) {
 	h := startHeadless(t)
-	hub := NewHub(testROM(t), nil)
+	hub := NewHub(e2eROMData(t), nil)
 	dir := t.TempDir()
 	h.ALTTPPlaying()
 	for _, c := range []struct {
@@ -616,9 +671,11 @@ func TestEndToEndSpecialAreas(t *testing.T) {
 // Dark rooms, with and without the lamp: the castle's secret passage ($055, through entrance $32), whose 2 torches the
 // room lights, and the cave $0F0 (entrance $06) without any, black but for the lamp's cone in front of Link, which the
 // player's BG1 offsets place.
-func TestEndToEndDarkRoom(t *testing.T) {
+func TestEndToEndDarkRoom(t *testing.T) { e2eEachROM(t, testEndToEndDarkRoom) }
+
+func testEndToEndDarkRoom(t *testing.T) {
 	h := startHeadless(t)
-	hub := NewHub(testROM(t), nil)
+	hub := NewHub(e2eROMData(t), nil)
 	dir := t.TempDir()
 	h.ALTTPPlaying()
 
@@ -682,7 +739,7 @@ func TestEndToEndDarkRoom(t *testing.T) {
 // was), compared with the emulator's frame with every sprite.
 func TestEndToEndFullOAM(t *testing.T) {
 	h := startHeadless(t)
-	hub := NewHub(testROM(t), nil)
+	hub := NewHub(e2eROMData(t), nil)
 	dir := t.TempDir()
 	h.ALTTPPlaying()
 
@@ -741,10 +798,12 @@ func TestEndToEndFullOAM(t *testing.T) {
 // The HUD (BG3) as the game draws it: the magic meter, the selected item, rupees, bombs, arrows, keys and hearts from
 // the player's save data and $0202, in an area and in a dungeon (where the keys show), with the HUD's chrs and
 // palette as the emulator has them.
-func TestEndToEndHUD(t *testing.T) {
+func TestEndToEndHUD(t *testing.T) { e2eEachROM(t, testEndToEndHUD) }
+
+func testEndToEndHUD(t *testing.T) {
 	h := startHeadless(t)
 	h.hud = true
-	hub := NewHub(testROM(t), nil)
+	hub := NewHub(e2eROMData(t), nil)
 	dir := t.TempDir()
 	h.ALTTPPlaying()
 	// BG3's scroll in play, which views take to be 0:

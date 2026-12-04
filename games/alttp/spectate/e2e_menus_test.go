@@ -3,6 +3,7 @@ package spectate
 import (
 	"encoding/binary"
 	"fmt"
+	"math"
 	"strconv"
 	"testing"
 	"time"
@@ -40,10 +41,12 @@ func (h *headless) menuSnapshot() *PlayerSnapshot {
 }
 
 // The item menu and a dialog drawn by a view are the emulator's pixel for pixel, the HUD and BG3 on, the sprites off.
-func TestEndToEndMenus(t *testing.T) {
+func TestEndToEndMenus(t *testing.T) { e2eEachROM(t, testEndToEndMenus) }
+
+func testEndToEndMenus(t *testing.T) {
 	h := startHeadless(t)
 	h.hud = true
-	hub := NewHub(testROM(t), nil)
+	hub := NewHub(e2eROMData(t), nil)
 	if hub.menus() == nil {
 		for deadline := time.Now().Add(20 * time.Second); hub.menus() == nil; time.Sleep(10 * time.Millisecond) {
 			if time.Now().After(deadline) {
@@ -71,12 +74,23 @@ func TestEndToEndMenus(t *testing.T) {
 	}
 	h.ALTTPWaitPlaying()
 
+	// one view throughout, which follows the player's text as views do (a choice of item, which the game only draws
+	// in the box once the player changed it, is drawn by the presses the view saw):
+	var rd *renderer
 	check := func(name string) {
 		t.Helper()
 		var p *PlayerSnapshot
 		anim := 0
 		emu := h.screenAfter(dir, false, false, func() { p, anim = h.menuSnapshot(), h.animFrame() })
-		share := compareFrame(t, hub, p, emu, name, false, true, &h.ignore, anim)
+		if rd == nil {
+			rd = benchRenderer(t, hub, &Roster{Players: []*PlayerSnapshot{p}, Sectors: []uint32{p.Sector()}, MultiSector: true}, p.Name)
+			rd.noHUD = hub.hud.Load() == nil
+			rd.noObjects = true
+			rd.ramp = &LinearRamp
+		}
+		// the text where the player's is, without the frames the view would draw on by itself since the last check:
+		rd.textFrame = math.MaxInt
+		share := compareRendered(t, rd, p, emu, name, &h.ignore, anim)
 		t.Logf("%s: %.2f%% of pixels differ", name, share*100)
 		if share > 0 {
 			t.Errorf("%s: %.2f%% of pixels differ from the emulator's", name, share*100)
