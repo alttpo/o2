@@ -13,11 +13,20 @@ import (
 // draws from the player's state as o2 reads it. Skipped unless the emulator, the US ROM and a save are next to the
 // repository.
 
-const (
-	menusHeadless = "../../../../bsnes-as/bsnes/out/bsnes-headless"
-	menusROM      = "../../../../alttp-us.sfc"
-	menusSRAM     = "../../../../alttp-us.srm"
+const menusHeadless = "../../../../bsnes-as/bsnes/out/bsnes-headless"
+
+// menusROM and menusSRAM are the US ROM and its save, or O2_E2E_ROM and O2_E2E_SRAM:
+var (
+	menusROM  = envOr("O2_E2E_ROM", "../../../../alttp-us.sfc")
+	menusSRAM = envOr("O2_E2E_SRAM", "../../../../alttp-us.srm")
 )
+
+func envOr(k, v string) string {
+	if e := os.Getenv(k); e != "" {
+		return e
+	}
+	return v
+}
 
 func startMenusHeadless(t *testing.T) (*bsnesheadless.Emu, *Menus) {
 	return startMenusHeadlessROM(t, menusROM, menusSRAM)
@@ -133,6 +142,7 @@ func readTextState(h *bsnesheadless.Emu) TextState {
 		ReadPos:         binary.LittleEndian.Uint16(b[0x09:]),
 		Scroll:          b[0x0F],
 		Choice:          b[0x18],
+		Wait2:           b[0x19],
 		Message:         binary.LittleEndian.Uint16(b[0x20:]),
 		Number:          binary.LittleEndian.Uint16(b[0x22:]),
 	}

@@ -310,6 +310,8 @@ type TextState struct {
 	Choice          uint8
 	TopLeft         uint16
 	Number          uint16
+	// Wait2 is $1CE9 (text_wait_countdown2), the frames before a key is taken at a choice, a pause or the end:
+	Wait2 uint8
 	// Parent is the message the player's choice was drawn over (0 if not known or none), which a session that
 	// starts at a choice draws first:
 	Parent uint16
@@ -432,6 +434,40 @@ func (s *TextSession) Step(st TextState, frames int) (*TextScreen, error) {
 		}
 		r2, p2, s2 := textProgress(w)
 		press = r2 == render && p2 == pos && s2 == scroll && render == 3 && pos < st.ReadPos
+	}
+	// the frames before a key is taken at a choice, a pause or the end (text_wait_countdown2, which only the commands
+	// waiting for a key count down: they go on only with a key), as far as the player's; once they're over, a frame
+	// more, in which a choice of item draws its item in the box (as it does every frame with no key):
+	counted := false
+	for i := 0; i < 64 && w[wramTextRender] == 3 && w[wramTextWait2] > st.Wait2; i++ {
+		w[wramJoyHeldL], w[wramJoyNewH], w[wramJoyNewL] = 0, 0, 0
+		if err := s.frame(); err != nil {
+			return nil, err
+		}
+		counted = true
+	}
+	if counted && w[wramTextRender] == 3 && w[wramTextWait2] == 0 {
+		w[wramJoyHeldL], w[wramJoyNewH], w[wramJoyNewL] = 0, 0, 0
+		if err := s.frame(); err != nil {
+			return nil, err
+		}
+	}
+	// a choice of item (the pond's "pick something to throw in": RenderText_Draw_ChooseItem), which keeps the
+	// message and draws the item chosen ($1CE8) into the box: down, as the player pressed, to their item. Only the
+	// choice of item changes $1CE8 with down and the message kept; anything else leaves it, which ends the presses:
+	for i := 0; i < 32 && w[wramTextRender] == 3 && w[wramTextChoice] != st.Choice; i++ {
+		if binary.LittleEndian.Uint16(w[wramTextMessage:]) != st.Message {
+			break
+		}
+		was := w[wramTextChoice]
+		w[wramTextWait2] = 0
+		w[wramJoyHeldL], w[wramJoyNewH], w[wramJoyNewL] = 0, 0x04, 0
+		if err := s.frame(); err != nil {
+			return nil, err
+		}
+		if w[wramTextChoice] == was {
+			break
+		}
 	}
 	// then on its own:
 	for i := 0; i < frames && i < maxTextSteps; i++ {

@@ -116,6 +116,7 @@ func textState(p *PlayerSnapshot) underworldmap.TextState {
 		ReadPos:         binary.LittleEndian.Uint16(b[0x09:]),
 		Scroll:          b[0x0F],
 		Choice:          b[0x18],
+		Wait2:           b[0x19],
 		Message:         binary.LittleEndian.Uint16(b[0x20:]),
 		Number:          binary.LittleEndian.Uint16(b[0x22:]),
 		Parent:          p.Menu.TextParent,

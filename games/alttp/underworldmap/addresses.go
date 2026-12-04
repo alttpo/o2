@@ -90,6 +90,9 @@ type romAddresses struct {
 	// the name entry's name (NameFile_DrawSelectedCharacter): the VRAM word of its first character's top half (the
 	// next at +2, the bottom half at +$20), the bits ORed into the save's characters, and the blank character:
 	nameVRAM, nameAttr, nameBlank uint16
+	// nameSplitLine is the line of the name entry's IRQ ($0128), from which BG3 is scrolled by $0630 (NMI's VTIMEL:
+	// $80 in US 1.0, $38 in JP 1.0, whose grid starts higher):
+	nameSplitLine int
 	// DecompressFontGFX (JSL; JP 1.0's): decompresses the font into $7E2000, where the intro leaves it for the
 	// file select (LoadFileSelectGraphics) to copy to VRAM; 0 where the font is in the ROM as it is (US 1.0):
 	decompressFont uint32
@@ -131,6 +134,7 @@ var (
 		createTextPointers:            0x02_8022,
 		saveMark:                      0x3E1,
 		nameVRAM:                      0x6075,
+		nameSplitLine:                 0x38,
 		nameAttr:                      0x1C00,
 		nameBlank:                     0x018C,
 		decompressFont:                0x0E_F572,
@@ -171,6 +175,7 @@ var (
 		fileSelectSteps:               1,
 		saveMark:                      0x3E5,
 		nameVRAM:                      0x6184,
+		nameSplitLine:                 0x80,
 		nameAttr:                      0x1800,
 		nameBlank:                     0x00A9,
 	}

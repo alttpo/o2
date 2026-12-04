@@ -25,6 +25,8 @@ type emu struct {
 	a *romAddresses
 	// layout is the ROM's overworld layout:
 	layout *AreaLayout
+	// z3Name is where z3randomizer's name entry puts the name's characters, if the ROM has it (see z3NamePositions):
+	z3Name *[z3NameLength]uint16
 	sys    *emulator.System
 	ppu    *emulator.PPU
 
@@ -98,6 +100,7 @@ func newEmuWith(rom []byte, a *romAddresses, spriteSheets bool) (e *emu, err err
 	e = &emu{
 		a:            a,
 		layout:       AreaLayoutFor(rom),
+		z3Name:       z3NamePositions(rom),
 		sys:          &emulator.System{},
 		ppu:          &emulator.PPU{},
 		spriteSheets: spriteSheets,

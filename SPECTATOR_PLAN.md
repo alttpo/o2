@@ -890,3 +890,20 @@ in parallel and a slow one never holds up the others.
   vanilla one. `TestAreaLayoutFor` (US, JP, VT, DR; a moved large area read; a broken one falls back). The ORAV ROMs
   checked have the vanilla table. Not changed: the world is still taken from $8A's bit $40. OR sets $7EF3CA itself
   ($27:98C0 toggles it, $2A:94EC sets it from a table by area), but the game loads and views draw the area by $8A.
+- [x] 30. The e2e tests on JP 1.0 and a randomizer (VT): the file select, menus, dark room and HUD tests also run on
+  the JP ROM and the VT ROM with their saves when they're next to the repository (`e2eEachROM`). Every e2e test runs
+  on another ROM with O2_E2E_ROM and O2_E2E_SRAM; `TestEndToEnd` skips a save that isn't at the opening. Running them
+  on JP and VT found these bugs, now fixed:
+  - The name entry's characters were scrolled from line 128, US 1.0's IRQ line. JP 1.0's IRQ is at line 56
+    (`romAddresses.nameSplitLine`), so views scrolled the grid's top rows wrong while the player scrolled it.
+  - z3randomizer's name entry takes 12 characters, placed by its `CharacterPositions` table (found from its `JSL
+    GetCharacterPosition` at $0C:DC90). The first 4 are kept in the vanilla name and the rest in
+    ExtendedFileNameSRAM. Views drew the vanilla JP name's 4 characters at the vanilla places.
+  - A choice of item in a text (the pond's "pick something to throw in", RenderText_Draw_ChooseItem) keeps the
+    message, so the text session never pressed toward the player's item and drew none. It now counts down
+    `text_wait_countdown2` ($1CE9, now in `TextState.Wait2`) as far as the player's, then presses down until $1CE8
+    is the player's choice. The game draws the item every frame once the countdown is over, and the session runs
+    that frame too.
+  The e2e harness itself had US assumptions: it waited for file select submodule $05 (JP's is $04), it sent views
+  fewer save file bytes than o2 does, the snapshot had no $040C, and some tests gave the hub the US ROM whatever
+  bsnes ran.

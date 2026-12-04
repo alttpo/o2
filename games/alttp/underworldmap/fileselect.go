@@ -290,18 +290,33 @@ func (fs *fileSelect) run(st *FileSelectState) (*PPUScreen, error) {
 			return nil, err
 		}
 		// the name entered so far, drawn as NameFile_DrawSelectedCharacter draws each character:
-		// (6 characters, 4 in the JP version, up to the slot's mark):
+		// (6 characters, 4 in the JP version, up to the slot's mark; 12 in z3randomizer's, see z3NamePositions):
 		a := e.a
-		name := slice(st.SaveFiles, o+0x3D9, a.saveMark-0x3D9)
-		for k := 0; k < len(name)/2; k++ {
-			chr := binary.LittleEndian.Uint16(name[k*2:])
+		n := (a.saveMark - 0x3D9) / 2
+		if e.z3Name != nil {
+			n = len(e.z3Name)
+		}
+		for k := 0; k < n; k++ {
+			// where the character is kept: the slot's name; in z3randomizer's, at X = the slot's offset + k*2, the
+			// vanilla name below 8 and ExtendedFileNameSRAM ($700500) from 8 (ReadCharacterFromPlayerName):
+			at := o + 0x3D9 + k*2
+			v := int(a.nameVRAM) + k*2
+			if e.z3Name != nil {
+				if x := o + k*2; x >= 8 {
+					at = z3ExtendedFileName + x
+				}
+				v = 0x6000 | int(e.z3Name[k])
+			}
+			if at+2 > len(st.SaveFiles) || at+2 > len(e.sys.SRAM) {
+				continue
+			}
+			chr := binary.LittleEndian.Uint16(st.SaveFiles[at:])
 			if chr == a.nameBlank || chr == 0 && a.nameBlank == 0x00A9 {
 				// a blank, which the screen leaves as it was drawn (0 too in the US version; in the JP version it's
 				// the first character):
 				continue
 			}
-			binary.LittleEndian.PutUint16(e.sys.SRAM[o+0x3D9+k*2:], chr)
-			v := int(a.nameVRAM) + k*2
+			binary.LittleEndian.PutUint16(e.sys.SRAM[at:], chr)
 			e.setVRAMWord(v, a.nameAttr|chr)
 			e.setVRAMWord(v+0x20, (a.nameAttr|chr)+0x10)
 		}
@@ -384,8 +399,44 @@ func (e *emu) screen() *PPUScreen {
 	u16 := func(o int) uint16 { return binary.LittleEndian.Uint16(w[o:]) }
 	s.Scroll = [3][2]uint16{{u16(0x120), u16(0x124)}, {u16(0x11E), u16(0x122)}, {u16(0xE4), u16(0xEA)}}
 	if w[0x128] != 0 {
-		// the name entry's IRQ at line 128: BG3 scrolled by $0630, from the top:
-		s.Split, s.SplitScroll = 128, [2]uint16{u16(0x0630), 0}
+		// the name entry's IRQ (at line 128 in US 1.0, 56 in JP 1.0): BG3 scrolled by $0630 from there, from the top:
+		s.Split, s.SplitScroll = e.a.nameSplitLine, [2]uint16{u16(0x0630), 0}
 	}
 	return s
+}
+
+// z3randomizer's name entry (playername.asm) takes 12 characters, laid out by its CharacterPositions table in place
+// of the game's (JP 1.0's .vram_position_low, $0C:DC82): its `JSL GetCharacterPosition` at $0C:DC90 replaces
+// `ORA.w .vram_position_low,Y`, and GetCharacterPosition is `PHB : PHK : PLB : ORA.w CharacterPositions,Y : XBA : PLB :
+// RTL`. The characters past the vanilla name's 4 are kept in ExtendedFileNameSRAM.
+const (
+	romZ3GetCharacterPositionSite = 0x0C_DC90
+	z3NameLength                  = 12
+	z3ExtendedFileName            = 0x500
+)
+
+// z3NamePositions returns the low bytes of the VRAM word addresses ($6000 | position) of z3randomizer's name
+// characters, if rom has its name entry.
+func z3NamePositions(rom []byte) *[z3NameLength]uint16 {
+	if len(rom) < 0x8000 || rom[headerDestination] != 0x00 || rom[headerVersion] != 0 {
+		return nil
+	}
+	o := romOffset(romZ3GetCharacterPositionSite)
+	if int(o)+4 > len(rom) || rom[o] != 0x22 {
+		return nil
+	}
+	fn := uint32(rom[o+1]) | uint32(rom[o+2])<<8 | uint32(rom[o+3])<<16
+	f := romOffset(fn)
+	if int(f)+6 > len(rom) || rom[f] != 0x8B || rom[f+1] != 0x4B || rom[f+2] != 0xAB || rom[f+3] != 0x19 {
+		return nil
+	}
+	t := romOffset(fn&0xFF0000 | uint32(rom[f+4]) | uint32(rom[f+5])<<8)
+	if int(t)+2*z3NameLength > len(rom) {
+		return nil
+	}
+	p := new([z3NameLength]uint16)
+	for k := range p {
+		p[k] = binary.LittleEndian.Uint16(rom[int(t)+2*k:])
+	}
+	return p
 }

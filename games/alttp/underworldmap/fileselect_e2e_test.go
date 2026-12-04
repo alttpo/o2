@@ -173,6 +173,10 @@ func TestFileSelectMatchesGame(t *testing.T) {
 	t.Run("JP", func(t *testing.T) {
 		testFileSelectMatchesGame(t, "../../../../alttp-jp.sfc", "../../../../alttp-jp.srm")
 	})
+	// another ROM and save (O2_E2E_ROM, O2_E2E_SRAM), a randomizer's:
+	if os.Getenv("O2_E2E_ROM") != "" {
+		t.Run("O2_E2E_ROM", func(t *testing.T) { testFileSelectMatchesGame(t, menusROM, menusSRAM) })
+	}
 }
 
 func testFileSelectMatchesGame(t *testing.T, romPath, sramPath string) {
