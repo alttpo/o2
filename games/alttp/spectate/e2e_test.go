@@ -761,6 +761,12 @@ func TestEndToEndHUD(t *testing.T) {
 		pal[i] = uint16(w)
 	}
 	hub.SetHUD(chr, pal)
+	// the HUD built by the ROM's RebuildHUD in the menus' emulator (see hudFromROM):
+	for deadline := time.Now().Add(20 * time.Second); hub.menus() == nil; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the menus' emulator wasn't made")
+		}
+	}
 
 	for _, c := range []struct {
 		name     string

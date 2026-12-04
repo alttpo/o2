@@ -323,6 +323,7 @@ func spectateSnapshot(s *spectate.PlayerSnapshot, i int, p *Player, link, follow
 		SubSubModule:    p.SubSubModule,
 		Location:        p.Location,
 		DungeonEntrance: p.DungeonEntrance,
+		Dungeon:         p.Dungeon,
 		X:               p.X,
 		Y:               p.Y,
 		XOffs:           p.XOffs,

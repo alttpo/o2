@@ -100,7 +100,8 @@ func newEmuWith(rom []byte, a *romAddresses, spriteSheets bool) (e *emu, err err
 		spriteSheets: spriteSheets,
 	}
 	s := e.sys
-	s.Devices = []emulator.Device{e.ppu}
+	// the multiplier and divider, which z3randomizer's HUD and texts use to show numbers in decimal (HexToDec):
+	s.Devices = []emulator.Device{e.ppu, &emulator.Math{}}
 	if err = s.CreateEmulator(); err != nil {
 		return nil, err
 	}

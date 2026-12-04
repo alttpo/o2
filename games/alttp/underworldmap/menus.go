@@ -40,6 +40,11 @@ type Menus struct {
 	// alt is where the randomizer's own text is, if the ROM has it (see FindAltText):
 	alt   AltText
 	altOK bool
+	// rebuildHUD is RebuildHUD's long entry, if found (see hud.go), and hudMemo the HUDs drawn by what they were
+	// drawn from:
+	rebuildHUD   uint32
+	rebuildHUDOK bool
+	hudMemo      map[hudKey]*[HUDWords]uint16
 }
 
 // AltText is where a randomizer's own text is: the z3randomizer base ROM (VT, door and overworld randomizers, SMZ3)
@@ -100,6 +105,8 @@ func NewMenus(rom []byte) (*Menus, error) {
 	e.snapWRAM, e.snapPPU = e.sys.WRAM, *e.ppu
 	m := &Menus{rom: rom, e: e, itemMenu: t[1], renderText: t[2], itemMemo: make(map[itemMenuKey]*[0x400]uint16)}
 	m.alt, m.altOK = FindAltText(rom)
+	m.rebuildHUD, m.rebuildHUDOK = findRebuildHUD(rom)
+	m.hudMemo = make(map[hudKey]*[HUDWords]uint16)
 	return m, nil
 }
 

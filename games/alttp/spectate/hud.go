@@ -5,10 +5,13 @@ import (
 	"time"
 )
 
-// The HUD: the vanilla game's top of the screen, which it draws on BG3 (Mode 1 with BG3's priority tiles in front of
+// The HUD: the game's top of the screen, which it draws on BG3 (Mode 1 with BG3's priority tiles in front of
 // everything) from a tilemap buffer at $7EC700 that NMI uploads to BG3's tilemap at word $6040, its third row. Views
-// build that buffer as the game's Hud_Rebuild does (zelda3's hud.c), from the player's save data and their selected
-// item ($0202), and draw it with the HUD's 2bpp chrs and palette from the ROM (Hub.SetHUD):
+// build that buffer with the ROM's own RebuildHUD in the menus' emulator (underworldmap.Menus.HUD), from the player's
+// save data, their selected item ($0202), their dungeon ($040C) and whether they're indoors, so that a randomizer's HUD
+// (z3randomizer's newhud.asm: rupees of 4 digits, the goal's and the dungeon's counters, its own icons) is drawn as it
+// is. Until that emulator is made, they build it as the vanilla game's Hud_Rebuild does (zelda3's hud.c, hudTilemap).
+// Either is drawn with the HUD's 2bpp chrs and palette from the ROM (Hub.SetHUD). The vanilla HUD shows:
 //
 //   - the magic meter, half or quarter magic ($7EF36E, $7EF37B);
 //   - the selected item's box (the item in $0202 and its level in $7EF340 on; bottles by $7EF34F and $7EF35C on);
@@ -16,8 +19,8 @@ import (
 //     keys ($7EF36F, none shown at $FF);
 //   - the hearts ($7EF36C and $7EF36D).
 //
-// Randomizers' own HUD parts (their counters and timers) aren't drawn, nor the floor shown on entering a dungeon,
-// the super bomb's countdown, the hearts' refill animation, the item menu or dialogs, all of which are BG3 too.
+// Not drawn: randomizers' timers, the floor shown on entering a dungeon, the super bomb's countdown and the hearts'
+// refill animation, which are BG3 too. The item menu and dialogs are drawn over it (menus.go).
 
 // HUD graphics: the 2bpp chrs of BG3 from word $7000 on (sheets $6A, $6B and $69, tiles $000-$17F), 16 bytes each,
 // and the HUD's 8 palettes of 4 colours (CGRAM $00-$1F).
@@ -339,6 +342,7 @@ func (p *hudPlane) drawBG3(t *[2 * underworldmap.BG3ScreenSize]uint16, chr []byt
 // bg3Key is what BG3 was last drawn from: the HUD, the item menu, the text box and the scroll.
 type bg3Key struct {
 	hud        hudKey
+	hudROM     *[underworldmap.HUDWords]uint16
 	noHUD      bool
 	menu       *[underworldmap.BG3ScreenSize]uint16
 	text       *underworldmap.TextScreen
@@ -355,7 +359,12 @@ func (r *renderer) hud(p *PlayerSnapshot, now time.Time, noHUD bool) (*hudPlane,
 	if g == nil || r.noHUD && !r.menusOnly {
 		return nil, nil
 	}
-	k := bg3Key{hud: hudKeyOf(p), noHUD: noHUD || r.noHUD, gfx: g}
+	k := bg3Key{noHUD: noHUD || r.noHUD, gfx: g}
+	if !k.noHUD {
+		if k.hudROM = r.hudFromROM(p); k.hudROM == nil {
+			k.hud = hudKeyOf(p)
+		}
+	}
 	k.menu, k.hofs, k.vofs = r.itemMenu(p, now)
 	k.text = r.textBox(p, now)
 	if r.hudPlane != nil && r.bg3Key == k {
@@ -369,8 +378,12 @@ func (r *renderer) hud(p *PlayerSnapshot, now time.Time, noHUD bool) (*hudPlane,
 		t[i] = hudEmpty
 	}
 	if !k.noHUD {
-		h := hudTilemap(&k.hud)
-		copy(t[hudTileRow*hudCols:], h[:])
+		if k.hudROM != nil {
+			copy(t[hudTileRow*hudCols:], k.hudROM[:])
+		} else {
+			h := hudTilemap(&k.hud)
+			copy(t[hudTileRow*hudCols:], h[:])
+		}
 	}
 	chr := g.chr
 	if k.menu != nil {
@@ -391,4 +404,22 @@ func (r *renderer) hud(p *PlayerSnapshot, now time.Time, noHUD bool) (*hudPlane,
 	r.hudPlane.drawBG3(t, chr, k.hofs, k.vofs)
 	r.bg3Key = k
 	return r.hudPlane, &g.pal
+}
+
+// hudFromROM returns p's HUD as the ROM's own routine builds it (underworldmap.Menus.HUD), or nil while the menus'
+// emulator is being made or if the ROM's routine isn't found, when hudTilemap's copy of the vanilla HUD is drawn.
+func (r *renderer) hudFromROM(p *PlayerSnapshot) *[underworldmap.HUDWords]uint16 {
+	menus := r.h.menus()
+	if menus == nil {
+		return nil
+	}
+	st := underworldmap.HUDState{SRAM: p.SRAM, Dungeon: p.Dungeon, Indoors: p.InUnderworld()}
+	if p.HUDItemValid {
+		st.Item = p.HUDItem
+	}
+	t, err := menus.HUD(st)
+	if err != nil {
+		return nil
+	}
+	return t
 }

@@ -864,3 +864,13 @@ in parallel and a slow one never holds up the others.
   and compares the VRAM with the chrs views draw; `TestDrawOAM_ShopGfx`, `TestShopUploads_OnlyInTheShop` (all
   ALTTP_RANDO_ROM; checked on VT, DR 1.5.6 and ORAVT ROMs). Not covered: something else queuing graphics in the
   shop's room before its items (a pot's item in DR) takes their entries; potions draw chr $1C0 from the room's sheets.
+- [x] 27. The randomizers' HUD: views built the HUD with a copy of the vanilla game's `Hud_Rebuild` (zelda3's hud.c), so
+  a player of a VT, door or overworld randomizer had the vanilla HUD drawn, not z3randomizer's (newhud.asm). That meant
+  3-digit rupees, and no goal counter or dungeon item counts. The bottle icons were also wrong: z3randomizer changes the
+  potions' and the good bee's bottom right tiles in `ItemIcons`. Views now run the ROM's own `RebuildHUD` (found by its
+  code, `findRebuildHUD`) in the menus' emulator (`underworldmap.Menus.HUD`) from the player's save data, item
+  selected, dungeon (`PlayerSnapshot.Dungeon`, $040C) and indoors flag, with z3randomizer's `UpdateHUDFlag` set, and
+  draw the $7EC700 buffer it builds. The emulator gets the multiplier and divider (`emulator.Math`), which
+  z3randomizer's `HexToDec` uses for numbers of 1000 and up. `hudTilemap` is drawn until the emulator is made.
+  `TestHUDFromROM_Vanilla` (US and JP: the ROM's HUD is `hudTilemap`'s word for word), `TestHUDFromROM_Randomizer`
+  (VT: 4 digits of rupees, the potion's tile), and `TestEndToEndHUD` now compares the ROM-built HUD with bsnes.

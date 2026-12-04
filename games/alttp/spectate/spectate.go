@@ -27,8 +27,10 @@ type PlayerSnapshot struct {
 	Module, SubModule, SubSubModule uint8
 	Location                        uint32
 	DungeonEntrance                 uint16
-	X, Y                            uint16
-	XOffs, YOffs                    int16
+	// Dungeon is the player's dungeon ($040C; $FF outside), which the HUD's dungeon counters show:
+	Dungeon      uint16
+	X, Y         uint16
+	XOffs, YOffs int16
 	// BG1's scroll offsets and BG3's, if the player sends them (BGOffsValid), in the same coordinates as XOffs and
 	// YOffs, BG2's:
 	BG1XOffs, BG1YOffs int16
