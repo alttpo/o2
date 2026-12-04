@@ -664,10 +664,14 @@ func (g *Game) initSync() {
 		{area: 0x18, fn: fnOverworldAlterWeathervane, notification: "weathervane destroyed"},
 		// the Thieves' Town entrance, opened by pulling the grate (sprite $14):
 		{area: 0x58, fn: fnOverworldOpenGargoylesDomain, sprite: 0x14, notification: "Thieves' Town opened"},
-		// the pyramid hole, opened by the bat crash:
-		{area: 0x5B, fn: fnOverworldCreatePyramidHole, notification: "pyramid hole opened"},
+		// the pyramid hole, opened by the bat crash; in z3randomizer's inverted mode its version of the routine opens the
+		// hole at Hyrule Castle (area $1B) instead, still setting $5B's flag, which the castle's overlay checks:
+		{area: 0x5B, drawArea: g.pyramidHoleArea(), fn: fnOverworldCreatePyramidHole, notification: "pyramid hole opened"},
 	} {
 		o := o
+		if o.drawArea == 0 {
+			o.drawArea = o.area
+		}
 		g.overworld[o.area].OnUpdated = func(s *syncableOverworld, a *asm.Emitter, initial, updated uint8) {
 			g.drawOpenedOverlay(o, a, initial, updated)
 			g.removeCollectedHeartSprites(s, a, initial, updated)
@@ -677,7 +681,9 @@ func (g *Game) initSync() {
 
 // overlayEvent is an overworld overlay drawn by a routine that sets bit $20 of the area's flags, without animation.
 type overlayEvent struct {
+	// area is the area whose flag the routine sets, drawArea the area it draws in:
 	area         uint16
+	drawArea     uint16
 	fn           romFunction
 	sprite       uint8 // sprite type to remove once opened, if not 0
 	notification string
@@ -690,7 +696,7 @@ func (g *Game) drawOpenedOverlay(o overlayEvent, a *asm.Emitter, initial, update
 	if initial&overlay != 0 || updated&overlay == 0 {
 		return
 	}
-	if g.local.OverworldArea != o.area || g.local.Location&0x010000 != 0 {
+	if g.local.OverworldArea != o.drawArea || g.local.Location&0x010000 != 0 {
 		return
 	}
 	fn, ok := g.romFunctions[o.fn]
@@ -708,7 +714,7 @@ func (g *Game) drawOpenedOverlay(o overlayEvent, a *asm.Emitter, initial, update
 	a.LDA_dp(0x1B)
 	a.BNE(lbl + "_done")
 	a.LDA_dp(0x8A)
-	a.CMP_imm8_b(uint8(o.area))
+	a.CMP_imm8_b(uint8(o.drawArea))
 	a.BNE(lbl + "_done")
 	a.JSL(fn)
 	if o.sprite != 0 {

@@ -672,7 +672,9 @@ left and came back.
   module `$09`, submodule 0, the overlay is drawn with the routine that draws it for the player who opened it:
   `Overworld_AlterWeathervane` (`$1BC21D`, Kakariko weathervane, area `$18`), `OpenGargoylesDomain` (`$1BC264`,
   Thieves' Town, area `$58`, also removing the grate sprite `$14`) and `CreatePyramidHole` (`$1BC2A7`, area `$5B`; o2
-  used to call it without checking the module). Otherwise the overlay shows the next time the area loads. The
+  used to call it without checking the module). In a z3randomizer inverted seed (`InvertedMode`, `$B0:804A` = 1),
+  `CreatePyramidHole` is z3randomizer's version, which opens the hole at Hyrule Castle (area `$1B`) and still sets
+  bit `$20` of area `$5B`, so o2 draws it when the local player is in `$1B` instead. Otherwise the overlay shows the next time the area loads. The
   weathervane explosion and the bird are not replayed (the bird activates the flute of whoever sees it).
 - **Agahnim's barrier** (sprite `$40`, area `$1B`) sets bit `$40` of the area's flags when destroyed, like heart pieces;
   receivers in the area set its `$0DC0` to 4, which draws it destroyed and makes it harmless, like

@@ -168,6 +168,24 @@ func describeROM(rom *snes.ROM) (description string, recognized bool) {
 	return "the vanilla game", false
 }
 
+// romInvertedMode is z3randomizer's InvertedMode ($B0:804A): 1 for an inverted seed, whose light and dark worlds are
+// swapped (inverted.asm, invertedmaps.asm):
+const romInvertedMode = 0x18004A
+
+// isInvertedROM reports whether a randomizer ROM is an inverted seed.
+func isInvertedROM(rom *snes.ROM) bool {
+	return isVTRandomizerROM(rom) && len(rom.Contents) > romInvertedMode && rom.Contents[romInvertedMode] == 0x01
+}
+
+// pyramidHoleArea is the area where Overworld_CreatePyramidHole opens the hole: the pyramid ($5B), or Hyrule Castle
+// ($1B) in an inverted seed.
+func (g *Game) pyramidHoleArea() uint16 {
+	if isInvertedROM(g.rom) {
+		return 0x1B
+	}
+	return 0x5B
+}
+
 // romVersionString returns the printable start of a version string from the ROM, e.g. "0.8.0.4-u":
 func romVersionString(v []byte) string {
 	n := 0

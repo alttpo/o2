@@ -21,7 +21,13 @@ const (
 // newOweScenario stubs the routines called by the overworld event sync to count their calls at oweStubCalled.
 func newOweScenario(t *testing.T, players int) *skScenario {
 	t.Helper()
-	h := newSKScenario(t, players)
+	return newOweScenarioROM(t, players, nil)
+}
+
+// newOweScenarioROM is newOweScenario with prep writing to the ROM image; see createTestEmulatorPrep.
+func newOweScenarioROM(t *testing.T, players int, prep func(rom []byte)) *skScenario {
+	t.Helper()
+	h := newSKScenarioROM(t, players, "VT test", prep)
 	for _, gs := range h.gs {
 		for _, fn := range []romFunction{fnSkullWoodsFire, fnOverworldOpenGargoylesDomain, fnOverworldAlterWeathervane, fnOverworldCreatePyramidHole} {
 			pak, _ := lorom.BusAddressToPak(gs.g.romFunctions[fn])
@@ -234,4 +240,44 @@ func TestOwEventsScenario_AgahnimsBarrier(t *testing.T) {
 	h.frames(oweSettleFrames)
 	h.expectWRAM("g1 destroyed the barrier", 1, 0x0DC0+oweSlot, 4)
 	h.expectWRAM("g1 destroyed the barrier", 1, 0x0DD0+oweSlot, 0x09)
+}
+
+// TestOwEventsScenario_PyramidHole: the pyramid hole another player opened is drawn in the pyramid's area ($5B), or in
+// an inverted seed at Hyrule Castle ($1B), where z3randomizer's Overworld_CreatePyramidHole draws it, setting $5B's flag
+// all the same.
+func TestOwEventsScenario_PyramidHole(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		inverted        bool
+		drawn, notDrawn uint16
+	}{
+		{"normal", false, 0x5B, 0x1B},
+		{"inverted", true, 0x1B, 0x5B},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newOweScenarioROM(t, 3, func(rom []byte) {
+				if tc.inverted {
+					rom[romInvertedMode] = 0x01
+				}
+			})
+			h.inOwArea(0, oweOtherArea)
+			h.inOwArea(1, tc.drawn)
+			h.inOwArea(2, tc.notDrawn)
+			h.frames(oweSettleFrames)
+
+			h.gs[0].e.WRAM[0xF280+0x5B] |= 0x20
+			h.frames(oweSettleFrames)
+			if n := h.stubCalls(1); n != 1 {
+				t.Errorf("g2 in $%02X: expected CreatePyramidHole called once; got %d", tc.drawn, n)
+			}
+			if n := h.stubCalls(2); n != 0 {
+				t.Errorf("g3 in $%02X: expected CreatePyramidHole not called; got %d", tc.notDrawn, n)
+			}
+			for i := 1; i < 3; i++ {
+				if h.gs[i].e.WRAM[0xF280+0x5B]&0x20 == 0 {
+					t.Errorf("g%d: expected the overlay flag of area $5B to be set", i+1)
+				}
+			}
+		})
+	}
 }
