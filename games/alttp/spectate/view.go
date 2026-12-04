@@ -333,8 +333,8 @@ func (r *renderer) draw(pix []byte, roster *Roster, name string, now time.Time, 
 		}
 	}
 	// the game's fades and blanks, during which the view keeps showing the player where they were:
-	p, fk, brightness := r.fade.update(p, now)
-	r.fading = fk == fadeOut || fk == fadeIn
+	p, fk, brightness, wash := r.fade.update(p, now)
+	r.fading = fk == fadeOut || fk == fadeIn || fk == fadeWarp
 	if fk == fadeBlack {
 		fillBlack(pix)
 		r.animated = false
@@ -395,6 +395,8 @@ func (r *renderer) draw(pix []byte, roster *Roster, name string, now time.Time, 
 		}
 		r.carry, r.carryName = r.cgram, name
 	}
+	// a warp to the other world washes the palette out to white and back:
+	wash.apply(&r.cgram)
 	// the room's objects behind the players, unless the player's whole OAM table has them as they are:
 	clear(r.sprites[:])
 	if !r.noObjects && !(p.InGame && p.OAMFresh(now)) {

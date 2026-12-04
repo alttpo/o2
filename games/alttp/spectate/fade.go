@@ -8,7 +8,9 @@ import "time"
 // others (the mosaic transition into and out of the Lost Woods, falling into a hole, a crystal's victory, the mirror
 // in a dungeon). Players don't send the brightness, the palette filter or the iris's window, so views go by the
 // module: they fade the screen out over about as long as the game takes, show black while it loads, and fade the
-// screen in again. The iris is drawn as a fade.
+// screen in again. The iris is drawn as a fade. A warp tile or the mirror on the overworld (module $09 submodule $23
+// or $2C) washes the palette out to white, loads the other world's area, and brings its colors back from white; views
+// wash the palette as the game's filter does, on the same frames (warpWash).
 //
 // While the screen fades out or is black, a player's location and camera can already be the next room's or area's
 // (the game moves Link there while the screen is blank), so views keep showing the player as they were when the fade
@@ -24,6 +26,9 @@ const (
 	fadeBlack
 	// fadeIn fades the screen in from black over the fade's frames:
 	fadeIn
+	// fadeWarp washes the screen out to white and back, as a warp tile or the mirror takes the player to the other
+	// world (see warpWash):
+	fadeWarp
 )
 
 type fade struct {
@@ -40,7 +45,56 @@ const (
 	filterFrames = 32
 	// brightnessFrames: the brightness (INIDISP) counted down or up by one a frame:
 	brightnessFrames = 15
+	// warpFrames: the warp's palette filter (PaletteFilter_BlindingWhite) runs 66 steps, one every 2 frames after
+	// the first 8 (PaletteFilter_InitializeWhiteFilter sets its counter to 8, then 2):
+	warpFrames = 8 + 2*66
+	// warpSteps is how many steps take the palette to white, then back from it (PaletteFilter_StartBlindingWhite
+	// turns it around at its 31st):
+	warpSteps = 31
 )
+
+// warpWash is how far the warp's palette filter has gone after elapsed frames. The first 31 steps each move every
+// color component one up toward white (PaletteFilter_RestoreAdditive), so after them the screen is white; the next
+// ones move each one down toward the new area's colors (PaletteFilter_RestoreSubtractive), which
+// MirrorWarp_LoadSpritesAndColors set to white. up is how many of the first steps have run, and down how many of the
+// others.
+func warpWash(elapsed float64) (up, down int) {
+	// (a little over, so that a step lands on its frame despite rounding)
+	elapsed += 1e-6
+	steps := 0
+	if elapsed >= 8 {
+		steps = int(elapsed-8)/2 + 1
+	}
+	return min(steps, warpSteps), min(max(steps-warpSteps, 0), warpSteps)
+}
+
+// wash is the warp's palette filter at a frame: up steps toward white, then down steps back from it.
+type wash struct{ up, down int }
+
+// apply washes cgram as the filter does: the BG and sprite palettes but not the HUD's (colors $00-$1F) or sprite
+// palette 5's second half ($D8-$DF), with the backdrop following color $20.
+func (w wash) apply(cgram *[0x100]uint16) {
+	if w == (wash{}) {
+		return
+	}
+	for i := 0x20; i < 0xF0; i++ {
+		if i >= 0xD8 && i < 0xE0 {
+			continue
+		}
+		c, out := cgram[i], uint16(0)
+		for sh := 0; sh < 15; sh += 5 {
+			v := int(c >> sh & 0x1F)
+			if w.down == 0 {
+				v = min(v+w.up, 0x1F)
+			} else {
+				v = max(v, 0x1F-w.down)
+			}
+			out |= uint16(v) << sh
+		}
+		cgram[i] = out
+	}
+	cgram[0] = cgram[0x20]
+}
 
 // screenFade returns the fade the game is in at module, submodule and subsubmodule.
 func screenFade(module, sub, subsub uint8) fade {
@@ -64,6 +118,10 @@ func screenFade(module, sub, subsub uint8) fade {
 			return fade{fadeOut, brightnessFrames}
 		}
 	case 0x09, 0x0B:
+		if sub == 0x23 || sub == 0x2C {
+			// a warp tile or the mirror (Module09_MirrorWarp; $2C bounces back off a tile the mirror can't land on):
+			return fade{fadeWarp, warpFrames}
+		}
 		// the mosaic transition, into or out of the Lost Woods and the like (Overworld_StartMosaicTransition): the
 		// palette fades out, the screen is blank while the next area loads and scrolls to it, and the next area's
 		// palette fades in:
@@ -109,16 +167,21 @@ type fadeState struct {
 	last, held *PlayerSnapshot
 }
 
-// update notes player p at now and returns the player to draw, the fade and the screen's brightness, 0 (black) to 1.
-// While the screen fades out or is blank the player drawn is the one held, unless p is still where they were.
-func (f *fadeState) update(p *PlayerSnapshot, now time.Time) (show *PlayerSnapshot, kind fadeKind, brightness float64) {
+// update notes player p at now and returns the player to draw, the fade, the screen's brightness, 0 (black) to 1,
+// and the warp's wash. While the screen fades out or is blank, and in a warp until the screen is white, the player
+// drawn is the one held, unless p is still where they were.
+func (f *fadeState) update(p *PlayerSnapshot, now time.Time) (show *PlayerSnapshot, kind fadeKind, brightness float64, w wash) {
 	fd := screenFade(p.Module, p.SubModule, p.SubSubModule)
 	if fd != f.cur {
 		f.cur, f.since = fd, now
 	}
+	elapsed := now.Sub(f.since).Seconds() * 60
+	if fd.kind == fadeWarp {
+		w.up, w.down = warpWash(elapsed)
+	}
 	show = p
-	switch fd.kind {
-	case fadeNone, fadeIn:
+	switch {
+	case fd.kind == fadeNone, fd.kind == fadeIn, fd.kind == fadeWarp && w.down > 0:
 		f.last, f.held = p, nil
 	default:
 		if f.held == nil {
@@ -131,7 +194,6 @@ func (f *fadeState) update(p *PlayerSnapshot, now time.Time) (show *PlayerSnapsh
 			show = f.held
 		}
 	}
-	elapsed := now.Sub(f.since).Seconds() * 60
 	switch fd.kind {
 	case fadeOut:
 		brightness = 1 - elapsed/float64(fd.frames)
@@ -142,7 +204,7 @@ func (f *fadeState) update(p *PlayerSnapshot, now time.Time) (show *PlayerSnapsh
 	default:
 		brightness = 1
 	}
-	return show, fd.kind, min(max(brightness, 0), 1)
+	return show, fd.kind, min(max(brightness, 0), 1), w
 }
 
 // dim returns ramp darkened to brightness b (0-1), as the PPU's brightness scales the 5-bit components.

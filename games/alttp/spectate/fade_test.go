@@ -18,7 +18,7 @@ func TestFadeState(t *testing.T) {
 	at := func(ms int) time.Time { return t0.Add(time.Duration(ms) * time.Millisecond) }
 	check := func(p *PlayerSnapshot, ms int, want *PlayerSnapshot, kind fadeKind, lo, hi float64) {
 		t.Helper()
-		show, k, b := f.update(p, at(ms))
+		show, k, b, _ := f.update(p, at(ms))
 		if show != want || k != kind || b < lo || b > hi {
 			t.Errorf("at %d ms, module $%02x $%02x: shows %+v, fade %d, brightness %.2f; want %+v, %d, %.2f-%.2f",
 				ms, p.Module, p.SubModule, show.Location, k, b, want.Location, kind, lo, hi)
@@ -165,5 +165,60 @@ func TestEndToEndDesertPalette(t *testing.T) {
 		if share > 8.0/underworldmap.ViewWidth {
 			t.Errorf("scrolling %d: %.2f%% of pixels differ from the emulator's", i, share*100)
 		}
+	}
+}
+
+// A player stepping on a warp tile in the light world (module $09 submodule $23) reports the dark world's area at
+// once. The view washes the light world's area out to white, then brings the dark world's in from white; the mirror
+// back is the same.
+func TestFadeState_Warp(t *testing.T) {
+	var f fadeState
+	t0 := time.Now()
+	at := func(frames float64) time.Time { return t0.Add(time.Duration(frames * float64(time.Second) / 60)) }
+	light := &PlayerSnapshot{Name: "p", Module: 0x09, Location: 0x1B}
+	warping := &PlayerSnapshot{Name: "p", Module: 0x09, SubModule: 0x23, Location: 0x5B}
+	f.update(light, at(-1))
+	for _, c := range []struct {
+		frames   float64
+		show     *PlayerSnapshot
+		up, down int
+	}{
+		{0, light, 0, 0},
+		{7, light, 0, 0},
+		{8, light, 1, 0},
+		{10, light, 2, 0},
+		{68, light, 31, 0},
+		{70, warping, 31, 1},
+		{130, warping, 31, 31},
+		{200, warping, 31, 31},
+	} {
+		show, k, b, w := f.update(warping, at(c.frames))
+		if show != c.show || k != fadeWarp || b != 1 || w != (wash{c.up, c.down}) {
+			t.Errorf("at frame %v: shows $%02x, fade %d, brightness %.2f, wash %+v; want $%02x, %d, 1, {%d %d}",
+				c.frames, show.Location, k, b, w, c.show.Location, fadeWarp, c.up, c.down)
+		}
+	}
+	if show, k, _, w := f.update(&PlayerSnapshot{Name: "p", Module: 0x09, Location: 0x5B}, at(210)); show.Location != 0x5B || k != fadeNone || w != (wash{}) {
+		t.Errorf("after the warp: shows $%02x, fade %d, wash %+v", show.Location, k, w)
+	}
+
+	// the wash: up toward white, then down from white to the new colors; the HUD's colors and sprite palette 5's
+	// second half are left alone, and the backdrop follows color $20:
+	var cg [0x100]uint16
+	cg[0x20], cg[0x21], cg[0x05], cg[0xD9] = 0x0421, 0x7C00, 0x1234, 0x0001
+	up := cg
+	wash{up: 4}.apply(&up)
+	if up[0x20] != 0x14A5 || up[0x21] != 0x7C84 || up[0x05] != 0x1234 || up[0xD9] != 0x0001 || up[0] != up[0x20] {
+		t.Errorf("up 4: $%04x $%04x $%04x $%04x $%04x", up[0x20], up[0x21], up[0x05], up[0xD9], up[0])
+	}
+	down := cg
+	wash{up: 31, down: 2}.apply(&down)
+	if down[0x20] != 0x77BD || down[0x21] != 0x7FBD {
+		t.Errorf("down 2: $%04x $%04x", down[0x20], down[0x21])
+	}
+	white := cg
+	wash{up: 31}.apply(&white)
+	if white[0x20] != 0x7FFF || white[0x80] != 0x7FFF {
+		t.Errorf("up 31: $%04x $%04x", white[0x20], white[0x80])
 	}
 }

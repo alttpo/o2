@@ -497,7 +497,8 @@ in parallel and a slow one never holds up the others.
   after the scroll starts, the first time).
 - BG1 scrolls with BG2 for players whose client doesn't send BG1's offsets (15), and a dark room's lamp cone faces
   down for them (18); no screen shake; no HDMA effects or mosaic. BG3 isn't drawn (its offsets are kept in the snapshots). Fades follow the module
-  (16), not the player's brightness or palette filter: the iris is drawn as a fade, and the dungeon's stairs, warp
+  (16), not the player's brightness or palette filter (the overworld's warp tiles and mirror wash to white and back
+  on the game's frames): the iris is drawn as a fade, and the dungeon's stairs, warp
   pads, falls between floors, game over, save and quit and the mirror warp from Agahnim aren't faded.
 - A view opened while its player is in an area that keeps part of the last area's palette (16) shows that part as
   the loader has it until the player enters an area that loads it.
@@ -924,3 +925,8 @@ in parallel and a slow one never holds up the others.
   - The map's size follows the page's width only, in whole multiples of its pixels where it fits (the overworld map
     image's 384, the area thumbnails' 1024, the room thumbnails' 2048), or at a scale picked (1x-8x, scrolling).
     Views have a scale too (1x-6x of 224 lines; views at a scale picked wrap).
+  - Warp tiles and the mirror on the overworld (module $09 submodule $23, $2C bouncing back) wash the screen out to
+    white and back as the game's palette filter does (`PaletteFilter_BlindingWhite`: every color component a step
+    toward white every 2 frames after the first 8, 31 steps, then back from white to the other world's colors), with
+    the HUD's colors and sprite palette 5's second half left alone. The view keeps the area left until the screen is
+    white (`warpWash`, `wash.apply`). No waving HDMA. `TestFadeState_Warp`.
