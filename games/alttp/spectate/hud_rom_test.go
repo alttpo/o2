@@ -2,6 +2,7 @@ package spectate
 
 import (
 	"os"
+	"strconv"
 	"testing"
 
 	"o2/games/alttp/underworldmap"
@@ -110,5 +111,59 @@ func TestHUDFromROM_Randomizer(t *testing.T) {
 	// the red potion's bottom right tile, which z3randomizer changes from $24E3 to $2413:
 	if w := got[hudXY(6, 2)]; w != 0x2413 {
 		t.Errorf("expected the red potion's tile $2413 at the item box's bottom right; got $%04X", w)
+	}
+}
+
+// TestHUDFromROM_ItemCounter: a z3randomizer ROM with the item counter on (ItemCounterHUD, PC $180039) draws the items
+// collected (TotalItemCounter, $7EF423), a slash and the seed's total (TotalItemCount, PC $180196, which its
+// Init_PostRAMClear keeps as tiles in WRAM) where the vanilla HUD has "-LIFE-", outdoors too: there the game leaves the
+// counter as it last drew it indoors. Skipped unless ALTTP_RANDO_ROM names a ROM with the counter on (the door
+// randomizers' alttpr_av_*.sfc have it).
+func TestHUDFromROM_ItemCounter(t *testing.T) {
+	path := os.Getenv("ALTTP_RANDO_ROM")
+	if path == "" {
+		t.Skip("ALTTP_RANDO_ROM not set")
+	}
+	rom, err := os.ReadFile(path)
+	if err != nil {
+		t.Skip(err)
+	}
+	if len(rom) < 0x180198 || rom[0x180039] == 0 {
+		t.Skip("the ROM's item counter is off")
+	}
+	total := int(rom[0x180196]) | int(rom[0x180197])<<8
+	m, err := underworldmap.NewMenus(rom)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := hudTestSave(10, 0)
+	s[0x423] = 57
+	// the digits of n, without leading zeros:
+	digits := func(n int) (w []uint16) {
+		for _, c := range []byte(strconv.Itoa(n)) {
+			w = append(w, 0x2490+uint16(c-'0'))
+		}
+		return
+	}
+	want := append(append(digits(57), 0x2830), digits(total)...)
+	for _, indoors := range []bool{true, false} {
+		got, err := m.HUD(underworldmap.HUDState{SRAM: s, Dungeon: 0xFF, Indoors: indoors})
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for i := 0; i+len(want) <= hudCols; i++ {
+			match := true
+			for k, w := range want {
+				if got[i+k] != w {
+					match = false
+					break
+				}
+			}
+			found = found || match
+		}
+		if !found {
+			t.Errorf("indoors %v: expected 57/%d (%04X) in the HUD's top row; got %04X", indoors, total, want, got[:hudCols])
+		}
 	}
 }

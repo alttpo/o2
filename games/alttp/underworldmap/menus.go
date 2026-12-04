@@ -44,6 +44,9 @@ type Menus struct {
 	// drawn from:
 	rebuildHUD   uint32
 	rebuildHUDOK bool
+	// rebuildHUDUpdate is RebuildHUD_update and rebuildHUDRTL the RTL it returns through, if found:
+	rebuildHUDUpdate, rebuildHUDRTL uint32
+	rebuildHUDUpdateOK              bool
 	hudMemo      map[hudKey]*[HUDWords]uint16
 	// setOverlayIfLamp is z3randomizer's SetOverlayIfLamp, if the ROM has it (see lamp.go), and lampMemo its results:
 	setOverlayIfLamp uint32
@@ -106,10 +109,19 @@ func NewMenus(rom []byte) (*Menus, error) {
 	if err = e.callLong(a.createTextPointers); err != nil {
 		return nil, fmt.Errorf("underworldmap: text pointers: %w", err)
 	}
+	// z3randomizer's item counter's total, which its HUD draws from WRAM:
+	if start, end, ok := findItemCountInit(rom); ok {
+		if err = e.runFrom(start, end); err != nil {
+			return nil, fmt.Errorf("underworldmap: item counter's total: %w", err)
+		}
+	}
 	e.snapWRAM, e.snapPPU = e.sys.WRAM, *e.ppu
 	m := &Menus{rom: rom, e: e, itemMenu: t[1], renderText: t[2], itemMemo: make(map[itemMenuKey]*[0x400]uint16)}
 	m.alt, m.altOK = FindAltText(rom)
 	m.rebuildHUD, m.rebuildHUDOK = findRebuildHUD(rom)
+	if m.rebuildHUDOK {
+		m.rebuildHUDUpdate, m.rebuildHUDRTL, m.rebuildHUDUpdateOK = findRebuildHUDUpdate(rom, m.rebuildHUD)
+	}
 	m.hudMemo = make(map[hudKey]*[HUDWords]uint16)
 	m.setOverlayIfLamp, m.lampOK = findSetOverlayIfLamp(rom)
 	m.lampMemo = make(map[lampKey]bool)
@@ -293,6 +305,53 @@ func (e *emu) emitCallLong(a *asm.Emitter) {
 	a.SEP(0x30)
 	a.JSR_abs(uint16(e.a.doNMIUpdates))
 	a.STP()
+}
+
+// callNear runs the near routine at pc (JSR, RTS) from another bank: it returns to rtl, an RTL in pc's bank, which
+// returns to the caller. No NMI updates follow.
+func (e *emu) callNear(pc, rtl uint32) error {
+	o := e.callNearOperand - scratchBase
+	e.scratch00[o], e.scratch00[o+1], e.scratch00[o+2] = byte(pc), byte(pc>>8), byte(pc>>16)
+	o = e.callNearRTL - scratchBase
+	r := uint16(rtl - 1)
+	e.scratch00[o], e.scratch00[o+1] = byte(r), byte(r>>8)
+	return e.call(e.pcCallNear)
+}
+
+// runFrom runs the ROM's code from pc, with 8-bit registers and the data bank $00, until it reaches until.
+func (e *emu) runFrom(pc, until uint32) error {
+	o := e.jumpLongOperand - scratchBase
+	e.scratch00[o], e.scratch00[o+1], e.scratch00[o+2] = byte(pc), byte(pc>>8), byte(pc>>16)
+	c := &e.sys.CPU
+	c.Stopped, c.Waiting = false, false
+	c.SP = 0x01FF
+	c.RD = 0
+	c.RDBR = 0
+	e.sys.SetPC(e.pcJumpLong)
+	return e.runUntil(until, maxCycles)
+}
+
+// emitCallNear emits the routines callNear and runFrom run. callNear's pushes the return address for the RTL (its
+// STP), then the one for the routine's RTS (the RTL in the routine's bank, set by callNear), and jumps to the routine.
+func (e *emu) emitCallNear(a *asm.Emitter) {
+	e.pcCallNear = a.Label("callNear")
+	a.SEP(0x30)
+	a.PHK()
+	ret := a.PC() + 3 + 3 + 4
+	a.PEA(uint16(ret - 1))
+	e.callNearRTL = a.Label("callNearRTL") + 1
+	a.PEA(0)
+	e.callNearOperand = a.Label("callNearJML") + 1
+	a.JML(0)
+	if a.PC() != ret {
+		panic("underworldmap: callNear's return address")
+	}
+	a.STP()
+
+	e.pcJumpLong = a.Label("jumpLong")
+	a.SEP(0x30)
+	e.jumpLongOperand = a.Label("jumpLongJML") + 1
+	a.JML(0)
 }
 
 // TextState is how far a player's message is drawn.

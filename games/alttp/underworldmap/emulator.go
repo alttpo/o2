@@ -52,6 +52,14 @@ type emu struct {
 	// pcCallLong calls the long routine in its operand at callLongOperand, then DoNMIUpdates (see callLong):
 	pcCallLong      uint32
 	callLongOperand uint32
+	// pcCallNear calls the near routine (JSR, RTS) in the long operand at callNearOperand through an RTL in its bank
+	// at callNearRTL's operand (see callNear); pcJumpLong jumps to the long operand at jumpLongOperand with 8-bit
+	// registers (see runFrom):
+	pcCallNear      uint32
+	callNearOperand uint32
+	callNearRTL     uint32
+	pcJumpLong      uint32
+	jumpLongOperand uint32
 	// pcModuleFrame runs a frame of the module in $10 with the NMI's updates:
 	pcModuleFrame uint32
 	// pcPeekEntrance runs only LoadUnderworldEntrance, to find the room an entrance starts in; 0 if the ROM doesn't
@@ -381,6 +389,7 @@ func (e *emu) emitRoutines() (err error) {
 	a.RTL()
 
 	e.emitCallLong(a)
+	e.emitCallNear(a)
 
 	// a frame of the module in $10: RunModule, then the NMI's updates:
 	e.pcModuleFrame = a.Label("moduleFrame")
