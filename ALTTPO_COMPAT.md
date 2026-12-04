@@ -179,8 +179,11 @@ more messages, which corrupted the rest of the packet.
   can't read WRAM at a chosen point in the frame, and reading the OAM buffer (`$0800`) directly races with the game's
   `ClearOAMBuffer` at the start of every frame, which sets every entry's Y to `$F0` and made o2's Link disappear for
   alttpo players. Instead, the patched ROM's frame trampoline copies `$0352`, Link's 12 OAM entries (`$0800`), their
-  extended attributes (`$0A20`) and the graphics DMA source addresses (`$0AC0..$0AD7`) to SRAM (`$706140`) right after
-  `Module_MainRouting` returns, and o2 reads that copy. A read can still overlap the copy being written, which at worst
+  extended attributes (`$0A20`) and Link's pose (`$0100..$0109`) to SRAM (`$706140`) right after
+  `Module_MainRouting` returns, and o2 reads that copy. The graphics DMA source addresses (`$0AC0..$0AD7`) aren't
+  copied: `PrepareOAMForTransfer` computes them from the pose only after the module returns, so at the copy they are
+  still the previous frame's (Link was drawn with the previous pose's sword and shield). o2 computes them from the
+  copied pose with the ROM's own tables, which it finds in `PrepareOAMForTransfer`'s code (`games/alttp/linkdma.go`). A read can still overlap the copy being written, which at worst
   mixes two consecutive frames' entries for one frame. The captured entries' length is stored once the scan is done:
   it used to be cleared first and counted up, so a read during the scan saw none of them, which made a carried bush
   flicker for alttpo players.

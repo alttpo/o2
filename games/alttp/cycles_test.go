@@ -2,7 +2,6 @@ package alttp
 
 import (
 	"bufio"
-	"encoding/binary"
 	"fmt"
 	"io"
 	"os"
@@ -379,9 +378,7 @@ func addRSPlayer(h *skScenario, name string, x, y uint16) {
 	copy(e.WRAM[0x0800+0x64*4:], []byte{0x30, 0x38, 0x00, 0x2E})
 	copy(e.WRAM[0x0800+0x65*4:], []byte{0x30, 0x40, 0x02, 0x6E})
 	e.WRAM[0x0A20+0x64], e.WRAM[0x0A20+0x65] = 0x02, 0x02
-	for k, v := range []uint16{0x8400, 0x8600, 0x9000, 0x9200, 0x9400, 0x9420} {
-		binary.LittleEndian.PutUint16(e.WRAM[0x0ACC+k*2:], v)
-	}
+	setTestLinkDMA(t, gs.g, 0x0ACC, 0x8400, 0x8600, 0x9000, 0x9200, 0x9400, 0x9420)
 }
 
 // profileFrame runs a frame of every player in the scenario like skScenario.frame, profiling only player i's, and its

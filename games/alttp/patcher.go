@@ -102,11 +102,13 @@ const (
 	linkOAMCopyEntries = linkOAMCopyStart + 2
 	// linkOAMCount extended attributes copied from $0A20+[$0352]/4: size, x bit 8:
 	linkOAMCopyExt = linkOAMCopyEntries + linkOAMCount*4
-	// $0AC0..$0AD7: sword, shield and Link's graphics DMA source addresses for the copied entries' tiles:
-	linkOAMCopyDMA     = linkOAMCopyExt + linkOAMCount
-	linkOAMCopyDMAWRAM = 0x0AC0
-	linkOAMCopyDMASize = 0x0AD8 - linkOAMCopyDMAWRAM
-	linkOAMCopySize    = linkOAMCopyDMA + linkOAMCopyDMASize
+	// $0100..$0109: Link's pose as the module left it (link_dma_graphics_index, link_dma_var1..5), which o2 computes the
+	// DMA source addresses of the copied entries' tiles from (see linkdma.go); those in WRAM ($0AC0..$0AD7) are still
+	// the previous frame's here:
+	linkOAMCopyPose     = linkOAMCopyExt + linkOAMCount
+	linkOAMCopyPoseWRAM = 0x0100
+	linkOAMCopyPoseSize = 0x010A - linkOAMCopyPoseWRAM
+	linkOAMCopySize     = linkOAMCopyPose + linkOAMCopyPoseSize
 	// captured OAM entries (see emitCaptureExtras): byte length (u16), then up to linkOAMExtrasMax entries of x, y,
 	// chr, attributes, extended attributes (size << 1 | x bit 8), OAM index, and a spare byte:
 	linkOAMCopyExtras    = linkOAMCopySize
@@ -906,10 +908,10 @@ func emitLinkOAMCopy(a *asm.Emitter) {
 	a.LDA_imm16_w(linkOAMCount)
 	a.STA_abs(0x4355)
 	a.STX_abs(0x420B)
-	a.Comment("graphics DMA source addresses:")
-	a.LDA_imm16_w(linkOAMCopyDMAWRAM)
+	a.Comment("Link's pose, which PrepareOAMForTransfer computes this frame's graphics DMA source addresses from:")
+	a.LDA_imm16_w(linkOAMCopyPoseWRAM)
 	a.STA_abs(0x2181)
-	a.LDA_imm16_w(linkOAMCopyDMASize)
+	a.LDA_imm16_w(linkOAMCopyPoseSize)
 	a.STA_abs(0x4355)
 	a.STX_abs(0x420B)
 	emitFollowerCopy(a)

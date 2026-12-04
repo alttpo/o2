@@ -146,6 +146,9 @@ func MakeTestROM(title string, b []byte) (rom *snes.ROM, err error) {
 	// DeleteRupeeTile, which the patch hooks:
 	writeTestDeleteRupeeTile(rom)
 
+	// PrepareOAMForTransfer's lookups of Link's graphics DMA sources, which o2 reads the tables of:
+	writeTestLinkDMA(rom)
+
 	// module routing:
 	pakAddr, err = lorom.BusAddressToPak(testROMModuleRouting)
 	a = asm.NewEmitter(rom.Slice(pakAddr, 1), true)

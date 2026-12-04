@@ -112,6 +112,9 @@ type linkSpriteSync struct {
 	// bank of LinkGraphics in ROM:
 	tileBank   uint8
 	tileBankOK bool
+	// PrepareOAMForTransfer's tables of Link's graphics DMA source addresses (see linkdma.go):
+	dmaTables   linkDMATables
+	dmaTablesOK bool
 
 	// sprites sampled this frame and not yet sent:
 	sprites []linkSprite
@@ -148,6 +151,9 @@ func (g *Game) initSpriteSync() {
 	if _, ok := g.linkTile(0); !ok {
 		g.log.Printf("alttp: sprites: LinkGraphics bank $%02x not in ROM; disabling sprite sync\n", s.tileBank)
 		s.tileBankOK = false
+	}
+	if s.dmaTables, s.dmaTablesOK = g.findLinkDMATables(); !s.dmaTablesOK {
+		g.log.Printf("alttp: sprites: PrepareOAMForTransfer not found at $%06x; not sending Link's sprites\n", linkDMACodeAddr)
 	}
 }
 
@@ -194,23 +200,30 @@ func (g *Game) readSpriteResponse(rsp snes.Response) {
 	s.oamCopyFresh = true
 }
 
-// oamCopyDMAU16 reads a word of $0AC0..$0AD7 (sword, shield and Link's graphics DMA source addresses) from the copy
-// of Link's OAM entries, which matches the copied entries' tiles.
-func (s *linkSpriteSync) oamCopyDMAU16(addr uint32) uint16 {
-	o := linkOAMCopyDMA + addr - linkOAMCopyDMAWRAM
-	return uint16(s.oamCopy[o]) | uint16(s.oamCopy[o+1])<<8
+// oamCopyDMASources returns the DMA source addresses $0AC0..$0AD7 (sword, shield and Link's graphics; by (address -
+// $0AC0) / 2) of the copied entries' tiles, computed from the copied pose (see linkdma.go); ok is false if
+// PrepareOAMForTransfer wasn't found in the ROM or the pose's table entries aren't in it.
+func (g *Game) oamCopyDMASources() (src [linkDMASourceCount]uint16, ok bool) {
+	s := &g.linkSprites
+	if !s.dmaTablesOK {
+		return src, false
+	}
+	return g.linkDMASources(&s.dmaTables, s.oamCopy[linkOAMCopyPose:linkOAMCopyPose+linkOAMCopyPoseSize])
 }
 
-// linkChrTiles returns the tiles of fact 0x00 that Link's chrs show, from the DMA source addresses in the copy of
+// linkChrTiles returns the tiles of fact 0x00 that Link's chrs show, from the DMA source addresses of the copy of
 // Link's OAM entries and the sword and shield levels.
 func (g *Game) linkChrTiles() (tiles [0x40]uint16) {
-	s := &g.linkSprites
 	for i := range tiles {
 		tiles[i] = noFactTile
 	}
+	src, ok := g.oamCopyDMASources()
+	if !ok {
+		return
+	}
 	sword, shield := g.wram[0xF359], g.wram[0xF35A]
 	for _, r := range linkChrRows {
-		t := linkFactTile(s.oamCopyDMAU16(r.ptr), r.wram, sword, shield)
+		t := linkFactTile(src[(r.ptr-linkDMASourceWRAM)/2], r.wram, sword, shield)
 		if t == noFactTile {
 			continue
 		}

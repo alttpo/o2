@@ -67,10 +67,7 @@ func newSpriteTestRig(t *testing.T) *spriteTestRig {
 	setOAM(0x68, 0xF8, 0x60, 0x04, 0x0E, 0x01)
 
 	// graphics DMA sources: head $8400/$8600, body $9000/$9200, aux $9400/$9420
-	for k, v := range []uint16{0x8400, 0x8600, 0x9000, 0x9200, 0x9400, 0x9420} {
-		e.WRAM[0x0ACC+k*2] = uint8(v)
-		e.WRAM[0x0ACC+k*2+1] = uint8(v >> 8)
-	}
+	setTestLinkDMA(t, g, 0x0ACC, 0x8400, 0x8600, 0x9000, 0x9200, 0x9400, 0x9420)
 
 	// Link's palette:
 	for j := 0; j < 32; j++ {
@@ -156,8 +153,7 @@ func TestLinkSprites_SentToAlttpo(t *testing.T) {
 	}
 
 	// a new pose binds the new tiles:
-	e := h.gs.e
-	e.WRAM[0x0AD0], e.WRAM[0x0AD1] = 0x00, 0xA0 // body top row now $A000
+	setTestLinkDMA(t, h.gs.g, 0x0AD0, 0xA000) // body top row now $A000
 	parsed = h.frames(2)
 	if parsed.chrs[0x02] != 0x100 || parsed.chrs[0x03] != 0x101 {
 		t.Errorf("expected the body's top row bound to tiles $100,$101; got %#x,%#x", parsed.chrs[0x02], parsed.chrs[0x03])
@@ -303,12 +299,12 @@ func TestLinkSprites_SwordAndShield(t *testing.T) {
 		ss.tiles[i] = uint8(0x55 ^ i)
 	}
 
-	// sword (8x8, palette 5) from $9020 and shield (16x16, palette 5) from $9340/$9380:
+	// sword (8x8, palette 5) from $9020 and shield (16x16, palette 5) from $9340/$9400 (the game's bottom row is $C0
+	// bytes after the top row):
 	// fighter's sword and shield:
 	e.WRAM[0xF359], e.WRAM[0xF35A] = 1, 1
-	e.WRAM[0x0AC0], e.WRAM[0x0AC1] = 0x20, 0x90
-	e.WRAM[0x0AC4], e.WRAM[0x0AC5] = 0x40, 0x93
-	e.WRAM[0x0AC6], e.WRAM[0x0AC7] = 0x80, 0x93
+	setTestLinkDMA(t, g, 0x0AC0, 0x9020)
+	setTestLinkDMA(t, g, 0x0AC4, 0x9340, 0x9400)
 	copy(e.WRAM[0x0800+0x69*4:], []byte{0x68, 0x64, 0x07, 0x0A})
 	e.WRAM[0x0A20+0x69] = 0x02
 	for j := 0; j < 32; j++ {
@@ -328,11 +324,11 @@ func TestLinkSprites_SwordAndShield(t *testing.T) {
 	if sword == nil || shield == nil {
 		t.Fatalf("expected sword and shield sprites; got %+v", parsed.sprites)
 	}
-	// the sword level 1's tile at $9020 and the shield level 1's at $9340 and $9380 in the Link graphics fact:
+	// the sword level 1's tile at $9020 and the shield level 1's at $9340 and $9400 in the Link graphics fact:
 	for chr, tile := range map[uint8]uint32{
 		0x05: (lfSwords + 0x20) >> 5,
 		0x07: (lfShields + 0x40) >> 5, 0x08: (lfShields+0x40)>>5 + 1,
-		0x17: (lfShields + 0x80) >> 5, 0x18: (lfShields+0x80)>>5 + 1,
+		0x17: (lfShields + 0x100) >> 5, 0x18: (lfShields+0x100)>>5 + 1,
 	} {
 		if got := parsed.chrs[chr]; got != tile {
 			t.Errorf("chr $%02x: expected tile %#x; got %#x", chr, tile, got)

@@ -58,9 +58,7 @@ func newRSScenarioN(t *testing.T, n int) *skScenario {
 	setOAM(0x65, 0x50, 0x60, 0x02, 0x6E, 0x02)
 	setOAM(0x66, 0x50, 0x68, 0x6C, 0x28, 0x00)
 	setOAM(0x67, 0x58, 0x68, 0x6C, 0x68, 0x00)
-	for k, v := range []uint16{0x8400, 0x8600, 0x9000, 0x9200, 0x9400, 0x9420} {
-		binary.LittleEndian.PutUint16(e.WRAM[0x0ACC+k*2:], v)
-	}
+	setTestLinkDMA(t, h.gs[1].g, 0x0ACC, 0x8400, 0x8600, 0x9000, 0x9200, 0x9400, 0x9420)
 
 	// the viewers' games clear the OAM buffer every frame (ClearOAMBuffer); the test module draws nothing:
 	for i, v := range h.gs {
@@ -596,9 +594,7 @@ func TestRemoteSpritesScenario_ThirdPlayerIsBlob(t *testing.T) {
 	copy(e3.WRAM[0x0800+0x64*4:], []byte{0x30, 0x38, 0x00, 0x2E})
 	copy(e3.WRAM[0x0800+0x65*4:], []byte{0x30, 0x40, 0x02, 0x6E})
 	e3.WRAM[0x0A20+0x64], e3.WRAM[0x0A20+0x65] = 0x02, 0x02
-	for k, v := range []uint16{0x8400, 0x8600, 0x9000, 0x9200, 0x9400, 0x9420} {
-		binary.LittleEndian.PutUint16(e3.WRAM[0x0ACC+k*2:], v)
-	}
+	setTestLinkDMA(t, g3.g, 0x0ACC, 0x8400, 0x8600, 0x9000, 0x9200, 0x9400, 0x9420)
 	h.frames(8)
 
 	h.expectShadow("3 players", 0x40, 0x60)
@@ -1034,8 +1030,8 @@ func TestRemoteSpritesScenario_BodyDuringLocalDialog(t *testing.T) {
 		t.Errorf("early hook uploaded %d words already in VRAM", len(vram.writes))
 	}
 	// the remote player's body changes pose; only its rows are uploaded:
-	binary.LittleEndian.PutUint16(h.gs[1].e.WRAM[0x0AD0:], 0x9800)
-	binary.LittleEndian.PutUint16(h.gs[1].e.WRAM[0x0AD2:], 0x9A00)
+	setTestLinkDMA(t, h.gs[1].g, 0x0AD0, 0x9800)
+	setTestLinkDMA(t, h.gs[1].g, 0x0AD2, 0x9A00)
 	h.frames(4)
 	vram = runNMIHookAt(t, e, g1.g, nmiEarlyPatchAddr)
 	if len(vram.writes) != 0x40 {
@@ -1411,9 +1407,7 @@ func TestRemoteSpritesScenario_SwordAndShield(t *testing.T) {
 	setOAM(0x69, 0x48, 0x58, 0x15, 0x26, 0x00)
 	setOAM(0x6A, 0x58, 0x58, 0x07, 0x26, 0x02)
 	// the poses: sword tiles 3 and 15, shield tiles $1A and $20 (the bottom row is $C0 bytes after the top row):
-	for k, v := range []uint16{0x9060, 0x91E0, 0x9340, 0x9400} {
-		binary.LittleEndian.PutUint16(e.WRAM[0x0AC0+k*2:], v)
-	}
+	setTestLinkDMA(t, h.gs[1].g, 0x0AC0, 0x9060, 0x91E0, 0x9340, 0x9400)
 	h.frames(8)
 
 	// back to front: the shadow, the shield, the sword, the body and the head:
@@ -1700,9 +1694,7 @@ func TestRemoteSpritesScenario_OwnGraphics(t *testing.T) {
 	setOAM(0x68, 0x48, 0x50, 0x05, 0x26, 0x00)
 	setOAM(0x69, 0x48, 0x58, 0x15, 0x26, 0x00)
 	setOAM(0x6A, 0x58, 0x58, 0x07, 0x26, 0x02)
-	for k, v := range []uint16{0x9060, 0x91E0, 0x9340, 0x9400} {
-		binary.LittleEndian.PutUint16(e.WRAM[0x0AC0+k*2:], v)
-	}
+	setTestLinkDMA(t, h.gs[1].g, 0x0AC0, 0x9060, 0x91E0, 0x9340, 0x9400)
 
 	// before the fact is here, with the local graphics:
 	h.frames(8)
@@ -1726,8 +1718,8 @@ func TestRemoteSpritesScenario_OwnGraphics(t *testing.T) {
 
 	// a new pose for the head: only its rows change; the others stay where they are in the buffer:
 	before := h.nmiRows(0)
-	binary.LittleEndian.PutUint16(e.WRAM[0x0ACC:], 0x8800)
-	binary.LittleEndian.PutUint16(e.WRAM[0x0ACE:], 0x8A00)
+	setTestLinkDMA(t, h.gs[1].g, 0x0ACC, 0x8800)
+	setTestLinkDMA(t, h.gs[1].g, 0x0ACE, 0x8A00)
 	h.frames(4)
 	h.expectSRAMRows("new head pose", custom, []uint16{0x080, 0x090, 0x040, 0x050, sw + 0x03, sw + 0x0F, sh + 0x02, sh + 0x08})
 	after := h.nmiRows(0)
@@ -1754,9 +1746,7 @@ func TestRemoteSpritesScenario_SameGraphicsOtherSword(t *testing.T) {
 	h.gs[1].g.swordShield.swordLevel = 2
 	copy(e.WRAM[0x0800+0x68*4:], []byte{0x48, 0x50, 0x05, 0x26})
 	copy(e.WRAM[0x0800+0x69*4:], []byte{0x48, 0x58, 0x15, 0x26})
-	for k, v := range []uint16{0x9060, 0x91E0} {
-		binary.LittleEndian.PutUint16(e.WRAM[0x0AC0+k*2:], v)
-	}
+	setTestLinkDMA(t, h.gs[1].g, 0x0AC0, 0x9060, 0x91E0)
 	h.frames(40)
 
 	rows := h.nmiRows(0)
@@ -1791,9 +1781,7 @@ func TestRemoteSpritesScenario_ItemInUse(t *testing.T) {
 	setOAM(0x68, 0x58, 0x50, 0x09, 0x26, 0x02)
 	setOAM(0x69, 0x48, 0x58, 0x07, 0x26, 0x02)
 	// the poses: shield tiles $1A and $20, item tiles 8 and $18 of the item buffer:
-	for k, v := range []uint16{0x9340, 0x9400, 0x9580, 0x9780} {
-		binary.LittleEndian.PutUint16(e.WRAM[0x0AC4+k*2:], v)
-	}
+	setTestLinkDMA(t, h.gs[1].g, 0x0AC4, 0x9340, 0x9400, 0x9580, 0x9780)
 
 	// before the fact is here, with the local graphics:
 	h.frames(8)
@@ -1829,7 +1817,7 @@ func TestRemoteSpritesScenario_ItemInUse(t *testing.T) {
 	h.expectOAM("item", 0, 0x7C, [4]byte{0x48, 0x48, 0x0C, 0x26}, 0x02)
 
 	// the item's bottom row out of the item buffer: the item isn't drawn:
-	binary.LittleEndian.PutUint16(e.WRAM[0x0ACA:], 0xA200)
+	setTestLinkDMA(t, h.gs[1].g, 0x0ACA, 0xA200)
 	h.frames(8)
 	h.expectOAM("shield", 0, 0x7D, [4]byte{0x38, 0x50, 0x24, 0x26}, 0x02)
 	h.expectOAM("body", 0, 0x7C, [4]byte{0x40, 0x58, 0x20, 0x6E}, 0x02)
@@ -1850,9 +1838,7 @@ func TestRemoteSpritesScenario_ItemPastPartMax(t *testing.T) {
 	setOAM(0x68, 0x48, 0x50, 0x05, 0x26, 0x02)
 	setOAM(0x69, 0x58, 0x58, 0x07, 0x26, 0x02)
 	setOAM(0x6A, 0x58, 0x48, 0x09, 0x26, 0x02)
-	for k, v := range []uint16{0x9060, 0x91E0, 0x9340, 0x9400, 0x9580, 0x9780} {
-		binary.LittleEndian.PutUint16(e.WRAM[0x0AC0+k*2:], v)
-	}
+	setTestLinkDMA(t, h.gs[1].g, 0x0AC0, 0x9060, 0x91E0, 0x9340, 0x9400, 0x9580, 0x9780)
 	h.frames(8)
 	rows := h.nmiRows(0)
 	if len(rows) != 2*remotePartMax {
