@@ -7,6 +7,7 @@ import (
 	"log"
 
 	"github.com/alttpo/snes/asm"
+	"github.com/alttpo/snes/mapping/lorom"
 	"o2/snes"
 )
 
@@ -612,8 +613,9 @@ const (
 // where they were are moved like PushBlock_CheckForPit does. It returns A = the number of entries handled (it stops
 // early when the VRAM stripe buffer is getting full), or manipAsmSkipped if the player is no longer in the room in
 // the dungeon module. fnDraw is RoomDraw_16x16Single and fnRTL an RTL in its bank; fnRevealPot is RevealPotItem and
-// fnSpawn Sprite_SpawnThrowableTerrain_silently, without which items are not revealed.
-func emitManipUpdate(a *asm.Emitter, fnDraw, fnRTL, fnRevealPot, fnSpawn uint32) {
+// fnSpawn Sprite_SpawnThrowableTerrain_silently, without which items are not revealed. potHooked is whether the ROM's
+// RevealPotItem is the pot shuffle's (see revealPotHooked), whose side effects the routine undoes.
+func emitManipUpdate(a *asm.Emitter, fnDraw, fnRTL, fnRevealPot, fnSpawn uint32, potHooked bool) {
 	bank := uint32(updateDataBank)
 	ptr, count, tmp := updScratchPtr, updScratchCount, updScratchTmp
 	canReveal := fnRevealPot != 0 && fnSpawn != 0 && fnRTL != 0
@@ -705,9 +707,16 @@ func emitManipUpdate(a *asm.Emitter, fnDraw, fnRTL, fnRevealPot, fnSpawn uint32)
 		a.AND_imm16_w(0x3FFF)
 		a.LSR()
 		a.STA_dp(0x06)
+		if potHooked {
+			emitSavePotCounters(a)
+			loadPtr()
+		}
 		a.LDA_long_x(bank + 4)
 		a.JSRBanked(fnRevealPot, fnRTL)
 		a.REP(0x30)
+		if potHooked {
+			emitRestorePotCounters(a)
+		}
 		loadPtr()
 		a.LDA_long_x(bank + 6)
 		a.STA_dp(0x00)
@@ -871,4 +880,77 @@ func emitOperateBlockDoor(a *asm.Emitter, label string) {
 	a.SEP(0x20)
 	a.Label(label)
 	a.REP(0x20)
+}
+
+// The pot shuffle of the Door Randomizer (and the Overworld Randomizer built on it), and of z3randomizer builds that
+// include keydrop/standing_items.asm, replaces the start of RevealPotItem with `JSL RevealPotItem : RTS`. Its version
+// looks the pot up in the seed's own pot table (UWPotsPointers) and, for a pot whose item it hasn't counted yet (by
+// RoomPotData), adds one to TotalItemCounter ($7EF423) and to the dungeon's DungeonLocationsChecked (words at $7EF4B0 in
+// the Door Randomizer, bytes at $7EF4C0 in z3randomizer). For a pot holding a shuffled major item it sets
+// SpawnedItemFlag ($0726) and the item's ID and index, and $0B9C to the key secret, so that the spawn creates that item.
+//
+// When o2 reveals a pot another player lifted, neither is right: the lifter counted the pot, and the location counters
+// sync adds their counts to everyone's (synclocationcounters.go), so counting it again would count it twice; and the
+// shuffled item is the lifter's to pick up (picking it up marks RoomPotData, which the pot tables sync shares), so
+// spawning it here would let a second player take it again. So with the hook, the manip update keeps the counters as
+// they were before the call and, for a major item, spawns nothing.
+const (
+	potHookTotalCounter = uint32(0x7EF423)
+	// potHookDungeonCounters covers both layouts of DungeonLocationsChecked, $7EF4B0..$7EF4CF:
+	potHookDungeonCounters     = uint32(0x7EF4B0)
+	potHookDungeonCountersSize = 0x20
+	potHookSpawnedItemFlag     = uint16(0x0726)
+)
+
+// revealPotHooked reports whether the ROM's RevealPotItem at addr is replaced by the pot shuffle's
+// `JSL RevealPotItem : RTS`.
+func revealPotHooked(rom *snes.ROM, addr uint32) bool {
+	if addr == 0 {
+		return false
+	}
+	pak, err := lorom.BusAddressToPak(addr)
+	if err != nil || int(pak)+5 > len(rom.Contents) {
+		return false
+	}
+	c := rom.Contents[pak : pak+5]
+	return c[0] == 0x22 && c[4] == 0x60
+}
+
+// emitSavePotCounters pushes the counters the pot shuffle's RevealPotItem may count a pot in (16-bit A/X/Y; clobbers
+// A and X); emitRestorePotCounters pulls them back after the call and, if it found a major item, clears the secret so
+// that nothing is spawned.
+func emitSavePotCounters(a *asm.Emitter) {
+	a.Comment("the pot shuffle's RevealPotItem counts the pot; keep the counters as they are:")
+	a.LDX_imm16_w(potHookDungeonCountersSize - 2)
+	a.Label("mu_pc_save")
+	a.LDA_long_x(potHookDungeonCounters)
+	a.PHA()
+	a.DEX()
+	a.DEX()
+	a.BPL("mu_pc_save")
+	a.LDA_long(potHookTotalCounter)
+	a.PHA()
+	a.Comment("and tell whether it found a shuffled item:")
+	a.STZ_abs(potHookSpawnedItemFlag)
+}
+
+func emitRestorePotCounters(a *asm.Emitter) {
+	a.PLA()
+	a.STA_long(potHookTotalCounter)
+	a.LDX_imm16_w(0x0000)
+	a.Label("mu_pc_restore")
+	a.PLA()
+	a.STA_long_x(potHookDungeonCounters)
+	a.INX()
+	a.INX()
+	a.CPX_imm16_w(potHookDungeonCountersSize)
+	a.BNE("mu_pc_restore")
+	a.Comment("a shuffled item is the lifter's; spawn nothing:")
+	a.LDA_abs(potHookSpawnedItemFlag)
+	a.BEQ("mu_pc_done")
+	a.STZ_abs(potHookSpawnedItemFlag)
+	a.LDA_abs(0x0B9C)
+	a.AND_imm16_w(0xFF00)
+	a.STA_abs(0x0B9C)
+	a.Label("mu_pc_done")
 }

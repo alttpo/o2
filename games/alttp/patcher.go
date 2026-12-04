@@ -254,6 +254,7 @@ func (p *Patcher) Patch() (err error) {
 		linkGfxBankIns: linkGfxBankInstruction(p.rom),
 		reveal:         owRevealROMFor(p.rom, fns),
 		fnRevealPot:    fns[fnRevealPotItem],
+		potHooked:      revealPotHooked(p.rom, fns[fnRevealPotItem]),
 		fnEraseTile:    fns[fnUpdateTilemapWithCommonObject],
 	}
 	nmiCountOK, nmiCountChain := nmiCountHookSite(p.rom)
@@ -556,8 +557,9 @@ type patchROM struct {
 	fnDrawMap16 uint32
 	// the routines and objects that reveal the secrets under objects lifted remotely; see emitMap16Update:
 	reveal owRevealROM
-	// RevealPotItem; see emitManipUpdate:
+	// RevealPotItem, and whether it is the pot shuffle's; see emitManipUpdate:
 	fnRevealPot uint32
+	potHooked   bool
 	// UpdateTilemapWithCommonObject; see emitFlyingTilesErase:
 	fnEraseTile uint32
 	// RoomDraw_16x16Single and an RTL in its bank; see emitManipPending:
@@ -655,7 +657,7 @@ func (r *patchROM) routines() []patchRoutine {
 			return emitMap16Update(a, r.fnDrawMap16, r.reveal)
 		}},
 		{&r.manipUpdate, func(a *asm.Emitter) error {
-			emitManipUpdate(a, r.fnRoomDraw, r.fnBank01RTL, r.fnRevealPot, r.reveal.fnSpawn)
+			emitManipUpdate(a, r.fnRoomDraw, r.fnBank01RTL, r.fnRevealPot, r.reveal.fnSpawn, r.potHooked)
 			return nil
 		}},
 		{&r.openChests, func(a *asm.Emitter) error {

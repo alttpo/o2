@@ -910,6 +910,14 @@ revealed and anything else gets the game's usual random prize.
   for pots), clear the carried object sprite's `$0DD0,X` it returns (X = `$FF` if no slot was free), and restore what
   was saved. o2 marks the entries revealed once the update routine reports it ran; alttpo once it wrote the patch
   buffer code.
+- **Pot shuffle's RevealPotItem.** The Door Randomizer (and the Overworld Randomizer built on it) replaces the start
+  of `RevealPotItem` with `JSL RevealPotItem : RTS` (`keydrop/standing_items.asm`), and so do z3randomizer builds that
+  include that file. That version adds a pot it hasn't counted yet (by `RoomPotData`) to `TotalItemCounter` (`$7EF423`)
+  and `DungeonLocationsChecked` (words at `$7EF4B0` in DR, bytes at `$7EF4C0` in z3randomizer). For a shuffled major
+  item it sets `SpawnedItemFlag` (`$0726`) and `$0B9C` to the key secret, so the spawn creates that item. o2 finds the
+  hook by its bytes (`$22 .. .. .. $60`). Around the call it pushes `$7EF423` and `$7EF4B0..$7EF4CF` and pulls them
+  back, since the lifter already counted the pot and the location counters sync shares that count. If the call set
+  `SpawnedItemFlag`, o2 clears it and the low byte of `$0B9C`, so nothing spawns: the item is the lifter's to pick up.
 - **Keys.** A small key under a pot gets its key index from `$0B9B` like any spawned key, so with two keys in a room
   the receiver's index can differ from the lifter's. Key sprites remove themselves once their key flag is set, which
   the room state sync shares, so a key taken by one player disappears for the others.

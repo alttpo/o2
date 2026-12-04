@@ -355,3 +355,111 @@ func TestPotCoords(t *testing.T) {
 		}
 	}
 }
+
+// newPotHookScenario is newManipScenario on ROMs whose RevealPotItem is the pot shuffle's hook (see revealPotHooked),
+// stubbed to count the pot in TotalItemCounter and the Door Randomizer's DungeonLocationsChecked word at $7EF4B4, set
+// SpawnedItemFlag to flag and $0B9C to the key secret, like the hook does for a pot it counts or a major item.
+func newPotHookScenario(t *testing.T, flag uint16) *skScenario {
+	t.Helper()
+	h := newSKScenarioROM(t, 2, "VT test", func(rom []byte) {
+		pak, _ := lorom.BusAddressToPak(0x01E6B0)
+		copy(rom[pak:], []byte{0x22, 0x00, 0x80, 0xA8, 0x60}) // JSL RevealPotItem : RTS
+	})
+	for i, gs := range h.gs {
+		if addr := gs.g.romFunctions[fnRevealPotItem]; addr != 0x01E6B0 {
+			t.Fatalf("g%d: expected the JP RevealPotItem; got $%06x", i+1, addr)
+		}
+		addr := gs.g.romFunctions[fnRoomDraw16x16Single]
+		pak, _ := lorom.BusAddressToPak(addr)
+		gs.e.ROM[pak] = 0x60 // RTS
+	}
+	h.stubSecrets()
+	for i, gs := range h.gs {
+		h.romWrite(i, gs.g.romFunctions[fnRevealPotItem],
+			0x8F, 0x10, 0xE0, 0x7F, // STA $7FE010
+			0xAF, 0x23, 0xF4, 0x7E, 0x1A, 0x8F, 0x23, 0xF4, 0x7E, // INC TotalItemCounter
+			0xAF, 0xB4, 0xF4, 0x7E, 0x1A, 0x8F, 0xB4, 0xF4, 0x7E, // INC DungeonLocationsChecked+4
+			0xA9, uint8(flag), uint8(flag>>8), 0x8D, 0x26, 0x07, // STA SpawnedItemFlag
+			0xAD, 0x9C, 0x0B, 0x29, 0x00, 0xFF, 0x09, 0x08, 0x00, 0x8D, 0x9C, 0x0B, // $0B9C = key secret
+			0x60, // RTS
+		)
+	}
+	return h
+}
+
+// TestSecretsScenario_PotHookCountsNothing: revealing a pot another player lifted with the pot shuffle's RevealPotItem
+// doesn't count the pot again (the lifter did, and the location counters sync shares it), and spawns a normal secret.
+func TestSecretsScenario_PotHookCountsNothing(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		flag   uint16
+		secret uint8
+	}{
+		{"normal secret", 0, 0x08},
+		{"major item", 1, 0x00},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newPotHookScenario(t, tc.flag)
+			pot := mnObj{0x1111, mnPotObjX, mnPotPos, mnPotTiles}
+			h.potRoom(0, mnRoom, pot)
+			h.potRoom(1, mnRoom, pot)
+			h.setWRAMU16(1, 0xF423, 0x0005)
+			h.setWRAMU16(1, 0xF4B4, 0x0002)
+			h.settleStar(skSettleFrames * 6)
+
+			h.liftPot(0, mnPotObjX)
+			h.settleStar(skSettleFrames * 4)
+			if n := h.spawnCalls(1); n != 1 {
+				t.Fatalf("g2: expected the spawn called once; got %d", n)
+			}
+			if pos := h.wramU16(1, scRecord+0x10); pos != mnPotPos {
+				t.Errorf("g2: expected RevealPotItem at $%04x; got $%04x", mnPotPos, pos)
+			}
+			if v := h.wramU16(1, 0xF423); v != 5 {
+				t.Errorf("g2: expected TotalItemCounter kept at 5; got %d", v)
+			}
+			if v := h.wramU16(1, 0xF4B4); v != 2 {
+				t.Errorf("g2: expected DungeonLocationsChecked kept at 2; got %d", v)
+			}
+			if s := h.gs[1].e.WRAM[scRecord+3]; s != tc.secret {
+				t.Errorf("g2: expected secret $%02x; got $%02x", tc.secret, s)
+			}
+			if f := h.wramU16(1, 0x0726); f != 0 {
+				t.Errorf("g2: expected SpawnedItemFlag cleared; got $%04x", f)
+			}
+			if b := h.wramU16(1, 0x0B9C); b != 0x1200 {
+				t.Errorf("g2: expected $0B9C restored; got $%04x", b)
+			}
+		})
+	}
+}
+
+// TestRevealPotHooked finds the pot shuffle's RevealPotItem in the real ROMs that are available: the Door Randomizer
+// has it, ALTTPR and the vanilla games don't.
+func TestRevealPotHooked(t *testing.T) {
+	for _, c := range []struct {
+		file   string
+		hooked bool
+	}{
+		{"alttp-jp-vanilla.sfc", false},
+		{"../../../alttp-us.sfc", false},
+		{"alttpr - NoGlitches-standard-ganon_ry08z8Q5y5.sfc", false},
+		{"DR_433935650_IAAAAgA4OAAAAAA=.sfc", true},
+	} {
+		t.Run(c.file, func(t *testing.T) {
+			contents, err := os.ReadFile(c.file)
+			if err != nil {
+				t.Skipf("ROM not available: %v", err)
+			}
+			rom, err := snes.NewROM(c.file, contents)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fns := map[romFunction]uint32{}
+			fillRomFunctions(rom, fns)
+			if h := revealPotHooked(rom, fns[fnRevealPotItem]); h != c.hooked {
+				t.Errorf("expected hooked %v; got %v", c.hooked, h)
+			}
+		})
+	}
+}
