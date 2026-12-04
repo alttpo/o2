@@ -335,6 +335,10 @@ func (r *renderer) draw(pix []byte, roster *Roster, name string, now time.Time, 
 	// the game's fades and blanks, during which the view keeps showing the player where they were:
 	p, fk, brightness, wash := r.fade.update(p, now)
 	r.fading = fk == fadeOut || fk == fadeIn || fk == fadeWarp
+	if fk == fadeWarp && wash.down == 0 && p.Location&0x010000 == 0 {
+		// load the other world's area while the screen washes out, to show it as the screen comes back:
+		r.scene(p, p.Location^0x40)
+	}
 	if fk == fadeBlack {
 		fillBlack(pix)
 		r.animated = false

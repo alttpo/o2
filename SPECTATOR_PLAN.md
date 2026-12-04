@@ -927,6 +927,9 @@ in parallel and a slow one never holds up the others.
     Views have a scale too (1x-6x of 224 lines; views at a scale picked wrap).
   - Warp tiles and the mirror on the overworld (module $09 submodule $23, $2C bouncing back) wash the screen out to
     white and back as the game's palette filter does (`PaletteFilter_BlindingWhite`: every color component a step
-    toward white every 2 frames after the first 8, 31 steps, then back from white to the other world's colors), with
-    the HUD's colors and sprite palette 5's second half left alone. The view keeps the area left until the screen is
-    white (`warpWash`, `wash.apply`). No waving HDMA. `TestFadeState_Warp`.
+    toward white, 31 steps, then back from white to the other world's colors), on the frames the US ROM shows each
+    step in bsnes (every 2 frames from the 8th, spaced out by the lag of decompressing the other world's graphics;
+    white from frame 94 to 121, the new area back by about 197), with the HUD's colors and sprite palette 5's second
+    half left alone. Players report the area they warp from until subsubmodule 3 (frame ~178, when the colors are
+    nearly back), so the view draws the same area in the other world from the first step back from white
+    (`fadeState.otherWorld`) and loads it while the screen washes out. No waving HDMA. `TestFadeState_Warp`.

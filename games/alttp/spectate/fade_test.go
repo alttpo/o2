@@ -168,37 +168,45 @@ func TestEndToEndDesertPalette(t *testing.T) {
 	}
 }
 
-// A player stepping on a warp tile in the light world (module $09 submodule $23) reports the dark world's area at
-// once. The view washes the light world's area out to white, then brings the dark world's in from white; the mirror
-// back is the same.
+// A player using the mirror in the dark world's Village of Outcasts ($58; module $09 submodule $23) reports that area
+// until the warp is nearly over, then the light world's Kakariko ($18). The view washes the village out to white on
+// the frames the game does, lag included, then brings Kakariko in from white; a warp tile is the same.
 func TestFadeState_Warp(t *testing.T) {
 	var f fadeState
 	t0 := time.Now()
 	at := func(frames float64) time.Time { return t0.Add(time.Duration(frames * float64(time.Second) / 60)) }
-	light := &PlayerSnapshot{Name: "p", Module: 0x09, Location: 0x1B}
-	warping := &PlayerSnapshot{Name: "p", Module: 0x09, SubModule: 0x23, Location: 0x5B}
-	f.update(light, at(-1))
+	dark := &PlayerSnapshot{Name: "p", Module: 0x09, Location: 0x58}
+	warping := &PlayerSnapshot{Name: "p", Module: 0x09, SubModule: 0x23, SubSubModule: 2, Location: 0x58}
+	sampled := &PlayerSnapshot{Name: "p", Module: 0x09, SubModule: 0x23, SubSubModule: 3, Location: 0x18}
+	f.update(dark, at(-1))
 	for _, c := range []struct {
+		p        *PlayerSnapshot
 		frames   float64
-		show     *PlayerSnapshot
+		loc      uint32
 		up, down int
 	}{
-		{0, light, 0, 0},
-		{7, light, 0, 0},
-		{8, light, 1, 0},
-		{10, light, 2, 0},
-		{68, light, 31, 0},
-		{70, warping, 31, 1},
-		{130, warping, 31, 31},
-		{200, warping, 31, 31},
+		{warping, 0, 0x58, 0, 0},
+		{warping, 7, 0x58, 0, 0},
+		{warping, 8, 0x58, 1, 0},
+		{warping, 10, 0x58, 2, 0},
+		{warping, 58, 0x58, 26, 0},
+		{warping, 64, 0x58, 26, 0},
+		{warping, 65, 0x58, 27, 0},
+		{warping, 94, 0x58, 31, 0},
+		{warping, 120, 0x58, 31, 0},
+		{warping, 121, 0x18, 31, 1},
+		{warping, 147, 0x18, 31, 6},
+		{sampled, 178, 0x18, 31, 21},
+		{sampled, 197, 0x18, 31, 31},
+		{sampled, 240, 0x18, 31, 31},
 	} {
-		show, k, b, w := f.update(warping, at(c.frames))
-		if show != c.show || k != fadeWarp || b != 1 || w != (wash{c.up, c.down}) {
+		show, k, b, w := f.update(c.p, at(c.frames))
+		if show.Location != c.loc || k != fadeWarp || b != 1 || w != (wash{c.up, c.down}) {
 			t.Errorf("at frame %v: shows $%02x, fade %d, brightness %.2f, wash %+v; want $%02x, %d, 1, {%d %d}",
-				c.frames, show.Location, k, b, w, c.show.Location, fadeWarp, c.up, c.down)
+				c.frames, show.Location, k, b, w, c.loc, fadeWarp, c.up, c.down)
 		}
 	}
-	if show, k, _, w := f.update(&PlayerSnapshot{Name: "p", Module: 0x09, Location: 0x5B}, at(210)); show.Location != 0x5B || k != fadeNone || w != (wash{}) {
+	if show, k, _, w := f.update(&PlayerSnapshot{Name: "p", Module: 0x09, Location: 0x18}, at(250)); show.Location != 0x18 || k != fadeNone || w != (wash{}) {
 		t.Errorf("after the warp: shows $%02x, fade %d, wash %+v", show.Location, k, w)
 	}
 

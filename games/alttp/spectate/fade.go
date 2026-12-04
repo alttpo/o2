@@ -45,27 +45,44 @@ const (
 	filterFrames = 32
 	// brightnessFrames: the brightness (INIDISP) counted down or up by one a frame:
 	brightnessFrames = 15
-	// warpFrames: the warp's palette filter (PaletteFilter_BlindingWhite) runs 66 steps, one every 2 frames after
-	// the first 8 (PaletteFilter_InitializeWhiteFilter sets its counter to 8, then 2):
-	warpFrames = 8 + 2*66
+	// warpFrames: the warp's palette filter (PaletteFilter_BlindingWhite) takes about this long, lag included (see
+	// warpUpAt and warpDownAt):
+	warpFrames = 200
 	// warpSteps is how many steps take the palette to white, then back from it (PaletteFilter_StartBlindingWhite
 	// turns it around at its 31st):
 	warpSteps = 31
 )
 
+// warpUpAt and warpDownAt are the frames, from the warp's start, on which each of the palette filter's steps toward
+// white and back from it shows, as the US ROM runs in bsnes. The filter steps every 2 frames after the first 8
+// (PaletteFilter_InitializeWhiteFilter sets its counter to 8, then 2), but the frames on which AnimateMirrorWarp
+// decompresses the other world's graphics lag, which spaces out the last steps to white and the first ones back. The
+// steps back from white only show once MirrorWarp_LoadSpritesAndColors has loaded the new area's colors (until then
+// the filter steps toward the white it began with), and they show the new area.
+var warpUpAt, warpDownAt = func() (up, down [warpSteps]int) {
+	for i := range up {
+		up[i] = 8 + 2*i
+		down[i] = 147 + 2*(i-5)
+	}
+	copy(up[26:], []int{65, 72, 80, 87, 94})
+	copy(down[:], []int{121, 123, 130, 133, 140})
+	return
+}()
+
 // warpWash is how far the warp's palette filter has gone after elapsed frames. The first 31 steps each move every
 // color component one up toward white (PaletteFilter_RestoreAdditive), so after them the screen is white; the next
-// ones move each one down toward the new area's colors (PaletteFilter_RestoreSubtractive), which
-// MirrorWarp_LoadSpritesAndColors set to white. up is how many of the first steps have run, and down how many of the
-// others.
+// ones move each one down from white toward the new area's colors (PaletteFilter_RestoreSubtractive). up is how many
+// of the first steps have run, and down how many of the others.
 func warpWash(elapsed float64) (up, down int) {
 	// (a little over, so that a step lands on its frame despite rounding)
-	elapsed += 1e-6
-	steps := 0
-	if elapsed >= 8 {
-		steps = int(elapsed-8)/2 + 1
+	f := int(elapsed + 1e-6)
+	for up < warpSteps && warpUpAt[up] <= f {
+		up++
 	}
-	return min(steps, warpSteps), min(max(steps-warpSteps, 0), warpSteps)
+	for down < warpSteps && warpDownAt[down] <= f {
+		down++
+	}
+	return up, down
 }
 
 // wash is the warp's palette filter at a frame: up steps toward white, then down steps back from it.
@@ -165,11 +182,29 @@ type fadeState struct {
 	// last is the player as the view last saw them outside of a fade out or blank, and held what the view keeps
 	// showing while the screen fades out or is blank: last as the fade began:
 	last, held *PlayerSnapshot
+	// warped is warpedOf, the player in a warp, in the other world's area (see otherWorld):
+	warped, warpedOf *PlayerSnapshot
+}
+
+// otherWorld returns p in the area a warp from area from takes them to: the same area in the other world. Players
+// report the area they warp from until the warp is almost over (o2 and alttpo sample the location in a warp from
+// subsubmodule 3 on), long after the screen shows the other one.
+func (f *fadeState) otherWorld(p *PlayerSnapshot, from uint32) *PlayerSnapshot {
+	if p.Location != from || from&0x010000 != 0 {
+		return p
+	}
+	if f.warpedOf != p {
+		c := *p
+		c.Location = from ^ 0x40
+		f.warped, f.warpedOf = &c, p
+	}
+	return f.warped
 }
 
 // update notes player p at now and returns the player to draw, the fade, the screen's brightness, 0 (black) to 1,
 // and the warp's wash. While the screen fades out or is blank, and in a warp until the screen is white, the player
-// drawn is the one held, unless p is still where they were.
+// drawn is the one held, unless p is still where they were; in a warp from then on, the player is drawn in the other
+// world's area.
 func (f *fadeState) update(p *PlayerSnapshot, now time.Time) (show *PlayerSnapshot, kind fadeKind, brightness float64, w wash) {
 	fd := screenFade(p.Module, p.SubModule, p.SubSubModule)
 	if fd != f.cur {
@@ -181,7 +216,7 @@ func (f *fadeState) update(p *PlayerSnapshot, now time.Time) (show *PlayerSnapsh
 	}
 	show = p
 	switch {
-	case fd.kind == fadeNone, fd.kind == fadeIn, fd.kind == fadeWarp && w.down > 0:
+	case fd.kind == fadeNone, fd.kind == fadeIn:
 		f.last, f.held = p, nil
 	default:
 		if f.held == nil {
@@ -190,7 +225,10 @@ func (f *fadeState) update(p *PlayerSnapshot, now time.Time) (show *PlayerSnapsh
 				f.held = p
 			}
 		}
-		if f.held.Location != p.Location {
+		switch {
+		case fd.kind == fadeWarp && w.down > 0:
+			show = f.otherWorld(p, f.held.Location)
+		case f.held.Location != p.Location:
 			show = f.held
 		}
 	}
