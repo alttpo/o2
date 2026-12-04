@@ -68,7 +68,8 @@ const (
 	chestKeysOffs = uint16(0x4E0)
 	// DungeonAllCollectedKeys, a byte per dungeon from Hyrule Castle to Ganon's Tower (Door Randomizer):
 	allKeysOffs = uint16(0x4F1)
-	// updateHUDFlag is z3randomizer's UpdateHUDFlag, which makes NewDrawHud redraw its counters:
+	// updateHUDFlag is z3randomizer's UpdateHUDFlag, which makes NewDrawHud redraw its counters; $7E1E03 in versions
+	// from June 2023 to January 2024, which Game.updateHUDFlag has from the ROM (underworldmap.FindUpdateHUDFlag):
 	updateHUDFlag = uint32(0x7EBE00)
 	// locationCounterUnknown is sent as the value of a counter not yet read from the SNES or not synced:
 	locationCounterUnknown = 0xFFFF
@@ -424,7 +425,7 @@ func (g *Game) generateLocationCounterUpdate(k int, newEmitter func() *asm.Emitt
 	}
 	a.Comment("redraw the HUD's counters:")
 	a.LDA_imm8_b(0x01)
-	a.STA_long(updateHUDFlag)
+	a.STA_long(u.g.updateHUDFlag)
 	return
 }
 

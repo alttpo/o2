@@ -1,6 +1,7 @@
 package underworldmap
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 )
@@ -18,10 +19,42 @@ const HUDWords = 165
 const (
 	wramHUDBuffer = 0xC700 // the HUD's tilemap buffer ($7EC700)
 	wramIndoors   = 0x001B // in the underworld
-	// wramUpdateHUDFlag is z3randomizer's UpdateHUDFlag ($7EBE00): its HUD only draws the goal's and the dungeon's
-	// counters in a frame that sets it, which the game does when they change; set for every HUD drawn here.
+	// wramUpdateHUDFlag is z3randomizer's UpdateHUDFlag ($7EBE00, or $7E1E03 in versions from June 2023 to January
+	// 2024; see FindUpdateHUDFlag): its HUD only draws the goal's and the dungeon's counters in a frame that sets it,
+	// which the game does when they change; set for every HUD drawn here.
 	wramUpdateHUDFlag = 0xBE00
+	// wramEnemyDropIndicator is the Door Randomizer's EnemyDropIndicator ($7E072A), the tile its HUD draws below the
+	// rupees in a dungeon every other 16 frames (HUDMultiIndicator, $7EC790): blank, or a blue square while the room's
+	// enemies still hold shuffled drops (SetupEnemyDropIndicator, as a room loads). Views draw it blank.
+	wramEnemyDropIndicator = 0x072A
+	blankTile              = 0x207F
 )
+
+// FindUpdateHUDFlag finds the long address of z3randomizer's UpdateHUDFlag from where NewHUD_DrawDungeonCounters
+// tests it, `LDA.l UpdateHUDFlag` (or `LDA.w`, in bank $7E's mirror) `: BEQ : LDA.l CompassMode : ORA.l MapHUDMode :
+// BIT.b #$03`: $7EBE00 since January 2024, $7E1E03 from June 2023. Not found in versions that draw the HUD every
+// frame, or without the dungeon counters.
+func FindUpdateHUDFlag(rom []byte) (addr uint32, ok bool) {
+	pat := []byte{0xAF, 0x3C, 0x80, 0xB0, 0x0F, 0x3A, 0x80, 0xB0, 0x89, 0x03}
+	for i := 6; i+len(pat) <= len(rom); i++ {
+		if rom[i] != pat[0] || string(rom[i:i+len(pat)]) != string(pat) || rom[i-2] != 0xF0 {
+			continue
+		}
+		if b := rom[i-6:]; b[0] == 0xAF && b[3] == 0x7E {
+			return 0x7E0000 | uint32(b[1]) | uint32(b[2])<<8, true
+		}
+		if b := rom[i-5:]; b[0] == 0xAD && b[2] < 0x20 {
+			return 0x7E0000 | uint32(b[1]) | uint32(b[2])<<8, true
+		}
+	}
+	return 0, false
+}
+
+// hasEnemyDropIndicator reports whether the ROM's HUD draws the Door Randomizer's EnemyDropIndicator: `LDA.w
+// EnemyDropIndicator : STA.w HUDMultiIndicator`.
+func hasEnemyDropIndicator(rom []byte) bool {
+	return bytes.Contains(rom, []byte{0xAD, 0x2A, 0x07, 0x8D, 0x90, 0xC7})
+}
 
 // HUDState is what the HUD is drawn from.
 type HUDState struct {
@@ -98,10 +131,15 @@ func findRebuildHUDUpdate(rom []byte, long uint32) (update, rtl uint32, ok bool)
 	return rebuild + 0x15, long + 7, true
 }
 
-// findItemCountInit finds where z3randomizer's Init_PostRAMClear keeps the digits of the item counter's total in WRAM
-// (TotalItemCountTiles, $7ECF00), which its HUD draws after the slash: `LDA.b #$7E : PHA : PLB : REP #$30 : LDA.l
-// TotalItemCount : JSL HUDHex4Digit_Long : SEP #$20` and four `LDA.b $04+n : TAX : STX.w TotalItemCountTiles+2n`, to
-// the `SEP #$10` after them. The menus' emulator runs it once, as the game does when it starts.
+// findItemCountInit finds InitDungeonCounts, which z3randomizer's Init_PostRAMClear calls to keep in WRAM what its HUD
+// draws the counters from: the dungeons' totals of locations and chest keys (CompassTotalsWRAM and MapTotalsWRAM,
+// $7F5410.., copied from the ROM by two loops; the Door Randomizer's are words), which the dungeon counters below the
+// rupees and arrows draw after their slashes, and the digits of the item counter's total (TotalItemCountTiles,
+// $7ECF00). It finds the item counter's part, `LDA.b #$7E : PHA : PLB : REP #$30 : LDA.l TotalItemCount : JSL
+// HUDHex4Digit_Long : SEP #$20` and four `LDA.b $04+n : TAX : STX.w TotalItemCountTiles+2n`, then the routine's `PHB :
+// LDX.b #imm` before it, right after Init_PostRAMClear's `JML`, and returns the routine from that PHB to after its
+// `SEP #$10 : PLB`; or the item counter's part alone, to its `SEP #$10`, in a ROM without the loops. The menus' emulator
+// runs it once, as the game does when it starts.
 func findItemCountInit(rom []byte) (start, end uint32, ok bool) {
 	head := []byte{0xA9, 0x7E, 0x48, 0xAB, 0xC2, 0x30, 0xAF}
 	for i := 0; i+40 <= len(rom); i++ {
@@ -126,6 +164,14 @@ func findItemCountInit(rom []byte) (start, end uint32, ok bool) {
 			continue
 		}
 		addr := uint32(i>>15)<<16 | uint32(i&0x7FFF|0x8000)
+		if i+43 <= len(rom) && b[42] == 0xAB {
+			// the totals' loops, from the routine's PHB (in the same bank) to after its PLB:
+			for j := i - 1; j >= 4 && j >= i-0x40 && j&^0x7FFF == i&^0x7FFF; j-- {
+				if rom[j] == 0x8B && rom[j+1] == 0xA2 && rom[j-4] == 0x5C {
+					return addr - uint32(i-j), addr + 43, true
+				}
+			}
+		}
 		return addr, addr + 40, true
 	}
 	return 0, 0, false
@@ -152,12 +198,15 @@ func (m *Menus) HUD(st HUDState) (*[HUDWords]uint16, error) {
 	w := e.sys.WRAM[:]
 	writeSave(w, st.SRAM, 0, saveDataSize)
 	w[wramMenuItem] = st.Item
+	if m.enemyDropIndicator {
+		binary.LittleEndian.PutUint16(w[wramEnemyDropIndicator:], blankTile)
+	}
 	if m.rebuildHUDUpdateOK {
 		// the HUD as the game last rebuilt it, indoors outside a dungeon (Link's house as a game starts), then
 		// updated where the player is:
 		binary.LittleEndian.PutUint16(w[wramDungeon:], 0xFF)
 		w[wramIndoors] = 1
-		w[wramUpdateHUDFlag], w[wramUpdateHUDFlag+1] = 1, 0
+		w[m.updateHUDFlag], w[m.updateHUDFlag+1] = 1, 0
 		if err := e.callLong(m.rebuildHUD); err != nil {
 			return nil, err
 		}
@@ -167,7 +216,7 @@ func (m *Menus) HUD(st HUDState) (*[HUDWords]uint16, error) {
 	if st.Indoors {
 		w[wramIndoors] = 1
 	}
-	w[wramUpdateHUDFlag], w[wramUpdateHUDFlag+1] = 1, 0
+	w[m.updateHUDFlag], w[m.updateHUDFlag+1] = 1, 0
 	if m.rebuildHUDUpdateOK {
 		if err := e.callNear(m.rebuildHUDUpdate, m.rebuildHUDRTL); err != nil {
 			return nil, err

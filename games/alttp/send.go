@@ -265,7 +265,9 @@ func (g *Game) itemSRAMRanges() [][2]uint16 {
 			{0x3FF, 0x429 + 1}, {0x46e, 0x476 + 1 + 1},
 			// locations checked per dungeon (see dungeonLocationsChecked):
 			{0x4B0, 0x4CD + 1},
-			//{0x4E0, 0x4ED}, // chest-keys
+			// the keys found in each dungeon's chests (DungeonCollectedKeys), which only the views draw from (the
+			// HUD's key counter in a dungeon) since the location counters sync them (synclocationcounters.go):
+			{0x4E0, 0x4ED + 1},
 		}
 	}
 	return [][2]uint16{

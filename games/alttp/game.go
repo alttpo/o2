@@ -37,6 +37,8 @@ type Game struct {
 	// sent with the whole OAM table:
 	shopGfx   underworldmap.ShopGfxTables
 	shopGfxOK bool
+	// updateHUDFlag is z3randomizer's UpdateHUDFlag in this ROM (see synclocationcounters.go):
+	updateHUDFlag uint32
 
 	// queue can be nil at any time
 	// queue is replaced (or cleared on disconnect) by other goroutines; access it with getQueue/setQueue:
@@ -362,6 +364,10 @@ func NewGame(rom *snes.ROM) (g *Game) {
 	g.altText, g.altTextOK = underworldmap.FindAltText(rom.Contents)
 	_, g.dropSlotsOK = underworldmap.FindDropGfxTables(rom.Contents)
 	g.shopGfx, g.shopGfxOK = underworldmap.FindShopGfxTables(rom.Contents)
+	g.updateHUDFlag = updateHUDFlag
+	if a, ok := underworldmap.FindUpdateHUDFlag(rom.Contents); ok {
+		g.updateHUDFlag = a
+	}
 	g.fillRomFunctions()
 	g.initSpriteSync()
 	g.initSwordShieldGfx()

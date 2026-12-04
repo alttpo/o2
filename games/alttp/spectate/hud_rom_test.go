@@ -167,3 +167,84 @@ func TestHUDFromROM_ItemCounter(t *testing.T) {
 		}
 	}
 }
+
+// TestHUDFromROM_DungeonCounters: in a dungeon, z3randomizer's HUD draws the locations checked there and their total
+// below the rupees (with CompassMode on), and the chest keys found there and their total below the arrows (with
+// MapHUDMode on); the totals come from WRAM its InitDungeonCounts fills as the game starts, which views drew as 0, and
+// the HUD only draws them in a frame that sets UpdateHUDFlag, which moved (FindUpdateHUDFlag). Runs on ALTTP_RANDO_ROM
+// with both counters turned on: z3randomizer's layout (byte totals at $B0F000, locations checked at $7EF4C0) or the
+// Door Randomizer's (word totals at $B0F040, locations checked at $7EF4B0, a key counter with the map only).
+func TestHUDFromROM_DungeonCounters(t *testing.T) {
+	path := os.Getenv("ALTTP_RANDO_ROM")
+	if path == "" {
+		t.Skip("ALTTP_RANDO_ROM not set")
+	}
+	rom, err := os.ReadFile(path)
+	if err != nil {
+		t.Skip(err)
+	}
+	if len(rom) < 0x187060 {
+		t.Skip("not a randomizer ROM")
+	}
+	rom[0x18003A], rom[0x18003C] = 2, 2 // MapHUDMode, CompassMode: always
+	const dungeon = 4                   // Eastern Palace
+	doors := rom[0x187000+dungeon/2] == 0
+	m, err := underworldmap.NewMenus(rom)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := hudTestSave(10, 0)
+	s[sramKeys] = 1
+	s[0x4E0+dungeon/2] = 1
+	s[0x368], s[0x369] = 0xFF, 0xFF // every map: the Door Randomizer's key counter needs it
+	digits := func(n int) (w []uint16) {
+		for _, c := range []byte(strconv.Itoa(n)) {
+			w = append(w, 0x2490+uint16(c-'0'))
+		}
+		return
+	}
+	const checked = 3
+	var want [][]uint16
+	if doors {
+		s[0x4B0+dungeon] = checked
+		total := int(rom[0x187040+dungeon]) | int(rom[0x187041+dungeon])<<8
+		want = append(want, append(append(digits(checked), 0x2830), digits(total)...))
+		if rom[0x180172] == 0 { // GenericKeys off
+			want = append(want, []uint16{0x2491, 0x2830, 0x2490 + uint16(rom[0x187010+dungeon/2]%10)})
+		}
+	} else {
+		s[0x4C0+dungeon/2] = checked
+		total := int(rom[0x187000+dungeon/2])
+		keys := int(rom[0x187010+dungeon/2])
+		// two digits each, then the keys' ones digits:
+		want = append(want, []uint16{0x2490, 0x2490 + checked, 0x2830, 0x2490 + uint16(total/10), 0x2490 + uint16(total%10)},
+			[]uint16{0x2491, 0x2830, 0x2490 + uint16(keys%10)})
+	}
+	got, err := m.HUD(underworldmap.HUDState{SRAM: s, Dungeon: dungeon, Indoors: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := got[2*hudCols : 3*hudCols]
+	for i, w := range row {
+		if w == 0 {
+			// the Door Randomizer's EnemyDropIndicator, which views never had:
+			t.Errorf("tile 0 at column %d of the HUD's third row: %04X", i, row)
+		}
+	}
+	for _, w := range want {
+		found := false
+		for i := 0; i+len(w) <= hudCols; i++ {
+			match := true
+			for k := range w {
+				if row[i+k] != w[k] {
+					match = false
+					break
+				}
+			}
+			found = found || match
+		}
+		if !found {
+			t.Errorf("doors %v: expected %04X in the HUD's third row; got %04X", doors, w, row)
+		}
+	}
+}

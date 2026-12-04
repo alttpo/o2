@@ -47,7 +47,11 @@ type Menus struct {
 	// rebuildHUDUpdate is RebuildHUD_update and rebuildHUDRTL the RTL it returns through, if found:
 	rebuildHUDUpdate, rebuildHUDRTL uint32
 	rebuildHUDUpdateOK              bool
-	hudMemo      map[hudKey]*[HUDWords]uint16
+	hudMemo                         map[hudKey]*[HUDWords]uint16
+	// updateHUDFlag is z3randomizer's UpdateHUDFlag, a WRAM offset (see FindUpdateHUDFlag), and enemyDropIndicator
+	// whether the HUD draws the Door Randomizer's EnemyDropIndicator:
+	updateHUDFlag      uint32
+	enemyDropIndicator bool
 	// setOverlayIfLamp is z3randomizer's SetOverlayIfLamp, if the ROM has it (see lamp.go), and lampMemo its results:
 	setOverlayIfLamp uint32
 	lampOK           bool
@@ -109,10 +113,10 @@ func NewMenus(rom []byte) (*Menus, error) {
 	if err = e.callLong(a.createTextPointers); err != nil {
 		return nil, fmt.Errorf("underworldmap: text pointers: %w", err)
 	}
-	// z3randomizer's item counter's total, which its HUD draws from WRAM:
+	// z3randomizer's InitDungeonCounts: the dungeon counters' totals and the item counter's total, which its HUD draws from WRAM:
 	if start, end, ok := findItemCountInit(rom); ok {
 		if err = e.runFrom(start, end); err != nil {
-			return nil, fmt.Errorf("underworldmap: item counter's total: %w", err)
+			return nil, fmt.Errorf("underworldmap: counters' totals: %w", err)
 		}
 	}
 	e.snapWRAM, e.snapPPU = e.sys.WRAM, *e.ppu
@@ -123,6 +127,11 @@ func NewMenus(rom []byte) (*Menus, error) {
 		m.rebuildHUDUpdate, m.rebuildHUDRTL, m.rebuildHUDUpdateOK = findRebuildHUDUpdate(rom, m.rebuildHUD)
 	}
 	m.hudMemo = make(map[hudKey]*[HUDWords]uint16)
+	m.updateHUDFlag = wramUpdateHUDFlag
+	if a, ok := FindUpdateHUDFlag(rom); ok {
+		m.updateHUDFlag = a & 0xFFFF
+	}
+	m.enemyDropIndicator = hasEnemyDropIndicator(rom)
 	m.setOverlayIfLamp, m.lampOK = findSetOverlayIfLamp(rom)
 	m.lampMemo = make(map[lampKey]bool)
 	return m, nil
