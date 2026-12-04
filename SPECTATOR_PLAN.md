@@ -882,3 +882,11 @@ in parallel and a slow one never holds up the others.
   the vanilla rule for other ROMs. `TestLampCone` (JP, VT, DR; the seed's byte off and on),
   `TestDarknessOf_RandomizerLampCheck`. Not covered: `LightConeModifier` ($7F50C4, WRAM that third-party tools set)
   is taken as 0.
+- [x] 29. The overworld's layout from the ROM: which screens make up large areas was a copy of the vanilla game's
+  OverworldScreenSizeFlag, which an Overworld Randomizer layout may change. `underworldmap.AreaLayoutFor` reads it
+  from the code that loads it (`LDA.l OverworldScreenSizeFlag,X : STA $0712 : LDA.l ...HighByte,X : STA $0717`, $02:AB25
+  US, $02:AA24 JP and the randomizers). The loader, the overworld map, views' scene keys and scrolling into the next
+  area (`locationAt`), and the debug area warp use it. A table that doesn't tile into 2x2 blocks is taken as the
+  vanilla one. `TestAreaLayoutFor` (US, JP, VT, DR; a moved large area read; a broken one falls back). The ORAV ROMs
+  checked have the vanilla table. Not changed: the world is still taken from $8A's bit $40. OR sets $7EF3CA itself
+  ($27:98C0 toggles it, $2A:94EC sets it from a table by area), but the game loads and views draw the area by $8A.

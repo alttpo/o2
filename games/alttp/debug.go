@@ -264,8 +264,8 @@ func (op *debugOp) validate() error {
 			return nil
 		}
 		if op.W == "area" {
-			if op.R >= underworldmap.AreaCount || underworldmap.AreaParent(uint8(op.R)) != uint8(op.R) ||
-				int(op.X) >= underworldmap.AreaSize(uint8(op.R)) || int(op.Y) >= underworldmap.AreaSize(uint8(op.R)) ||
+			// the ROM's layout (which areas are large) is checked by prepareAreaWarp:
+			if op.R >= underworldmap.AreaCount || op.X >= 2*underworldmap.AreaPixels || op.Y >= 2*underworldmap.AreaPixels ||
 				op.X&7 != 0 || op.Y&7 != 0 {
 				return fmt.Errorf("warp: bad point ($%03x, $%03x) of area $%02x", op.X, op.Y, op.R)
 			}

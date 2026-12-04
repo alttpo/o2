@@ -452,7 +452,7 @@ func (r *renderer) scene(p *PlayerSnapshot, loc uint32) (s *underworldmap.Scene,
 		}
 		key = underworldmap.RoomKey(room, entrance, p.SRAM)
 	} else {
-		key = underworldmap.AreaKey(uint8(loc), p.X, p.SRAM)
+		key = r.loader.Layout().Key(uint8(loc), p.X, p.SRAM)
 	}
 	return r.loader.Scene(key, p.SRAM)
 }
@@ -473,7 +473,7 @@ func (r *renderer) nextScene(p *PlayerSnapshot, s *underworldmap.Scene, x, y int
 		if c.In(b) {
 			continue
 		}
-		loc, ok := locationAt(p.Location, c)
+		loc, ok := locationAt(r.loader.Layout(), p.Location, c)
 		if !ok {
 			continue
 		}
@@ -488,8 +488,8 @@ func (r *renderer) nextScene(p *PlayerSnapshot, s *underworldmap.Scene, x, y int
 }
 
 // locationAt returns the location of the room or area at point c in the coordinates of location loc's world (the
-// underworld, or loc's overworld).
-func locationAt(loc uint32, c image.Point) (uint32, bool) {
+// underworld, or loc's overworld, laid out as layout says).
+func locationAt(layout *underworldmap.AreaLayout, loc uint32, c image.Point) (uint32, bool) {
 	if c.X < 0 || c.Y < 0 {
 		return 0, false
 	}
@@ -505,7 +505,7 @@ func locationAt(loc uint32, c image.Point) (uint32, bool) {
 	if area >= 0x80 || col >= 8 || row >= 8 {
 		return 0, false
 	}
-	return loc&^0xFF | uint32(underworldmap.AreaParent(area&0x40|uint8(row*8+col))), true
+	return loc&^0xFF | uint32(layout.Parent(area&0x40|uint8(row*8+col))), true
 }
 
 // gameFrame is the frame of a game running since the epoch at the SNES's 60.0988 frames a second, which the animated

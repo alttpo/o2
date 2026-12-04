@@ -27,9 +27,17 @@ const (
 	AreaPixels = 0x200
 )
 
-// areaLarge tells which screens of a world are part of a large area of 2x2 screens (OverworldScreenSizeFlag); the light
-// world and the dark world are laid out the same.
-var areaLarge = [64]uint8{
+// AreaLayout is how the overworld's screens make up its areas: which are part of a large area of 2x2 screens, and the
+// area (its top left screen, its parent) each screen is part of. The game has it in OverworldScreenSizeFlag ($20 for a
+// screen of a large area), by screen & $3F, so the light and dark worlds are laid out the same; AreaLayoutFor reads it
+// from a ROM, whose overworld a randomizer may lay out differently.
+type AreaLayout struct {
+	large  [64]bool
+	parent [64]uint8
+}
+
+// vanillaAreaLarge is the vanilla game's OverworldScreenSizeFlag:
+var vanillaAreaLarge = [64]uint8{
 	1, 1, 0, 1, 1, 1, 1, 0,
 	1, 1, 0, 1, 1, 1, 1, 0,
 	0, 0, 0, 0, 0, 0, 0, 0,
@@ -40,47 +48,105 @@ var areaLarge = [64]uint8{
 	1, 1, 0, 0, 0, 1, 1, 0,
 }
 
-// AreaParent returns the area a screen is part of: the screen itself if it is small, else the top left screen of its
+// VanillaAreaLayout is the vanilla game's layout (US and JP 1.0 alike):
+var VanillaAreaLayout = func() *AreaLayout {
+	l, ok := newAreaLayout(vanillaAreaLarge)
+	if !ok {
+		panic("underworldmap: the vanilla area layout doesn't tile")
+	}
+	return l
+}()
+
+// newAreaLayout makes the layout of the screens flagged large, which must tile into 2x2 blocks: each large screen not
+// yet in a block, in row order, is the top left of a block of 4 large screens.
+func newAreaLayout(flags [64]uint8) (*AreaLayout, bool) {
+	l := &AreaLayout{}
+	done := [64]bool{}
+	for s := 0; s < 64; s++ {
+		l.parent[s] = uint8(s)
+		l.large[s] = flags[s] != 0
+	}
+	for s := 0; s < 64; s++ {
+		if !l.large[s] || done[s] {
+			continue
+		}
+		r, c := s>>3, s&7
+		if r == 7 || c == 7 {
+			return nil, false
+		}
+		for _, o := range [...]int{0, 1, 8, 9} {
+			if !l.large[s+o] || done[s+o] {
+				return nil, false
+			}
+			done[s+o] = true
+			l.parent[s+o] = uint8(s)
+		}
+	}
+	return l, true
+}
+
+// AreaLayoutFor reads the layout of rom's overworld from OverworldScreenSizeFlag, which the overworld's loading code
+// reads with `LDA.l OverworldScreenSizeFlag,X : STA.w $0712 : LDA.l OverworldScreenSizeHighByte,X : STA.w $0717`
+// ($02:AB25 in US 1.0, $02:AA24 in JP 1.0 and the randomizers). It is the vanilla layout if that code isn't found or
+// the table doesn't tile.
+func AreaLayoutFor(rom []byte) *AreaLayout {
+	for i := 0; i+14 <= len(rom); i++ {
+		b := rom[i:]
+		if b[0] != 0xBF || b[4] != 0x8D || b[5] != 0x12 || b[6] != 0x07 || b[7] != 0xBF || b[11] != 0x8D ||
+			b[12] != 0x17 || b[13] != 0x07 {
+			continue
+		}
+		o := romOffset(uint32(b[1]) | uint32(b[2])<<8 | uint32(b[3])<<16)
+		if int(o)+64 > len(rom) {
+			break
+		}
+		var flags [64]uint8
+		copy(flags[:], rom[o:o+64])
+		if l, ok := newAreaLayout(flags); ok {
+			return l
+		}
+		break
+	}
+	return VanillaAreaLayout
+}
+
+// Parent returns the area a screen is part of: the screen itself if it is small, else the top left screen of its
 // large area.
-func AreaParent(screen uint8) uint8 {
-	world, s := screen&0x40, int(screen&0x3F)
-	r, c := s>>3, s&7
-	if areaLarge[s] == 0 {
-		return screen
-	}
-	top := r / 3 * 3
-	start := c
-	for start > 0 && areaLarge[r*8+start-1] != 0 {
-		start--
-	}
-	left := start + (c-start)&^1
-	return world | uint8(top*8+left)
+func (l *AreaLayout) Parent(screen uint8) uint8 {
+	return screen&0x40 | l.parent[screen&0x3F]
 }
 
-// AreaIsLarge reports whether the area is a large one, 1024 pixels square.
-func AreaIsLarge(area uint8) bool { return areaLarge[area&0x3F] != 0 }
+// IsLarge reports whether the area is a large one, 1024 pixels square.
+func (l *AreaLayout) IsLarge(area uint8) bool { return l.large[area&0x3F] }
 
-// AreaSize is the size of an area in pixels.
-func AreaSize(area uint8) int {
-	if AreaIsLarge(area) {
+// Size is the size of an area in pixels.
+func (l *AreaLayout) Size(area uint8) int {
+	if l.IsLarge(area) {
 		return 2 * AreaPixels
 	}
 	return AreaPixels
 }
 
-// AreaOrigin is where the area starts in the overworld's coordinates, which are the same in both worlds.
-func AreaOrigin(area uint8) (x, y uint16) {
-	return uint16(area&7) * AreaPixels, uint16(area>>3&7) * AreaPixels
-}
-
 // Areas are the areas of the overworld, light world then dark world: the parents of the screens.
-func Areas() (areas []uint8) {
+func (l *AreaLayout) Areas() (areas []uint8) {
 	for s := 0; s < AreaCount; s++ {
-		if AreaParent(uint8(s)) == uint8(s) {
+		if l.Parent(uint8(s)) == uint8(s) {
 			areas = append(areas, uint8(s))
 		}
 	}
 	return
+}
+
+// AreaParent, AreaIsLarge, AreaSize, Areas and PlaceInArea are VanillaAreaLayout's.
+func AreaParent(screen uint8) uint8                     { return VanillaAreaLayout.Parent(screen) }
+func AreaIsLarge(area uint8) bool                       { return VanillaAreaLayout.IsLarge(area) }
+func AreaSize(area uint8) int                           { return VanillaAreaLayout.Size(area) }
+func Areas() []uint8                                    { return VanillaAreaLayout.Areas() }
+func PlaceInArea(area uint8, x, y uint16) AreaPlacement { return VanillaAreaLayout.Place(area, x, y) }
+
+// AreaOrigin is where the area starts in the overworld's coordinates, which are the same in both worlds.
+func AreaOrigin(area uint8) (x, y uint16) {
+	return uint16(area&7) * AreaPixels, uint16(area>>3&7) * AreaPixels
 }
 
 // AreaPlacement is the state of the overworld that has Link at a point of an area: what the game keeps of it while
@@ -111,11 +177,11 @@ var (
 	scrollLimitX = [2]uint16{0x100, 0x300}
 )
 
-// PlaceInArea returns the placement of Link at x, y (the area's pixels) of the area.
-func PlaceInArea(area uint8, x, y uint16) AreaPlacement {
+// Place returns the placement of Link at x, y (the area's pixels) of the area.
+func (l *AreaLayout) Place(area uint8, x, y uint16) AreaPlacement {
 	ox, oy := AreaOrigin(area)
 	big := 0
-	if AreaIsLarge(area) {
+	if l.IsLarge(area) {
 		big = 1
 	}
 	clamp := func(v, lo, hi int) uint16 {
@@ -350,9 +416,9 @@ func GenerateOverworld(rom []byte, opts OverworldOptions) ([]*Area, error) {
 	}()
 
 	var areas []*Area
-	for _, area := range Areas() {
-		size := AreaSize(area)
-		p := PlaceInArea(area, uint16(size/2), uint16(size/2))
+	for _, area := range e.layout.Areas() {
+		size := e.layout.Size(area)
+		p := e.layout.Place(area, uint16(size/2), uint16(size/2))
 		if err = e.loadArea(p); err != nil {
 			return nil, fmt.Errorf("underworldmap: area $%02x: %w", area, err)
 		}
@@ -368,7 +434,7 @@ func GenerateOverworld(rom []byte, opts OverworldOptions) ([]*Area, error) {
 		var seeds []areaSeed
 		ox, oy := AreaOrigin(area)
 		for _, x := range exits {
-			if x.Area < 0x80 && AreaParent(x.Area) == area && x.X >= ox && x.Y >= oy {
+			if x.Area < 0x80 && e.layout.Parent(x.Area) == area && x.X >= ox && x.Y >= oy {
 				seeds = append(seeds, areaSeed{x: x.X - ox, y: x.Y - oy})
 			}
 		}
@@ -456,7 +522,7 @@ func (e *emu) loadSpecialArea(sa SpecialArea) error {
 		if err := e.loadSpecialArea(from); err != nil {
 			return err
 		}
-	} else if err := e.loadArea(PlaceInArea(sa.From, AreaPixels/2, AreaPixels/2)); err != nil {
+	} else if err := e.loadArea(e.layout.Place(sa.From, AreaPixels/2, AreaPixels/2)); err != nil {
 		return err
 	}
 	// what the special area's load writes, as loadArea does:

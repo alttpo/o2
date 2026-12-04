@@ -37,6 +37,11 @@ func (g *Game) prepareAreaWarp(op *debugOp) error {
 	if s == nil {
 		return fmt.Errorf("warp: no overworld map without the ROM")
 	}
+	layout := underworldmap.AreaLayoutFor(g.unpatchedROM)
+	if layout.Parent(uint8(op.R)) != uint8(op.R) || int(op.X) >= layout.Size(uint8(op.R)) ||
+		int(op.Y) >= layout.Size(uint8(op.R)) {
+		return fmt.Errorf("warp: bad point ($%03x, $%03x) of area $%02x", op.X, op.Y, op.R)
+	}
 	a := s.Area(uint8(op.R))
 	if a == nil {
 		return fmt.Errorf("warp: area $%02x is not on the map (yet)", op.R)
@@ -44,7 +49,7 @@ func (g *Game) prepareAreaWarp(op *debugOp) error {
 	if a.Walk.At(op.X, op.Y)&underworldmap.WalkStandable == 0 {
 		return fmt.Errorf("warp: Link can't stand at ($%03x, $%03x) of area $%02x", op.X, op.Y, op.R)
 	}
-	p := underworldmap.PlaceInArea(uint8(op.R), op.X, op.Y)
+	p := layout.Place(uint8(op.R), op.X, op.Y)
 	op.area = &p
 	return nil
 }

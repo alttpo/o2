@@ -22,9 +22,11 @@ const (
 // emu runs the game's own routines to load and draw underworld rooms: an SNES with a CPU, WRAM, and a PPU for VRAM
 // writes and DMA. NMI and IRQ never come, as the routines are called directly rather than from the game's main loop.
 type emu struct {
-	a   *romAddresses
-	sys *emulator.System
-	ppu *emulator.PPU
+	a *romAddresses
+	// layout is the ROM's overworld layout:
+	layout *AreaLayout
+	sys    *emulator.System
+	ppu    *emulator.PPU
 
 	scratch00 [scratchSize]byte
 	scratch02 [scratchSize]byte
@@ -95,6 +97,7 @@ func newEmu(rom []byte, a *romAddresses) (e *emu, err error) {
 func newEmuWith(rom []byte, a *romAddresses, spriteSheets bool) (e *emu, err error) {
 	e = &emu{
 		a:            a,
+		layout:       AreaLayoutFor(rom),
 		sys:          &emulator.System{},
 		ppu:          &emulator.PPU{},
 		spriteSheets: spriteSheets,

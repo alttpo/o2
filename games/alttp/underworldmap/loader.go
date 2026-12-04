@@ -13,6 +13,8 @@ import (
 // loaded on a goroutine of their own: Room and Area return at once.
 type Loader struct {
 	rom []byte
+	// layout is the ROM's overworld layout:
+	layout *AreaLayout
 
 	// emuLock guards e, which is made on the first load:
 	emuLock sync.Mutex
@@ -76,6 +78,7 @@ func NewLoader(rom []byte) *Loader {
 	}
 	return &Loader{
 		rom:     rom,
+		layout:  AreaLayoutFor(rom),
 		memo:    make(map[SceneKey]*list.Element),
 		lru:     list.New(),
 		pending: make(map[SceneKey]sceneRequest),
@@ -90,10 +93,16 @@ func RoomKey(room uint16, entrance uint8, sram []byte) SceneKey {
 	return SceneKey{N: room, Entrance: entrance, Flags: hashBytes(slice(sram, o, 2), slice(sram, ProgressOffs, ProgressSize))}
 }
 
-// AreaKey is the key of the area $8A says Link is in, at x in the overworld's coordinates (which of a special area's
+// Layout is the ROM's overworld layout.
+func (l *Loader) Layout() *AreaLayout { return l.layout }
+
+// AreaKey is VanillaAreaLayout's Key.
+func AreaKey(area uint8, x uint16, sram []byte) SceneKey { return VanillaAreaLayout.Key(area, x, sram) }
+
+// Key is the key of the area $8A says Link is in, at x in the overworld's coordinates (which of a special area's
 // parts he is in), with the save data sram.
-func AreaKey(area uint8, x uint16, sram []byte) SceneKey {
-	n := uint16(AreaParent(area))
+func (l *AreaLayout) Key(area uint8, x uint16, sram []byte) SceneKey {
+	n := uint16(l.Parent(area))
 	if area >= 0x80 {
 		n = uint16(area)
 		if sa, ok := SpecialAreaAt(area, x); ok {
@@ -182,7 +191,7 @@ func (l *Loader) LoadRoom(room uint16, entrance uint8, sram []byte) (*Scene, err
 
 // LoadArea loads an area with the save data sram, now, without the memo.
 func (l *Loader) LoadArea(area uint8, sram []byte) (*Scene, error) {
-	return l.load(SceneKey{Area: true, N: uint16(AreaParent(area))}, sram)
+	return l.load(SceneKey{Area: true, N: uint16(l.layout.Parent(area))}, sram)
 }
 
 // LoadSpecialArea loads the special area of room ($0180..) with the save data sram, now, without the memo.
@@ -221,8 +230,8 @@ func (l *Loader) load(key SceneKey, sram []byte) (s *Scene, err error) {
 	}
 	if key.Area {
 		area := uint8(key.N)
-		size := AreaSize(area)
-		if err = e.loadArea(PlaceInArea(area, uint16(size/2), uint16(size/2))); err != nil {
+		size := e.layout.Size(area)
+		if err = e.loadArea(e.layout.Place(area, uint16(size/2), uint16(size/2))); err != nil {
 			return nil, fmt.Errorf("underworldmap: area $%02x: %w", area, err)
 		}
 		s = e.readAreaScene(area, size, l.defs)

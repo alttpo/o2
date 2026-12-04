@@ -28,7 +28,7 @@ func TestLocationAt(t *testing.T) {
 		{0x00002C, 0x1000, 0x100, 0, false},
 		{0x000080, 0x100, 0x100, 0, false},
 	} {
-		got, ok := locationAt(c.loc, image.Pt(c.x, c.y))
+		got, ok := locationAt(underworldmap.VanillaAreaLayout, c.loc, image.Pt(c.x, c.y))
 		if got != c.want || ok != c.ok {
 			t.Errorf("locationAt($%06x, $%x, $%x) = $%06x, %v; want $%06x, %v", c.loc, c.x, c.y, got, ok, c.want, c.ok)
 		}
