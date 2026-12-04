@@ -2,16 +2,21 @@
 // carries, throws and swings) as the Spectate views do, and sends it over /ws/spectate/map whenever it changes (see
 // games/alttp/spectate/mapsprites.go). Each image is placed relative to the player's coordinates, which the map
 // places the player by.
-import {useEffect, useRef, useState} from "preact/hooks";
+import {useEffect, useLayoutEffect, useRef, useState} from "preact/hooks";
 
 // SpriteImage is a player's sprites: the image's top left corner relative to the player's coordinates, in the game's
-// pixels, and the image.
+// pixels, and the image (null when the player shows nothing, as Link blinking when hurt), with the coordinates and
+// location it was drawn at, which place it: the positions the map gets otherwise come less often, and the sprites
+// would jump between the two.
 export interface SpriteImage {
     dx: number;
     dy: number;
     w: number;
     h: number;
-    canvas: HTMLCanvasElement;
+    canvas: HTMLCanvasElement | null;
+    x: number;
+    y: number;
+    location: number;
 }
 
 // SpriteStore keeps the players' latest sprite images, by name, and tells its listeners once a frame when any
@@ -27,28 +32,29 @@ export class SpriteStore {
         return () => this.listeners.delete(f);
     }
 
-    // set decodes a message: `u16 name length, name, i16 dx, i16 dy, u16 width, u16 height`, then RGBA pixels:
+    // set decodes a message: `u16 name length, name, i16 dx, i16 dy, u16 width, u16 height, u16 x, u16 y,
+    // u32 location`, then RGBA pixels:
     set(buf: ArrayBuffer) {
         const dv = new DataView(buf);
         if (buf.byteLength < 2) return;
         const n = dv.getUint16(0, true);
-        if (buf.byteLength < 2 + n + 8) return;
+        if (buf.byteLength < 2 + n + 16) return;
         const name = new TextDecoder().decode(new Uint8Array(buf, 2, n));
         let o = 2 + n;
         const dx = dv.getInt16(o, true), dy = dv.getInt16(o + 2, true);
         const w = dv.getUint16(o + 4, true), h = dv.getUint16(o + 6, true);
-        o += 8;
-        if (w === 0 || h === 0 || buf.byteLength < o + w * h * 4) {
-            this.images.delete(name);
-        } else {
-            const canvas = document.createElement("canvas");
+        const x = dv.getUint16(o + 8, true), y = dv.getUint16(o + 10, true), location = dv.getUint32(o + 12, true);
+        o += 16;
+        let canvas: HTMLCanvasElement | null = null;
+        if (w !== 0 && h !== 0 && buf.byteLength >= o + w * h * 4) {
+            canvas = document.createElement("canvas");
             canvas.width = w;
             canvas.height = h;
             const ctx = canvas.getContext("2d");
             if (!ctx) return;
             ctx.putImageData(new ImageData(new Uint8ClampedArray(buf, o, w * h * 4), w, h), 0, 0);
-            this.images.set(name, {dx, dy, w, h, canvas});
         }
+        this.images.set(name, {dx, dy, w, h, canvas, x, y, location});
         if (!this.frame) {
             this.frame = requestAnimationFrame(() => {
                 this.frame = 0;
@@ -120,12 +126,13 @@ export function SpriteCanvas({img, style, title, class: cls}: {
     class?: string
 }) {
     const ref = useRef<HTMLCanvasElement>(null);
-    useEffect(() => {
+    // drawn before the browser paints: a canvas resized is blank until it is drawn again, which would flicker:
+    useLayoutEffect(() => {
         const c = ref.current;
         const ctx = c?.getContext("2d");
         if (!c || !ctx) return;
         ctx.clearRect(0, 0, c.width, c.height);
-        ctx.drawImage(img.canvas, 0, 0);
+        if (img.canvas) ctx.drawImage(img.canvas, 0, 0);
     }, [img]);
     return <canvas ref={ref} width={img.w} height={img.h} class={cls} style={style} title={title}/>;
 }

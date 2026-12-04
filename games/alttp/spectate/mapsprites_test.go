@@ -28,12 +28,12 @@ func TestMapSprite(t *testing.T) {
 	}
 	msg := mapSpriteMessage("ab", img)
 	if n := binary.LittleEndian.Uint16(msg); n != 2 || string(msg[2:4]) != "ab" || int16(binary.LittleEndian.Uint16(msg[4:])) != -12 ||
-		len(msg) != 2+2+8+8*8*4 {
+		len(msg) != 2+2+16+8*8*4 || binary.LittleEndian.Uint16(msg[12:]) != 0x1070 {
 		t.Errorf("message %v", msg[:12])
 	}
 	// nothing drawn:
 	p.Sprites = nil
-	if img = drawMapSprite(&plane, p, &cgram, nil); img.w != 0 || img.rgba != nil {
+	if img = drawMapSprite(&plane, p, &cgram, nil); img.w != 0 || img.rgba != nil || img.x != 0x1070 {
 		t.Errorf("expected no image; got %dx%d", img.w, img.h)
 	}
 }

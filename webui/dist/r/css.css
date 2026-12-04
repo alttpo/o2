@@ -986,10 +986,10 @@ button.dbg-btn:hover:not(:disabled) {
     padding: 0 0.4em;
 }
 
-/* a player's sprites on the world map, placed by their coordinates; they glide between updates as dots did: */
+/* a player's sprites on the world map, placed by the coordinates each image was drawn at; they move with their own
+   frames, 60 a second, so they don't glide as dots do between the positions' updates: */
 .world-map-sprite {
     position: absolute;
-    transition: left 50ms linear, top 50ms linear;
 }
 
 /* a map at a scale picked can be wider than the page: */

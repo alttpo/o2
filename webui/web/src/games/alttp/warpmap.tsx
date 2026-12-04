@@ -11,7 +11,7 @@
 // map point", and double-clicking warps Link there right away.
 import {useEffect, useRef, useState} from "preact/hooks";
 import {placeNames} from "./roomnames";
-import {SpriteStore, useStoreVersion} from "./mapsprites";
+import {SpriteImage, SpriteStore, useStoreVersion} from "./mapsprites";
 
 // the walk cell flags (underworldmap.Walk*):
 const WalkStandable = 1 << 0;
@@ -370,6 +370,8 @@ export interface LensProps {
     // underworld, the world's top left on the overworld), whose sprites the store has, drawn at the lens's scale:
     players?: { p: { name: string }, wx: number, wy: number }[];
     sprites?: SpriteStore;
+    // where a player's sprite image is anchored, in the game's pixels (by default, where the player is):
+    spriteAt?: (q: { p: { name: string }, wx: number, wy: number }, img: SpriteImage) => [number, number];
 }
 
 const noSprites = new SpriteStore();
@@ -427,8 +429,9 @@ export function WarpLens(p: LensProps) {
         // the players, at full scale:
         for (const q of p.players ?? []) {
             const img = sprites.images.get(q.p.name);
-            if (!img) continue;
-            const sx = (q.wx + img.dx - ox - x0) * lensZoom, sy = (q.wy + img.dy - oy - y0) * lensZoom;
+            if (!img?.canvas) continue;
+            const [wx, wy] = p.spriteAt ? p.spriteAt(q, img) : [q.wx, q.wy];
+            const sx = (wx + img.dx - ox - x0) * lensZoom, sy = (wy + img.dy - oy - y0) * lensZoom;
             if (sx >= lensSize || sy >= lensSize || sx + img.w * lensZoom <= 0 || sy + img.h * lensZoom <= 0) continue;
             ctx.drawImage(img.canvas, sx, sy, img.w * lensZoom, img.h * lensZoom);
         }

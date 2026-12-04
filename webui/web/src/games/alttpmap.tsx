@@ -9,7 +9,7 @@
 import {useEffect, useRef, useState} from "preact/hooks";
 import {Fragment} from "preact";
 import {ViewModel} from "../viewmodel";
-import {SpriteCanvas, SpriteStore, useSpriteStore, useStoreVersion} from "./alttp/mapsprites";
+import {SpriteCanvas, SpriteImage, SpriteStore, useSpriteStore, useStoreVersion} from "./alttp/mapsprites";
 import {
     areaPixels,
     areaThumbURL,
@@ -396,6 +396,21 @@ interface Placed {
     wy: number;
 }
 
+// spriteAnchor is where a player's sprite image is anchored on the map, in the map's units: at the coordinates it was
+// drawn at, when they are of the place the player is shown in, so that it moves with its own frames.
+function spriteAnchor(at: Placed, img: SpriteImage, screen: Screen, g: Geometry): [number, number] {
+    const p = {...at.p, x: img.x, y: img.y, location: img.location};
+    if (!showsOnScreen(p, screen)) return [at.x, at.y];
+    return mapCoord(p, screen, g);
+}
+
+// spriteWorld is spriteAnchor in the game's pixels, for the zoomed-in view:
+export function spriteWorld(at: Placed, img: SpriteImage, screen: Screen): [number, number] {
+    const p = {...at.p, x: img.x, y: img.y, location: img.location};
+    if (!showsOnScreen(p, screen)) return [at.wx, at.wy];
+    return worldCoord(p, screen);
+}
+
 // MapPlayers draws the players on the map: each one's sprites, a pixel of them `units` of the map's, or a dot until
 // o2 has had them. It re-renders by itself as the sprites change, without the map.
 function MapPlayers({placed, store, g, units, cssPerUnit, highlight, screen}: {
@@ -411,11 +426,13 @@ function MapPlayers({placed, store, g, units, cssPerUnit, highlight, screen}: {
     // sprites shrunk are smoothed; sprites shown larger than their pixels stay sharp:
     const sharp = units * cssPerUnit >= 1;
     return <Fragment>
-        {placed.map(({p, x, y}) => {
+        {placed.map(placedAt => {
+            const {p} = placedAt;
             const img = store.images.get(p.name);
             const ring = highlight?.get(p.name);
             // keyed by the screen too, so that a player doesn't glide across the map when the map changes:
             if (!img) {
+                const {x, y} = placedAt;
                 return <div key={screen + ":" + p.index}
                             class={"world-map-dot" + (p.local ? " world-map-dot-local" : "")}
                             title={p.name}
@@ -423,6 +440,8 @@ function MapPlayers({placed, store, g, units, cssPerUnit, highlight, screen}: {
                                 `background-color: ${cssColor(p.color)}; border-color: ${cssColor(p.color, 0.75)}` +
                                 (ring ? `; box-shadow: 0 0 0 3px ${ring}` : "")}/>;
             }
+            if (!img.canvas) return null;
+            const [x, y] = spriteAnchor(placedAt, img, screen, g);
             const left = x + img.dx * units, top = y + img.dy * units;
             return <SpriteCanvas key={screen + ":" + p.index}
                                  img={img}
@@ -777,6 +796,7 @@ export function WorldMap({vm, debug, target, setTarget, warp, highlight, session
                                                    left={hover.left} top={hover.top}
                                                    flipX={hover.flipX} flipY={hover.flipY}
                                                    players={placed} sprites={sprites}
+                                                   spriteAt={(q, img) => spriteWorld(q as Placed, img, screen)}
                                                    onSnap={t => {
                                                        snapped.current = t;
                                                    }}/>}

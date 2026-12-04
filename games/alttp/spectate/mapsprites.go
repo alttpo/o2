@@ -58,16 +58,19 @@ func (m *MapSprites) wake() {
 }
 
 // mapSpriteImage is a player's sprites drawn: the image's rectangle relative to the player's coordinates, and its
-// RGBA pixels.
+// RGBA pixels, with the player's coordinates and location it was drawn at, which the map places the image by: the
+// positions the map gets otherwise come less often, and with them the sprites would jump.
 type mapSpriteImage struct {
 	dx, dy, w, h int
 	rgba         []byte
+	x, y         uint16
+	location     uint32
 }
 
 // Run sends the players' sprites with send until ctx is done or send fails: a message for each player whose image
-// changed, `u16 name length, name, i16 dx, i16 dy, u16 width, u16 height`, then the RGBA pixels (none when the
-// player has nothing to draw). A player's image is drawn so that (dx, dy) is its top left corner relative to the
-// player's coordinates.
+// changed, `u16 name length, name, i16 dx, i16 dy, u16 width, u16 height, u16 x, u16 y, u32 location`, then the RGBA
+// pixels (none when the player has nothing to draw). A player's image is drawn so that (dx, dy) is its top left
+// corner relative to the player's coordinates (x, y) in location.
 func (m *MapSprites) Run(ctx context.Context, send func(msg []byte) error) error {
 	ticker := time.NewTicker(frameInterval)
 	defer ticker.Stop()
@@ -77,19 +80,25 @@ func (m *MapSprites) Run(ctx context.Context, send func(msg []byte) error) error
 	drawn := map[string]*PlayerSnapshot{}
 	sent := map[string][]byte{}
 	dirty := true
+	// when the players were last drawn: a change is sent as it comes, unless that's sooner than a frame after the
+	// last, when the ticker sends it (a change waiting for the ticker would come up to a frame late, unevenly):
+	var last time.Time
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-m.wakeCh:
 			dirty = true
-			continue
+			if time.Since(last) < frameInterval {
+				continue
+			}
 		case <-ticker.C:
 		}
 		if !dirty {
 			continue
 		}
 		dirty = false
+		last = time.Now()
 		r := m.h.roster.Load()
 		if r == nil {
 			continue
@@ -120,6 +129,7 @@ func (m *MapSprites) Run(ctx context.Context, send func(msg []byte) error) error
 // drawMapSprite draws player p's sprite list, centred on their coordinates, and crops it to what it drew.
 func drawMapSprite(plane *spritePlane, p *PlayerSnapshot, cgram *[0x100]uint16, common []byte) mapSpriteImage {
 	const w, h = underworldmap.ViewWidth, underworldmap.ViewHeight
+	at := mapSpriteImage{x: p.X, y: p.Y, location: p.Location}
 	clear(plane[:])
 	cx, cy := int(p.X)-w/2, int(p.Y)-h/2
 	plane.drawPlayer(p, cx, cy, cgram, common)
@@ -135,9 +145,10 @@ func drawMapSprite(plane *spritePlane, p *PlayerSnapshot, cgram *[0x100]uint16, 
 		}
 	}
 	if x1 <= x0 {
-		return mapSpriteImage{}
+		return at
 	}
-	img := mapSpriteImage{dx: x0 - w/2, dy: y0 - h/2, w: x1 - x0, h: y1 - y0}
+	img := at
+	img.dx, img.dy, img.w, img.h = x0-w/2, y0-h/2, x1-x0, y1-y0
 	img.rgba = make([]byte, img.w*img.h*4)
 	ramp := &BsnesRamp
 	for y := y0; y < y1; y++ {
@@ -157,12 +168,15 @@ func drawMapSprite(plane *spritePlane, p *PlayerSnapshot, cgram *[0x100]uint16, 
 }
 
 func mapSpriteMessage(name string, img mapSpriteImage) []byte {
-	b := make([]byte, 0, 2+len(name)+8+len(img.rgba))
+	b := make([]byte, 0, 2+len(name)+16+len(img.rgba))
 	b = binary.LittleEndian.AppendUint16(b, uint16(len(name)))
 	b = append(b, name...)
 	b = binary.LittleEndian.AppendUint16(b, uint16(int16(img.dx)))
 	b = binary.LittleEndian.AppendUint16(b, uint16(int16(img.dy)))
 	b = binary.LittleEndian.AppendUint16(b, uint16(img.w))
 	b = binary.LittleEndian.AppendUint16(b, uint16(img.h))
+	b = binary.LittleEndian.AppendUint16(b, img.x)
+	b = binary.LittleEndian.AppendUint16(b, img.y)
+	b = binary.LittleEndian.AppendUint32(b, img.location)
 	return append(b, img.rgba...)
 }
