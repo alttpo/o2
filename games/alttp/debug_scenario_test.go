@@ -168,28 +168,51 @@ func TestDebug_Hearts(t *testing.T) {
 	expect("keeps 20 hearts", debugMaxHealth, 0x08, 0)
 }
 
+// Fill fills rupees, arrows and bombs to the ROM's limits: 999 and the capacity of the upgrade level ($7EF370/1) in the
+// vanilla game; the randomizers' rupee limit (their LDA.w #9999 in the HUD's refill logic) and $7EF370/1 themselves.
 func TestDebug_Fill(t *testing.T) {
-	gs := newDebugScenario(t, 0xFF)
-	e := gs.e
-	e.WRAM[0xF370], e.WRAM[0xF371] = 2, 3
+	for _, c := range []struct {
+		title                 string
+		limit                 uint16
+		rupees, arrows, bombs int
+	}{
+		{"ZELDANODENSETSU", 0, 999, 45, 20},
+		{"VT test", 9999, 9999, 3, 2},
+	} {
+		t.Run(c.title, func(t *testing.T) {
+			gs, err := createTestGameSyncPrep(c.title, func(rom []byte) {
+				if c.limit != 0 {
+					o := 0x0D<<15 | 0xDBF0&0x7FFF
+					rom[o], rom[o+1], rom[o+2] = 0xA9, uint8(c.limit), uint8(c.limit>>8)
+				}
+			}, "g1", io.Discard)
+			if err != nil {
+				t.Fatal(err)
+			}
+			e := gs.e
+			e.WRAM[0x10], e.WRAM[0x11], e.WRAM[0x040C], e.WRAM[0xF36F] = 0x09, 0x00, 0xFF, 0xFF
+			gs.g.DebugMode = true
+			e.WRAM[0xF370], e.WRAM[0xF371] = 2, 3
 
-	debugRun(t, &gs,
-		debugOp{T: debugOpFill, W: "magic"},
-		debugOp{T: debugOpFill, W: "rupees"},
-		debugOp{T: debugOpFill, W: "arrows"},
-		debugOp{T: debugOpFill, W: "bombs"},
-	)
-	if v := e.WRAM[0xF36E]; v != 0x80 {
-		t.Errorf("magic: expected $80; got $%02x", v)
-	}
-	if v := uint16(e.WRAM[0xF360]) | uint16(e.WRAM[0xF361])<<8; v != 999 {
-		t.Errorf("rupees: expected 999; got %d", v)
-	}
-	if v := e.WRAM[0xF377]; v != 45 {
-		t.Errorf("arrows: expected 45; got %d", v)
-	}
-	if v := e.WRAM[0xF343]; v != 20 {
-		t.Errorf("bombs: expected 20; got %d", v)
+			debugRun(t, &gs,
+				debugOp{T: debugOpFill, W: "magic"},
+				debugOp{T: debugOpFill, W: "rupees"},
+				debugOp{T: debugOpFill, W: "arrows"},
+				debugOp{T: debugOpFill, W: "bombs"},
+			)
+			if v := e.WRAM[0xF36E]; v != 0x80 {
+				t.Errorf("magic: expected $80; got $%02x", v)
+			}
+			if v := int(e.WRAM[0xF360]) | int(e.WRAM[0xF361])<<8; v != c.rupees {
+				t.Errorf("rupees: expected %d; got %d", c.rupees, v)
+			}
+			if v := int(e.WRAM[0xF377]); v != c.arrows {
+				t.Errorf("arrows: expected %d; got %d", c.arrows, v)
+			}
+			if v := int(e.WRAM[0xF343]); v != c.bombs {
+				t.Errorf("bombs: expected %d; got %d", c.bombs, v)
+			}
+		})
 	}
 }
 

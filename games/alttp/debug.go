@@ -365,11 +365,6 @@ func (g *Game) generateDebugAsm(a *asm.Emitter, newEmitter func() *asm.Emitter) 
 
 const debugMaxHealth = 0xA0
 
-var (
-	debugMaxArrows = [8]uint8{30, 35, 40, 45, 50, 55, 60, 70}
-	debugMaxBombs  = [8]uint8{10, 15, 20, 25, 30, 35, 40, 50}
-)
-
 func sramLong(offs uint16) uint32 { return 0x7E0000 + uint32(offs) }
 
 // emitDebugOp emits the routine of an operation in 8-bit mode (SEP #$30).
@@ -464,24 +459,18 @@ func (g *Game) emitDebugOp(a *asm.Emitter, op *debugOp, no int) {
 			a.LDA_imm8_b(0x80)
 			a.STA_long(0x7EF36E)
 		case "rupees":
-			// the rupees count up to the goal:
-			a.LDA_imm8_b(0xE7)
+			// the rupees count up to the goal, the ROM's limit (999, or 9999 in the randomizers):
+			v := g.rupeeLimit()
+			a.LDA_imm8_b(uint8(v))
 			a.STA_long(0x7EF360)
-			a.LDA_imm8_b(0x03)
+			a.LDA_imm8_b(uint8(v >> 8))
 			a.STA_long(0x7EF361)
 		case "arrows":
-			i := g.wram[0xF371]
-			if i > 7 {
-				i = 7
-			}
-			a.LDA_imm8_b(debugMaxArrows[i])
+			// the capacity: by the upgrade level in the vanilla game, $7EF371 itself in the randomizers:
+			a.LDA_imm8_b(uint8(g.consumableMax(consumableArrows)))
 			a.STA_long(0x7EF377)
 		case "bombs":
-			i := g.wram[0xF370]
-			if i > 7 {
-				i = 7
-			}
-			a.LDA_imm8_b(debugMaxBombs[i])
+			a.LDA_imm8_b(uint8(g.consumableMax(consumableBombs)))
 			a.STA_long(0x7EF343)
 		}
 
