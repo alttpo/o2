@@ -703,7 +703,9 @@ in parallel and a slow one never holds up the others.
     (`RoomDraw_LampCones`, which the map's emulator still skips but the views' loader draws), and the player's BG1
     offsets (`OrientLampLightCone`'s) put the cone in front of Link; without them it faces down. The scene keeps
     `LightsOut` ($7EC005) and the torches the room lights as it loads (`LitTorches`, $045A), and the players' own lit
-    torches come from their torch messages (`TorchesLit`). Room $104 is lit once the uncle left (progress flag $10).
+    torches come from their torch messages (`TorchesLit`); the views also draw those torches lit: the loader lights
+    each torch the room loads unlit with the game's `LightTorch` and keeps its tiles (`underworldmap/torches.go`,
+    `Scene.SetTorches`). Room $104 is lit once the uncle left (progress flag $10).
     `TestEndToEndDarkRoom` is pixel-identical to bsnes-headless in the castle's secret passage ($055, 2 torches lit
     by the room) and the cave $0F0, with and without the lamp, and with Link.
   - The Spectate page's "aspect" picks 8:7 (square pixels, the default) or 4:3 (the TV's shape), saved in

@@ -454,3 +454,44 @@ func u16Bytes(w []uint16) []byte {
 	}
 	return b
 }
+
+// The torches a room loads unlit are lit by the game's LightTorch: Turtle Rock's torch puzzle ($0C7) has 4 unlit
+// torches, whose lit tiles differ from the room's, and SetTorches draws only those lit.
+func TestLoaderTorches(t *testing.T) {
+	for _, path := range testROMs {
+		rom, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		t.Run(path, func(t *testing.T) {
+			m, err := Generate(rom, Options{NoImage: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			s, err := NewLoader(rom).LoadRoom(0x0C7, m.Rooms[0x0C7].Entrance, make([]byte, 0x500))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(s.Torches) != 4 {
+				t.Fatalf("%d torches, want 4", len(s.Torches))
+			}
+			for i, tt := range s.Torches {
+				if tt == nil {
+					t.Fatalf("torch %d loads lit", i)
+				}
+				if s.words16x16(tt.Pos) == tt.Tiles {
+					t.Errorf("torch %d: lit tiles %04x are the room's", i, tt.Tiles)
+				}
+			}
+			var ov Overlay
+			s.SetTorches(&ov, 0b0010)
+			bg := 0
+			if s.Torches[1].Pos&0x2000 != 0 {
+				bg = 1
+			}
+			if len(ov[bg]) != 4 || ov[bg][int(s.Torches[1].Pos&0x1FFF)/2] != s.Torches[1].Tiles[0] {
+				t.Errorf("SetTorches: %v", ov)
+			}
+		})
+	}
+}

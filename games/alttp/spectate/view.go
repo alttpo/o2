@@ -539,6 +539,14 @@ func (r *renderer) drawOverlay(s *underworldmap.Scene, roster *Roster, p *Player
 		if p.ManipRoom == p.Room() {
 			s.SetManip(&r.overlay, p.Manip)
 		}
+		// the torches the players in the room lit, which every one of them sees lit (see darknessOf):
+		var lit uint16
+		for _, o := range roster.Players {
+			if o.TorchesValid && locationsEqual(o.Location, p.Location) {
+				lit |= o.TorchesLit
+			}
+		}
+		s.SetTorches(&r.overlay, lit)
 		return
 	}
 	defer func() {

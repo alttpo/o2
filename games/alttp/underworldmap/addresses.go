@@ -64,6 +64,8 @@ type romAddresses struct {
 	// ApplyRoomHolesOverlay (JSL; Module07_03_OverlayChange's): draws the room overlay $04BA (the holes star tiles and
 	// floor switches open and close) into BG2's tilemap ($7E2000), from $BA = 0:
 	applyRoomHolesOverlay uint32
+	// LightTorch (JSL; zelda3's Dungeon_LightTorch): lights torch $0333 - $C0 of the room and draws it lit:
+	lightTorch uint32
 
 	// PullBlocksTorchesFromROM's PHB, from which it resets the blocks, torches and pots of the dungeon and returns
 	// (JSR in bank $02, with the data bank to restore pushed by the caller):
@@ -127,6 +129,7 @@ var (
 		handleAllSprites:              0x06_8328,
 		operateShutterDoors:           0x01_D38D,
 		applyRoomHolesOverlay:         0x01_B83E,
+		lightTorch:                    0x01_F3EA,
 		pullBlocksTorchesPHB:          0x02_D854,
 		module06AfterLoadEntrance:     0x02_8157,
 		roomsWithPitDamage:            0x00_990C,
@@ -167,6 +170,7 @@ var (
 		handleAllSprites:              0x06_8328,
 		operateShutterDoors:           0x01_D38F,
 		applyRoomHolesOverlay:         0x01_B83E,
+		lightTorch:                    0x01_F3EC,
 		pullBlocksTorchesPHB:          0x02_DAF0,
 		module06AfterLoadEntrance:     0x02_824D,
 		roomsWithPitDamage:            0x00_990C,

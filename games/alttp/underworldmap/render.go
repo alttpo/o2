@@ -88,6 +88,9 @@ type Scene struct {
 	// Shutters are the tilemap words of a room's shutters closed and open, where they differ (see SetShutters);
 	// loaded by a Loader only:
 	Shutters []ShutterTile
+	// Torches are the lit tiles of a room's lightable torches that it loads unlit (see SetTorches); loaded by a Loader
+	// only:
+	Torches []*TorchTiles
 
 	// Holes are the tilemap words each room overlay the room's tags draw changes (star tiles' and floor switches'
 	// holes; see readHoles), and StarTiles whether its switches swap the star tiles' chrs (StarChr); loaded by a
