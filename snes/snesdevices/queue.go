@@ -21,6 +21,10 @@ const commandTimeout = 10 * time.Second
 // romCommandTimeout bounds ROM uploads, which can take a while over USB.
 const romCommandTimeout = 2 * time.Minute
 
+// uploadKeepAliveEvery is how often a ROM upload tells BaseQueue it's still going (it gives up after 15 seconds
+// without):
+const uploadKeepAliveEvery = 5 * time.Second
+
 // Queue adapts a devices.AutoCloseableDevice to snes.Queue.
 type Queue struct {
 	snes.BaseQueue
@@ -211,14 +215,36 @@ func (c *putFileCommand) Execute(queue snes.Queue, keepAlive snes.KeepAlive) err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), romCommandTimeout)
 	defer cancel()
+	// keep BaseQueue from timing out the upload, also while the driver reports no progress: the sni driver sends
+	// the whole ROM in one request to SNI, which reports nothing until the device has it all, and that takes longer
+	// than BaseQueue's 15 seconds on an FX Pak Pro (the queue then stopped and the ROM never booted):
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() {
+		t := time.NewTicker(uploadKeepAliveEvery)
+		defer t.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-t.C:
+				select {
+				case keepAlive <- struct{}{}:
+				default:
+				}
+			}
+		}
+	}()
 	_, err = q.dev.PutFile(ctx, c.path, uint32(len(c.data)), bytes.NewReader(c.data), func(sent, total uint32) {
-		// keep BaseQueue from timing out the upload:
 		select {
 		case keepAlive <- struct{}{}:
 		default:
 		}
 		log.Printf("%s: upload '%s': %#06x of %#06x\n", q.name, c.path, sent, total)
 	})
+	if err != nil {
+		log.Printf("%s: upload '%s': %v\n", q.name, c.path, err)
+	}
 	return err
 }
 
@@ -231,5 +257,8 @@ func (c *bootCommand) Execute(queue snes.Queue, _ snes.KeepAlive) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
-	return q.dev.BootFile(ctx, c.path)
+	if err = q.dev.BootFile(ctx, c.path); err != nil {
+		log.Printf("%s: boot '%s': %v\n", q.name, c.path, err)
+	}
+	return err
 }
