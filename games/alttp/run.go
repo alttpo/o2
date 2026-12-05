@@ -632,7 +632,7 @@ func (g *Game) readMainComplete(rsps []snes.Response) {
 
 		// log module changes regardless of syncing:
 		if g.lastModule != moduleStaging || g.lastSubModule != submoduleStaging {
-			g.log.Printf("alttp: local: module [$%02x,$%02x]\n", moduleStaging, submoduleStaging)
+			//g.log.Printf("alttp: local: module [$%02x,$%02x]\n", moduleStaging, submoduleStaging)
 			if moduleStaging <= 0x05 && g.lastModule > 0x05 {
 				// back at the title, file select or loading screens; a different game may be loaded so re-read small
 				// key counts without attributing any changes to the local player and re-adopt the group's counts:
