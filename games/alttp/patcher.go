@@ -169,19 +169,29 @@ func (p *Patcher) Patch() (err error) {
 	// identify the ROM before it is modified:
 	signature := makePatchSignature(p.rom.Contents)
 
+	if _, patched := readPatchSignature(p.rom); patched {
+		return fmt.Errorf("ROM is already patched by o2; select the original ROM")
+	}
 	if !isROMSpanFree(p.rom, patchSignatureSpan) {
 		return fmt.Errorf("ROM at $%06x, where o2 writes its patch signature, is in use", patchSignatureSpan.start)
 	}
-	// the routines go in patchRegion, in the second MiB of the ROM (see freerom.go):
+	// the routines go in an empty bank in the second MiB of the ROM (see freerom.go):
 	if err = expandROM(p.rom); err != nil {
 		return
 	}
-	if !isPatchRegionEmpty(p.rom) {
-		return fmt.Errorf("ROM at $%06x..$%06x, where o2 writes its routines, is in use", patchRegion.start, patchRegion.end-1)
+	var patchRegion romSpan
+	if patchRegion, err = findPatchRegion(p.rom); err != nil {
+		return
 	}
+	log.Printf("alttp: patch: o2's routines go in bank $%02X\n", patchRegion.start>>16)
 
 	// patch header to expand SRAM size:
 	hdr := &p.rom.Header
+	// the patch region is in the second MiB, which a header with a smaller ROM size (alttp-allhallows-eve says 1 MiB in
+	// a 2 MiB ROM) may make a device mirror the first MiB over; 1024 << $0B = 2 MiB:
+	if hdr.ROMSize < 0x0B {
+		hdr.ROMSize = 0x0B
+	}
 	if hdr.RAMSize < 5 {
 		// 1024 << 5 = 32768 bytes, aka $70:0000-7FFF
 		hdr.RAMSize = 5
@@ -216,7 +226,7 @@ func (p *Patcher) Patch() (err error) {
 		// our init code appends the code it was patched over, so patching a ROM that o2 already patched would make it
 		// call itself:
 		target := uint32(code802F[1]) | uint32(code802F[2])<<8 | uint32(code802F[3])<<16
-		if isFreeROM(target&^0x800000) || (target >= legacyPatchStart && target < legacyPatchEnd) {
+		if isLegacyFreeROM(target) || (target >= legacyPatchStart && target < legacyPatchEnd) {
 			return fmt.Errorf("ROM is already patched by o2; select the original ROM")
 		}
 	}
@@ -246,7 +256,7 @@ func (p *Patcher) Patch() (err error) {
 	}
 	gameModes := frameJSL[1:]
 
-	// the routines and tables written to patchRegion, measured with placeholder addresses and then placed by
+	// the routines and tables written to the patch region, measured with placeholder addresses and then placed by
 	// allocateROM:
 	fns := make(map[romFunction]uint32)
 	fillRomFunctions(p.rom, fns)
@@ -277,7 +287,7 @@ func (p *Patcher) Patch() (err error) {
 	if err = allocateROM([]romSpan{patchRegion}, r.blocks()); err != nil {
 		return
 	}
-	// run the routines from the FastROM mirror of patchRegion; the init code enables FastROM (see emitInit):
+	// run the routines from the FastROM mirror of the patch region; the init code enables FastROM (see emitInit):
 	for _, b := range r.blocks() {
 		b.addr |= fastROMBank
 	}
@@ -552,7 +562,7 @@ func emitPreMain(a *asm.Emitter, gameModes []byte, remoteFrame, manipPending uin
 	a.RTL()
 }
 
-// patchROM is the code the patcher writes to patchRegion, in blocks that allocateROM places there:
+// patchROM is the code the patcher writes to the patch region, in blocks that allocateROM places there:
 type patchROM struct {
 	// the code at $00:802F that the init code runs after its own:
 	code802F []byte

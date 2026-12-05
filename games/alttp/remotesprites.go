@@ -1165,7 +1165,7 @@ func (s *remoteSpritesLocal) logRemoteCounts(t *[remoteTableSize]byte, now time.
 }
 
 // remoteBodyOK reports whether the patched ROM has the NMI hooks that upload the parts' tiles: JSLs into the ROM the
-// patcher puts its routines in (isFreeROM).
+// patcher puts its routines in (isPatchROM).
 func (g *Game) remoteBodyOK() bool {
 	for _, addr := range []uint32{nmiHookPatchAddr, nmiEarlyPatchAddr} {
 		pak, err := lorom.BusAddressToPak(addr)
@@ -1174,7 +1174,7 @@ func (g *Game) remoteBodyOK() bool {
 		}
 		c := g.rom.Contents[pak : pak+4]
 		target := uint32(c[1]) | uint32(c[2])<<8 | uint32(c[3])<<16
-		if c[0] != 0x22 || !isFreeROM(target) {
+		if c[0] != 0x22 || !isPatchROM(g.rom, target) {
 			return false
 		}
 	}

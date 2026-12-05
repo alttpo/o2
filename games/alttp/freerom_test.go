@@ -28,11 +28,22 @@ func TestFreeROM_Tables(t *testing.T) {
 			}
 		})
 	}
-	if patchRegion.start&0xFFFF != 0x8000 || (patchRegion.end-1)>>16 != patchRegion.start>>16 {
-		t.Errorf("patchRegion $%06x..$%06x is not the ROM of one bank", patchRegion.start, patchRegion.end)
+	if patchRegionBanks[0] != defaultPatchRegion.start>>16 {
+		t.Errorf("first patch region bank $%02X; expected $%02X", patchRegionBanks[0], defaultPatchRegion.start>>16)
 	}
-	if pak, _ := lorom.BusAddressToPak(patchRegion.end - 1); pak >= patchedROMSize || pak < 0x10_0000 {
-		t.Errorf("patchRegion is not in the second MiB of a patched ROM")
+	seen := make(map[uint32]bool)
+	for _, b := range patchRegionBanks {
+		if seen[b] {
+			t.Errorf("bank $%02X is tried twice", b)
+		}
+		seen[b] = true
+		s := bankROM(b)
+		if pak, _ := lorom.BusAddressToPak(s.end - 1); pak >= patchedROMSize || pak < 0x10_0000 {
+			t.Errorf("bank $%02X is not in the second MiB of a patched ROM", b)
+		}
+	}
+	if len(seen) != 0x20 {
+		t.Errorf("%d banks tried; expected all $20 banks of the second MiB", len(seen))
 	}
 }
 
@@ -72,6 +83,11 @@ func TestPatcher_WritesOnlyFreeROM(t *testing.T) {
 	files := []string{"alttp-jp-vanilla.sfc", "alttp-us.sfc", "alttpr - NoGlitches-standard-ganon_ry08z8Q5y5.sfc"}
 	dr, _ := filepath.Glob("DR_*.sfc")
 	files = append(files, dr...)
+	// a ROM hack with code and data in bank $3C:
+	hacks := map[string]bool{"alttp-allhallows-eve.sfc": true}
+	for f := range hacks {
+		files = append(files, f)
+	}
 
 	for _, fileName := range files {
 		t.Run(fileName, func(t *testing.T) {
@@ -87,6 +103,20 @@ func TestPatcher_WritesOnlyFreeROM(t *testing.T) {
 
 			if err = NewPatcher(rom).Patch(); err != nil {
 				t.Fatal(err)
+			}
+			patchRegion, ok := patchedRegion(rom)
+			if !ok {
+				t.Fatal("no patch region found in the patched ROM")
+			}
+			if !hacks[fileName] && patchRegion != defaultPatchRegion {
+				t.Errorf("patch region $%06x; expected $%06x", patchRegion.start, defaultPatchRegion.start)
+			}
+			if pak, _ := lorom.BusAddressToPak(patchRegion.start); int(pak) < len(original) {
+				for _, b := range original[pak : pak+patchRegion.size()] {
+					if b != 0x00 && b != 0xFF {
+						t.Fatalf("patch region $%06x was not empty in the original ROM", patchRegion.start)
+					}
+				}
 			}
 			if len(rom.Contents) != patchedROMSize {
 				t.Fatalf("patched ROM is $%x bytes; expected $%x", len(rom.Contents), patchedROMSize)
@@ -140,7 +170,7 @@ func TestPatcher_WritesOnlyFreeROM(t *testing.T) {
 				}
 			}
 
-			// every routine is in patchRegion: the hooks call into it:
+			// every routine is in the patch region: the hooks call into it:
 			for _, hook := range []uint32{0x00802F, 0x008056, nmiEarlyPatchAddr, nmiHookPatchAddr, nmiFollowerPatchAddr, nmiFollowerBottomPatchAddr} {
 				pak, _ := lorom.BusAddressToPak(hook)
 				target := uint32(rom.Contents[pak+1]) | uint32(rom.Contents[pak+2])<<8 | uint32(rom.Contents[pak+3])<<16
@@ -157,21 +187,45 @@ func TestPatcher_WritesOnlyFreeROM(t *testing.T) {
 	}
 }
 
-// TestPatcher_RefusesUsedPatchRegion checks that a 2 MiB ROM with something in patchRegion is not patched.
-func TestPatcher_RefusesUsedPatchRegion(t *testing.T) {
+// TestPatcher_SkipsUsedPatchRegion checks that a 2 MiB ROM with something in bank $3C is patched in the next empty
+// bank, and that one without an empty bank in its second MiB is not patched.
+func TestPatcher_SkipsUsedPatchRegion(t *testing.T) {
 	contents, err := os.ReadFile("alttp-jp-vanilla.sfc")
 	if err != nil {
 		t.Skipf("ROM not available: %v", err)
 	}
-	expanded := make([]byte, patchedROMSize)
-	copy(expanded, contents)
-	pak, _ := lorom.BusAddressToPak(patchRegion.start + 0x123)
-	expanded[pak] = 0x42
-	rom, err := snes.NewROM("hack.sfc", expanded)
-	if err != nil {
+	newHack := func(used ...uint32) *snes.ROM {
+		expanded := make([]byte, patchedROMSize)
+		copy(expanded, contents)
+		for _, b := range used {
+			pak, _ := lorom.BusAddressToPak(bankROM(b).start + 0x123)
+			expanded[pak] = 0x42
+		}
+		rom, err := snes.NewROM("hack.sfc", expanded)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rom
+	}
+
+	rom := newHack(0x3C, 0x3E)
+	if err = NewPatcher(rom).Patch(); err != nil {
 		t.Fatal(err)
 	}
-	if err = NewPatcher(rom).Patch(); err == nil {
-		t.Error("expected an error patching a ROM that uses the patch region")
+	if s, ok := patchedRegion(rom); !ok || s != bankROM(0x3D) {
+		t.Errorf("patch region $%06x (%v); expected $3D8000", s.start, ok)
+	}
+	// the NMI hooks call into the patch region:
+	g := &Game{rom: rom}
+	if !g.remoteBodyOK() {
+		t.Error("remoteBodyOK is false for a ROM patched in bank $3D")
+	}
+
+	var all []uint32
+	for b := uint32(0x20); b < 0x40; b++ {
+		all = append(all, b)
+	}
+	if err = NewPatcher(newHack(all...)).Patch(); err == nil {
+		t.Error("expected an error patching a ROM without an empty bank")
 	}
 }

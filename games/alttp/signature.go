@@ -125,8 +125,9 @@ func computePatchVersion() (v [4]byte) {
 		remoteTileRowMax,
 		remoteTileRowSize,
 	})
-	// the ROM the routines are placed in, and the size of the patched ROM:
-	_ = binary.Write(h, binary.LittleEndian, [3]uint32{patchRegion.start, patchRegion.end, patchedROMSize})
+	// the ROM the routines are placed in unless a ROM hack uses it, and the size of the patched ROM; the bank
+	// findPatchRegion takes for a ROM only depends on the ROM, whose CRC32 is in the signature:
+	_ = binary.Write(h, binary.LittleEndian, [3]uint32{defaultPatchRegion.start, defaultPatchRegion.end, patchedROMSize})
 
 	// the code, with placeholder ROM addresses:
 	r := &patchROM{

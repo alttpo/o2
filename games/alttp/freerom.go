@@ -10,18 +10,22 @@ import (
 
 // Patch ROM
 //
-// The patcher writes all of its routines and tables to patchRegion, the first half of bank $3C ($3C:8000..$3C:FFFF),
-// in a ROM of 2 MiB. Vanilla US 1.0 and JP 1.0 ROMs are 1 MiB; the patcher expands them to 2 MiB (expandROM), the way
-// randomizers do. Randomizers are built from the JP 1.0 ROM and are already 2 MiB.
+// The patcher writes all of its routines and tables to a patch region: one bank's ROM ($xx:8000..$xx:FFFF) in the
+// second MiB of a ROM of 2 MiB that holds only $00 or $FF bytes (findPatchRegion). Vanilla US 1.0 and JP 1.0 ROMs are
+// 1 MiB; the patcher expands them to 2 MiB (expandROM), the way randomizers do. Randomizers are built from the JP 1.0
+// ROM and are already 2 MiB.
 //
-// Bank $3C is in a gap of banks ($38..$3E) that no z3randomizer variant writes to, checked against the sources of
-// z3randomizer (master, v32.0), its door randomizer branches (DRMain, DRVolatile, DRUnstable), cassidoxa's fork and
+// The patch region is bank $3C (defaultPatchRegion) whenever it is empty, which it is in vanilla ROMs and in all the
+// randomizers: $3C is in a gap of banks ($38..$3E) that no z3randomizer variant writes to, checked against the sources
+// of z3randomizer (master, v32.0), its door randomizer branches (DRMain, DRVolatile, DRUnstable), cassidoxa's fork and
 // Archipelago's (main, doors), the `org`s in their asm and the addresses the generators (ALttPEntranceRandomizer,
 // ALttPDoorRandomizer, Archipelago) write to, and against randomized ROMs, which have only $00 in those banks. The
 // randomizers use banks $20..$24, $27..$29, $2B, $2F..$35 (z3randomizer's code and tables, door randomizer's tables,
-// key drop shuffle), $26, $36 and $37 (Enemizer) and $3F (sprite swap, door randomizer's pot shuffle); new code tends to
-// be added after those, so $3C has room on either side. The patcher refuses a ROM whose patchRegion holds anything but
-// $00 or $FF bytes.
+// key drop shuffle), $26, $36 and $37 (Enemizer) and $3F (sprite swap, door randomizer's pot shuffle). ROM hacks
+// without a source to check against may use bank $3C (alttp-allhallows-eve has code and data there); for those, the
+// patcher takes the first empty bank of the rest of that gap, from $3E down, and then of the other banks of the second
+// MiB, from $3F down. A bank that holds only $00 or $FF is taken to be unused: a hack has no reason to keep 32 KiB of
+// one value in ROM. The patcher refuses a ROM without an empty bank.
 //
 // The free sections of the JP 1.0 and US 1.0 ROMs below are where earlier versions of the patch put their routines;
 // they are only used to recognize ROMs that those versions patched. They come from the `FREE ROM` comments and their
@@ -98,18 +102,48 @@ var freeROMUS10 = []romSpan{
 	{0x1FFF4E, 0x200000},
 }
 
-// patchRegion is where the patcher writes its routines and tables; see the comment above:
-var patchRegion = romSpan{0x3C8000, 0x3D0000}
+// defaultPatchRegion is the patch region whenever it is empty; see the comment above:
+var defaultPatchRegion = bankROM(0x3C)
 
-// fastROMBank is ORed into the bus addresses of the routines in patchRegion: they run from its mirror in banks $80+,
-// which MEMSEL ($420D) makes FastROM.
+// bankROM is the ROM of bank, $bank:8000..$bank:FFFF:
+func bankROM(bank uint32) romSpan { return romSpan{bank<<16 | 0x8000, (bank + 1) << 16} }
+
+// patchRegionBanks are the banks findPatchRegion tries, in order; see the comment above:
+var patchRegionBanks = func() (banks []uint32) {
+	banks = append(banks, defaultPatchRegion.start>>16)
+	for b := uint32(0x3E); b >= 0x38; b-- {
+		if b != defaultPatchRegion.start>>16 {
+			banks = append(banks, b)
+		}
+	}
+	for b := uint32(0x3F); b >= 0x20; b-- {
+		if b < 0x38 || b > 0x3E {
+			banks = append(banks, b)
+		}
+	}
+	return
+}()
+
+// findPatchRegion returns the first bank of patchRegionBanks whose ROM holds only $00 or $FF bytes in a ROM of
+// patchedROMSize.
+func findPatchRegion(rom *snes.ROM) (romSpan, error) {
+	for _, b := range patchRegionBanks {
+		if s := bankROM(b); isROMSpanEmpty(rom, s) {
+			return s, nil
+		}
+	}
+	return romSpan{}, fmt.Errorf("no empty bank in ROM banks $20..$3F to put o2's routines in")
+}
+
+// fastROMBank is ORed into the bus addresses of the routines in the patch region: they run from its mirror in banks
+// $80+, which MEMSEL ($420D) makes FastROM.
 const fastROMBank = 0x80_0000
 
-// patchedROMSize is the size of a patched ROM: patchRegion is in its second MiB.
+// patchedROMSize is the size of a patched ROM: the patch region is in its second MiB.
 const patchedROMSize = 0x20_0000
 
 // expandROM expands a ROM smaller than patchedROMSize to patchedROMSize, with the ROM repeated in the added space as
-// the SNES mirrors it, and patchRegion filled with $FF. It sets the ROM size in the header (which it doesn't write).
+// the SNES mirrors it, and defaultPatchRegion filled with $FF. It sets the ROM size in the header (which it doesn't write).
 func expandROM(rom *snes.ROM) error {
 	n := len(rom.Contents)
 	if n >= patchedROMSize {
@@ -123,11 +157,11 @@ func expandROM(rom *snes.ROM) error {
 		copy(contents[o:], rom.Contents)
 	}
 	rom.Contents = contents
-	pak, err := lorom.BusAddressToPak(patchRegion.start)
+	pak, err := lorom.BusAddressToPak(defaultPatchRegion.start)
 	if err != nil {
 		return err
 	}
-	for i := range rom.Contents[pak : pak+patchRegion.size()] {
+	for i := range rom.Contents[pak : pak+defaultPatchRegion.size()] {
 		rom.Contents[pak+uint32(i)] = 0xFF
 	}
 	// 1024 << $0B = 2 MiB:
@@ -135,13 +169,13 @@ func expandROM(rom *snes.ROM) error {
 	return nil
 }
 
-// isPatchRegionEmpty reports whether patchRegion is in the ROM and holds only $00 or $FF bytes.
-func isPatchRegionEmpty(rom *snes.ROM) bool {
-	pak, err := lorom.BusAddressToPak(patchRegion.start)
-	if err != nil || int(pak+patchRegion.size()) > len(rom.Contents) {
+// isROMSpanEmpty reports whether s is in the ROM and holds only $00 or $FF bytes.
+func isROMSpanEmpty(rom *snes.ROM, s romSpan) bool {
+	pak, err := lorom.BusAddressToPak(s.start)
+	if err != nil || int(pak+s.size()) > len(rom.Contents) {
 		return false
 	}
-	for _, b := range rom.Contents[pak : pak+patchRegion.size()] {
+	for _, b := range rom.Contents[pak : pak+s.size()] {
 		if b != 0x00 && b != 0xFF {
 			return false
 		}
@@ -149,11 +183,11 @@ func isPatchRegionEmpty(rom *snes.ROM) bool {
 	return true
 }
 
-// isFreeROM reports whether addr is where o2's routines are: in patchRegion, or in a free section of the JP 1.0 or US
-// 1.0 ROM, where earlier versions of the patch put them.
-func isFreeROM(addr uint32) bool {
+// isLegacyFreeROM reports whether addr is in a free section of the JP 1.0 or US 1.0 ROM, where earlier versions of the
+// patch put their routines, or in defaultPatchRegion, where versions before findPatchRegion put them.
+func isLegacyFreeROM(addr uint32) bool {
 	addr &^= fastROMBank
-	if patchRegion.contains(addr) {
+	if defaultPatchRegion.contains(addr) {
 		return true
 	}
 	for _, spans := range [][]romSpan{freeROMJP10, freeROMUS10} {
@@ -164,6 +198,33 @@ func isFreeROM(addr uint32) bool {
 		}
 	}
 	return false
+}
+
+// patchedRegion returns the patch region of a ROM that o2 patched: the bank of the init code that the JSL (or JML) at
+// $00:802F calls, in a ROM with the patch signature; ok is false for any other ROM.
+func patchedRegion(rom *snes.ROM) (s romSpan, ok bool) {
+	if _, ok = readPatchSignature(rom); !ok {
+		return
+	}
+	pak, err := lorom.BusAddressToPak(0x00802F)
+	if err != nil || int(pak)+4 > len(rom.Contents) {
+		return romSpan{}, false
+	}
+	c := rom.Contents[pak : pak+4]
+	if c[0] != 0x22 && c[0] != 0x5C {
+		return romSpan{}, false
+	}
+	target := (uint32(c[1]) | uint32(c[2])<<8 | uint32(c[3])<<16) &^ fastROMBank
+	return bankROM(target >> 16), true
+}
+
+// isPatchROM reports whether addr is where o2 put its routines in a ROM it patched: in its patch region
+// (patchedRegion), or where earlier versions of the patch put them (isLegacyFreeROM).
+func isPatchROM(rom *snes.ROM, addr uint32) bool {
+	if s, ok := patchedRegion(rom); ok && s.contains(addr&^fastROMBank) {
+		return true
+	}
+	return isLegacyFreeROM(addr)
 }
 
 // isROMSpanFree reports whether all the bytes of s are $FF in the ROM.
@@ -180,7 +241,7 @@ func isROMSpanFree(rom *snes.ROM, s romSpan) bool {
 	return true
 }
 
-// romBlock is a routine or table the patcher writes to patchRegion.
+// romBlock is a routine or table the patcher writes to the patch region.
 type romBlock struct {
 	name string
 	size uint32
