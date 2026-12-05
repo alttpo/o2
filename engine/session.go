@@ -185,6 +185,8 @@ func (s *Session) createGame(rom *snes.ROM, factory games.Factory, unpatched []b
 
 	s.gameLock.Lock()
 	if old := s.game; old != nil {
+		// the old game's watcher below then leaves the "game" view model to the new game:
+		s.game = nil
 		s.gameLock.Unlock()
 		s.logf("session: createGame: stop game\n")
 		old.Stop()
@@ -193,7 +195,6 @@ func (s *Session) createGame(rom *snes.ROM, factory games.Factory, unpatched []b
 
 	s.logf("session: createGame: create new game\n")
 	game := factory.NewGame(rom)
-	s.game = game
 	gameConfig, hasConfig := s.gamesConfig[game.Name()]
 	s.gameLock.Unlock()
 
@@ -226,6 +227,17 @@ func (s *Session) createGame(rom *snes.ROM, factory games.Factory, unpatched []b
 	}
 	// debug mode is every player's, whatever the game's configuration says:
 	game.Notify("debugMode", s.root.DebugMode())
+
+	// only now let others (view model updates, the old game's watcher) see the game: before its Reset it has no local
+	// player, and the server view model's Notify("team") panicked on it:
+	s.gameLock.Lock()
+	if s.closed.Load() {
+		// closed while the game was set up; it never starts (Stop would wait for a loop that never ran):
+		s.gameLock.Unlock()
+		return
+	}
+	s.game = game
+	s.gameLock.Unlock()
 
 	go func() {
 		defer func() {
