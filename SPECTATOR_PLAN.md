@@ -413,9 +413,11 @@ in parallel and a slow one never holds up the others.
   connection and spectator setting, so the socket takes `?p=<id>` (the first player without it) and opens the view on
   that player's game; views 1..8 are per player. The Spectate views are one section of the page, below the selected
   player's tab and its map, not part of a tab: it is served by one local player's game (a spectator, else one connected
-  to the server, else the first with ALTTP loaded) and adds that player's id, so each view's socket is open once
+  to the server, else one with its SNES connected, else the first with ALTTP loaded) and adds that player's id, so each view's socket is open once
   whichever tab is selected. (In each tab, switching tabs reopened every view, and a second socket for an open view
   is refused with 409, which left the views black.)
+  The grid lists the local players with a SNES connected, whether or not they're connected to the server (their
+  views are drawn from their own games, `peerSelfNamed`), and hides those without one, even when the server lists them.
 - **Per view, three goroutines**:
   1. *Wake*: subscribes to snapshot changes (2b) of its player and of the players in that location, and coalesces
      them into a "dirty" flag.

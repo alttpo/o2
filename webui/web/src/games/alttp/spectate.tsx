@@ -286,20 +286,31 @@ function SpectateView({session, view, p, aspect, scale, expanded, hidden, onExpa
 }
 
 // the group's players a view can show, in index order: the server hides spectators. Every local player of this o2
-// (locals: each local player's view model) is drawn from what it sends, as the others' views draw it, and marked
-// local; one out of a group (not connected, or not joined yet) is its "game/self" and comes first. The players the
-// players list leaves out as they've sent nothing for a while ("game/away": in the file select, say) are in the group
-// all the same, and their views show them:
+// (locals: each local player's view model) with a SNES connected is drawn from what its own game sends, as the
+// others' views draw it, and marked local, whether or not it is connected to the server; one the watcher's group
+// doesn't list (not connected, not joined yet, or in another group) comes first. A local player without a SNES isn't
+// shown, even when the server lists it. The players the players list leaves out as they've sent nothing for a while
+// ("game/away": in the file select, say) are in the group all the same, and their views show them:
 function watchable(vm: ViewModel, locals: ViewModel[]): any[] {
-    const localNames = new Set(locals.map(l => l.server?.playerName?.trim()).filter(n => n));
+    const nameOf = (l: ViewModel) => (l.server?.playerName?.trim() || "") as string;
+    const localNames = new Set(locals.map(nameOf).filter(n => n));
+    const playing = locals.filter(l => l.snes?.isConnected && nameOf(l));
+    const playingNames = new Set(playing.map(nameOf));
     const listed = (vm["game/players"] || []) as any[];
     const away = ((vm["game/away"] || []) as any[]).filter((a: any) => !listed.some((p: any) => p.index === a.index));
     const players = [...listed, ...away]
         .filter((p: any) => p.index >= 0 && !p.incompatible && p.name)
+        .filter((p: any) => !localNames.has(p.name) || playingNames.has(p.name))
         .sort((a: any, b: any) => a.index - b.index)
         .map((p: any) => localNames.has(p.name) ? {...p, local: true} : p);
-    const selves = locals.map(l => l["game/self"] as any)
-        .filter(self => self?.name && !players.some((p: any) => p.name === self.name));
+    // the local players the group doesn't list, as their own games see them: out of a group (game/self), else
+    // themselves in their own players list:
+    const selves = playing.map(l => {
+        const name = nameOf(l);
+        const self = (l["game/self"] as any) ??
+            ((l["game/players"] || []) as any[]).find((p: any) => p.name === name);
+        return self?.name ? {...self, index: -1, local: true} : {index: -1, local: true, name, location: 0};
+    }).filter(self => !players.some((p: any) => p.name === self.name));
     return [...selves, ...players];
 }
 
@@ -399,11 +410,12 @@ export function SpectatePage({vm, locals, session, onViews}: {
 const watchOthersKey = "o2.alttp.watchOthers";
 
 // watcherOf picks the local player whose game serves the views: a spectator first, then a player connected to the
-// server, then any, among those with ALTTP loaded; null when none has:
+// server, then one with its SNES connected, then any, among those with ALTTP loaded; null when none has:
 function watcherOf(vm: ViewModel, ids: string[]): { id: string, vm: ViewModel } | null {
     const all = alttpSessions(vm, ids);
     return all.find(w => w.vm.server?.spectator)
         ?? all.find(w => w.vm.server?.isConnected)
+        ?? all.find(w => w.vm.snes?.isConnected)
         ?? all[0]
         ?? null;
 }
