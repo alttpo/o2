@@ -2,6 +2,7 @@ import {GameALTTPViewModel, GameViewProps} from "../viewmodel";
 import {NotificationHistory} from "../notificationhistory";
 import {useEffect, useRef, useState} from "preact/hooks";
 import {Fragment} from "preact";
+import {createPortal} from "preact/compat";
 import {setField} from "../util";
 import {WorldMap} from "./alttpmap";
 import {DebugSections} from "./alttp/debugsections";
@@ -197,7 +198,9 @@ export function GameViewALTTP({ch, vm, highlight}: GameViewProps) {
                         : "Offline: forget this client's own game state and run timer; does not reset the console/emulator; asks first"}
                     onClick={e => setConfirmReset(true)}>Reset</button>
         </div>
-        {confirmReset && (
+        {/* in document.body: the game's panel has a backdrop-filter, which makes a position: fixed backdrop inside it
+            cover the panel (centered in the whole page) rather than the window */}
+        {confirmReset && createPortal(
             <div class="confirm-backdrop" onClick={e => { if (e.target === e.currentTarget) { setConfirmReset(false); } }}>
                 <div class="confirm-reset rounded darken padded" role="alertdialog" aria-modal="true"
                      aria-labelledby="confirm-reset-title" aria-describedby="confirm-reset-body">
@@ -224,7 +227,8 @@ export function GameViewALTTP({ch, vm, highlight}: GameViewProps) {
                         <button type="button" class="confirm-danger" onClick={e => resetForEveryone()}>{online ? "Reset for everyone" : "Reset my state"}</button>
                     </div>
                 </div>
-            </div>
+            </div>,
+            document.body
         )}
         <div style="grid-column: 1">
             <h5>Sync:</h5>
