@@ -41,12 +41,26 @@ The tag message is exactly the version string.
 
 Gather changes since the previous tag: `git log --no-merges --format='%h %s%n%b' <prev>..<version>` (and look at diffs when a subject is unclear).
 
-Write a bulleted list of **player-facing** changes only:
+Describe **player-facing** changes only, grouped under three headings in this order:
 
+```md
+## New
+- ...
+
+## Updates
+- ...
+
+## Fixes
+- ...
+```
+
+- **New**: features that did not exist in the previous release. **Updates**: changes to features that existed in the previous release. **Fixes**: bugs that existed in the previous release. Leave out a heading that has no bullets.
+- Describe only the net difference from the previous tagged release. A feature added since the last release goes under New as it ships now; its later fixes and tweaks in the same span are part of that bullet, not separate Updates or Fixes. Leave out anything added and then reverted or removed, temporary changes, and fixes to bugs that never shipped in a release.
+- Leave out debug-mode features and anything only visible in debug mode entirely; players should not learn of them from the notes.
 - One brief line per bullet, no sub-bullets, no commit hashes, no file/function names, no internal details (refactors, CI, tests, dependency bumps, docs, tooling are omitted entirely).
-- Order: new features first, then changes to existing features, then bug fixes. No headings or blank lines between groups; just one continuous bulleted list in that order.
 - Merge commits that describe the same change into one bullet. Write in plain language a player would understand (e.g. "Bombed and dashed walls opened by another player now open for you too").
-- If nothing player-facing changed, say so in a single bullet.
+- Do not use the word "own" where it is redundant with a possessive ("their own server connection" → "their server connection", "the randomizer's own HUD" → "the randomizer's HUD"). Keep it only where it does real work.
+- If nothing player-facing changed, say so in a single bullet with no headings.
 
 Show the draft to the user, then apply:
 
