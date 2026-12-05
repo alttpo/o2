@@ -2,6 +2,7 @@ package alttp
 
 import (
 	"fmt"
+	"o2/engine"
 	"o2/games/alttp/spectate"
 	"o2/interfaces"
 	"o2/util"
@@ -32,19 +33,13 @@ func (g *Game) NotifyView() {
 }
 
 func (g *Game) ClearNotificationHistory() {
-	viewModels := g.viewModels
-	if viewModels == nil {
-		return
+	if viewModels := g.viewModels; viewModels != nil {
+		engine.ClearNotificationHistory(viewModels)
 	}
-
-	viewModels.NotifyView("game/notification/history", make([]string, 0, 200))
 }
 
-// TimestampedNotification is json serializable
-type TimestampedNotification struct {
-	Timestamp string `json:"t"`
-	Message   string `json:"m"`
-}
+// TimestampedNotification is an entry of the notification history:
+type TimestampedNotification = engine.TimestampedNotification
 
 func (g *Game) PushNotification(notification string) {
 	g.Notifications.Publish(notification)
@@ -54,34 +49,14 @@ func (g *Game) PushNotification(notification string) {
 		return
 	}
 
-	// record history of Notifications:
-	historyVM, ok := viewModels.GetViewModel("game/notification/history")
-	if !ok {
-		historyVM = make([]TimestampedNotification, 0, 200)
-	}
-
-	history, ok := historyVM.([]TimestampedNotification)
-	if !ok {
-		history = make([]TimestampedNotification, 0, 200)
-	}
-
-	// prepend timestamp
-	b := make([]byte, 0, len("2006-01-02 15:04:05.000 - ")+len(notification))
+	// the server's time if connected, else this client's:
+	var timestamp string
 	if g.getQueue() != nil && !g.lastServerTime.IsZero() {
-		b = append(b, 'S')
-		b = g.lastServerTime.AppendFormat(b, "2006-01-02 15:04:05.000")
+		timestamp = string(g.lastServerTime.AppendFormat([]byte{'S'}, "2006-01-02 15:04:05.000"))
 	} else {
-		b = append(b, 'C')
-		b = time.Now().AppendFormat(b, "2006-01-02 15:04:05.000")
+		timestamp = engine.ClientTimestamp(time.Now())
 	}
-	timestampedNotification := TimestampedNotification{
-		Timestamp: string(b),
-		Message:   notification,
-	}
-
-	// append the notification:
-	history = append(history, timestampedNotification)
-	viewModels.NotifyView("game/notification/history", history)
+	engine.AppendNotification(viewModels, timestamp, notification)
 }
 
 type PlayerViewModel struct {

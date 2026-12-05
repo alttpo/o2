@@ -189,6 +189,11 @@ type ROMBootCommand struct{ v *ROMViewModel }
 func (ce *ROMBootCommand) CreateArgs() interfaces.CommandArgs { return nil }
 func (ce *ROMBootCommand) Execute(_ interfaces.CommandArgs) (err error) {
 	s := ce.v.s
+	defer func() {
+		if err != nil {
+			s.notifyError(fmt.Sprintf("could not load the ROM on the SNES: %v", err))
+		}
+	}()
 	root := s.root
 	rom := root.patchedROM()
 	if rom == nil {

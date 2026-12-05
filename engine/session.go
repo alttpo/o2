@@ -11,6 +11,7 @@ import (
 	"o2/util"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // Session is one local player: a SNES device, a connection to the server as a player of its own, and a game. Its view
@@ -177,6 +178,16 @@ func (s *Session) saveConfiguration(config *SessionConfiguration) bool {
 func (s *Session) setStatus(msg string) {
 	s.logf("notify: %s\n", msg)
 	s.SetViewModel("status", msg)
+}
+
+// notifyError shows msg in the session's status and in its notification history, which the web UI shows with or
+// without a game.
+func (s *Session) notifyError(msg string) {
+	s.setStatus(msg)
+	if s.closed.Load() {
+		return
+	}
+	AppendNotification(s, ClientTimestamp(time.Now()), msg)
 }
 
 // createGame stops the session's game, if any, and starts a new one with the patched ROM.

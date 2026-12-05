@@ -8,6 +8,7 @@ import SNESView from "./snesview";
 import ROMView, {PatchView} from "./romview";
 import ServerView from "./serverview";
 import GameView from "./gameview";
+import {NotificationHistory} from "./notificationhistory";
 import DebugApp from "./games/alttp/debugview";
 import {CommandHandler, ConnectionLost, sessionIds, sessionViewModel, useConnection} from "./connection";
 import {useState} from "preact/hooks";
@@ -95,9 +96,14 @@ function PlayerPage({ch, vm, highlight}: TopLevelProps & { highlight?: Map<strin
 
             <hr/>
 
-            {vm.game?.isCreated && (
+            {vm.game?.isCreated ? (
                 <div class="content flex-1">
                     <GameView ch={ch} vm={vm} highlight={highlight}/>
+                </div>
+            ) : vm["game/notification/history"]?.length > 0 && (
+                // without a game, why loading or patching the ROM failed:
+                <div class="content flex-1">
+                    <NotificationHistory vm={vm}/>
                 </div>
             )}
         </div>

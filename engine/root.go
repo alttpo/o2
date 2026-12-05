@@ -375,9 +375,10 @@ version: 1.%d
 	// determine if ROM is recognizable as a game we provide support for:
 	allFactories := games.Factories()
 	factories := make([]games.Factory, 0, len(allFactories))
+	whyNots := make([]string, 0, len(allFactories))
 	for _, f := range allFactories {
 		if ok, whyNot := f.IsROMSupported(rom); !ok {
-			r.setStatus(whyNot)
+			whyNots = append(whyNots, whyNot)
 			continue
 		}
 		factories = append(factories, f)
@@ -386,12 +387,12 @@ version: 1.%d
 
 	if len(factories) == 0 {
 		// unrecognized ROM
-		r.setStatus("ROM is not compatible with any game providers")
+		r.notifyError(fmt.Sprintf("could not load ROM '%s': it is not a ROM of a supported game: %s", rom.Name, strings.Join(whyNots, "; ")))
 		return nil
 	} else if len(factories) > 1 {
 		// more than one game type matches ROM
 		// TODO: could loop through factories and filter by CanPlay
-		r.setStatus("ROM matches more than one game provider")
+		r.notifyError(fmt.Sprintf("could not load ROM '%s': it matches more than one game provider", rom.Name))
 		return nil
 	}
 
@@ -400,7 +401,7 @@ version: 1.%d
 	// check if the ROM is supported:
 	ok, reason := factory.CanPlay(rom)
 	if !ok {
-		r.setStatus(fmt.Sprintf("ROM not supported: %s", reason))
+		r.notifyError(fmt.Sprintf("could not load ROM '%s': ROM not supported: %s", rom.Name, reason))
 		return nil
 	}
 
@@ -411,9 +412,8 @@ version: 1.%d
 	// attempt to patch the ROM file:
 	patcher := factory.Patcher(rom)
 	if err := patcher.Patch(); err != nil {
-		err = fmt.Errorf("error patching ROM: %w", err)
 		log.Printf("root: romselected: patcher: %v\n", err)
-		r.setStatus(err.Error())
+		r.notifyError(fmt.Sprintf("could not patch ROM '%s': %v", rom.Name, err))
 		return nil
 	}
 
@@ -447,10 +447,10 @@ func (r *Root) unpatchedROM() []byte {
 	return append([]byte(nil), r.unpatchedRomContents...)
 }
 
-// setStatus sets the status of every session.
-func (r *Root) setStatus(msg string) {
+// notifyError shows msg in the status and notification history of every session.
+func (r *Root) notifyError(msg string) {
 	for _, s := range r.Sessions() {
-		s.setStatus(msg)
+		s.notifyError(msg)
 	}
 }
 
@@ -598,6 +598,7 @@ func (r *Root) loadROMConfiguration(config *ROMConfiguration) {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		log.Printf("root: loadConfiguration: ReadFile('%s') failed: %v\n", path, err)
+		r.notifyError(fmt.Sprintf("could not load the last ROM '%s': %v", config.Name, err))
 		return
 	}
 
@@ -615,6 +616,7 @@ func (r *Root) romDataProvided(romImage []byte) error {
 
 	rom, err := snes.NewROM(name, romImage)
 	if err != nil {
+		r.notifyError(fmt.Sprintf("could not load ROM '%s': %v", name, err))
 		return err
 	}
 	return r.ROMSelected(rom)

@@ -2,12 +2,14 @@ package engine
 
 import (
 	"encoding/json"
+	"fmt"
 	"net"
 	"o2/games"
 	"o2/interfaces"
 	"o2/snes"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -153,13 +155,21 @@ func (testFactory) IsROMSupported(rom *snes.ROM) (bool, string) {
 	}
 	return true, ""
 }
-func (testFactory) CanPlay(*snes.ROM) (bool, string) { return true, "" }
-func (testFactory) Patcher(*snes.ROM) games.Patcher  { return testPatcher{} }
-func (testFactory) NewGame(rom *snes.ROM) games.Game { return &testGame{stopped: make(chan struct{})} }
+func (testFactory) CanPlay(*snes.ROM) (bool, string)    { return true, "" }
+func (testFactory) Patcher(rom *snes.ROM) games.Patcher { return testPatcher{rom} }
+func (testFactory) NewGame(rom *snes.ROM) games.Game    { return &testGame{stopped: make(chan struct{})} }
 
-type testPatcher struct{}
+// testPatcher fails to patch a ROM titled testBadPatchTitle:
+type testPatcher struct{ rom *snes.ROM }
 
-func (testPatcher) Patch() error { return nil }
+const testBadPatchTitle = testGameName + " BADPATCH"
+
+func (p testPatcher) Patch() error {
+	if string(p.rom.Header.Title[:len(testBadPatchTitle)]) == testBadPatchTitle {
+		return fmt.Errorf("no room for the patch")
+	}
+	return nil
+}
 
 type testGame struct {
 	lock       sync.Mutex
@@ -230,8 +240,13 @@ func init() {
 
 // testROM returns the contents of a ROM the fake game plays.
 func testROM() []byte {
+	return testROMTitled(testGameName)
+}
+
+// testROMTitled returns the contents of a ROM with the given title.
+func testROMTitled(title string) []byte {
 	b := make([]byte, 0x10000)
-	copy(b[0x7FC0:], testGameName)
+	copy(b[0x7FC0:], title)
 	return b
 }
 
@@ -508,4 +523,49 @@ func TestLoadTwoLocalPlayers(t *testing.T) {
 	if !r.DebugMode() || !sessionGame(t, sessions[1]).getDebugMode() {
 		t.Errorf("debug mode %v, player 2's game %v; want both on", r.DebugMode(), sessionGame(t, sessions[1]).getDebugMode())
 	}
+}
+
+// TestROMErrorsNotified checks that the errors of loading and patching a ROM are in every player's notification
+// history, with or without a game.
+func TestROMErrorsNotified(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
+	r := NewRoot()
+	r.SetConfigName("romerrors")
+	r.Init()
+	command(t, r, "sessions", "add", nil)
+	sessions := r.Sessions()
+
+	last := func(s *Session) string {
+		v, _ := s.GetViewModel(NotificationHistoryView)
+		h, _ := v.([]TimestampedNotification)
+		if len(h) == 0 {
+			return ""
+		}
+		return h[len(h)-1].Message
+	}
+	expect := func(when, want string) {
+		t.Helper()
+		for _, s := range sessions {
+			if m := last(s); !strings.Contains(m, want) {
+				t.Errorf("%s: player %s's last notification %q; want one with %q", when, s.id, m, want)
+			}
+		}
+	}
+
+	command(t, r, "p/1/rom", "name", map[string]string{"name": "other.sfc"})
+	command(t, r, "p/1/rom", "data", testROMTitled("OTHER GAME"))
+	expect("unsupported ROM", "could not load ROM 'other.sfc': it is not a ROM of a supported game: not a test ROM")
+
+	command(t, r, "p/1/rom", "name", map[string]string{"name": "bad.sfc"})
+	command(t, r, "p/1/rom", "data", testROMTitled(testBadPatchTitle))
+	expect("patch failure without a game", "could not patch ROM 'bad.sfc': no room for the patch")
+
+	// with a game, the next failure goes to the same history:
+	command(t, r, "p/1/rom", "name", map[string]string{"name": "test.sfc"})
+	command(t, r, "p/1/rom", "data", testROM())
+	sessionGame(t, sessions[0])
+	command(t, r, "p/1/rom", "name", map[string]string{"name": "bad2.sfc"})
+	command(t, r, "p/1/rom", "data", testROMTitled(testBadPatchTitle))
+	expect("patch failure with a game", "could not patch ROM 'bad2.sfc': no room for the patch")
 }

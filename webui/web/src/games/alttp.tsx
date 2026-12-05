@@ -1,13 +1,11 @@
-import {GameALTTPViewModel, GameViewProps, TimestampedNotification} from "../viewmodel";
-import {useEffect, useLayoutEffect, useRef, useState} from "preact/hooks";
+import {GameALTTPViewModel, GameViewProps} from "../viewmodel";
+import {NotificationHistory} from "../notificationhistory";
+import {useEffect, useRef, useState} from "preact/hooks";
 import {Fragment} from "preact";
 import {setField} from "../util";
 import {WorldMap} from "./alttpmap";
 import {DebugSections} from "./alttp/debugsections";
 import {warpOp, WarpTarget} from "./alttp/warpmap";
-
-// localStorage key of the height the user resized the notification history to:
-const historyHeightKey = "o2.alttp.notificationHistoryHeight";
 
 // timingTitle describes a player's run timing verification and flags, for a tooltip.
 function timingTitle(p: any): string {
@@ -73,17 +71,6 @@ export function GameViewALTTP({ch, vm, highlight}: GameViewProps) {
     const [syncTunicColor, setsyncTunicColor] = useState(true);
     const [syncSprites, setsyncSprites] = useState(true);
 
-    const [notifHistory, setNotifHistory] = useState([] as TimestampedNotification[]);
-    const historyTextarea = useRef<HTMLDivElement>(null);
-    // the height the user resized the notification history to, kept in this browser:
-    const [historyHeight] = useState(() => {
-        try {
-            return parseInt(window.localStorage.getItem(historyHeightKey) || "", 10) || 0;
-        } catch {
-            return 0;
-        }
-    });
-
     const [showASM, set_showASM] = useState(false);
     const asmTextAreaRef = useRef(null);
 
@@ -119,40 +106,6 @@ export function GameViewALTTP({ch, vm, highlight}: GameViewProps) {
         setsyncTunicColor(game.syncTunicColor);
         setsyncSprites(game.syncSprites);
     }, [game]);
-
-    useEffect(() => {
-        let history = vm["game/notification/history"] as TimestampedNotification[];
-        if (!history) {
-            history = [];
-        }
-        setNotifHistory(history);
-    }, [vm["game/notification/history"]]);
-
-    useLayoutEffect(() => {
-        // scroll to bottom:
-        if (historyTextarea.current) {
-            historyTextarea.current.scrollTop = historyTextarea.current.scrollHeight;
-        }
-    }, [vm["game/notification/history"]]);
-
-    useEffect(() => {
-        const el = historyTextarea.current;
-        if (!el || typeof ResizeObserver === "undefined") return;
-        let last = el.offsetHeight;
-        const ro = new ResizeObserver(() => {
-            // every element is box-sizing: border-box, so offsetHeight is the inline height to restore:
-            const height = el.offsetHeight;
-            if (height === last || height === 0) return;
-            last = height;
-            try {
-                window.localStorage.setItem(historyHeightKey, height.toString());
-            } catch {
-                // the height is only a convenience
-            }
-        });
-        ro.observe(el);
-        return () => ro.disconnect();
-    }, []);
 
     useEffect(() => {
         setrunTimer(vm["game/run/timer"]);
@@ -226,16 +179,7 @@ export function GameViewALTTP({ch, vm, highlight}: GameViewProps) {
         // a spectator plays no game of its own: no player's controls, only the updates and the map (the page shows
         // the views of the players below):
         return <div style="display: grid; min-width: 30em; width: 100%; grid-row-gap: 0.5em">
-            <div>
-                <div>updates:</div>
-                <div ref={historyTextarea}
-                     class="notification-history"
-                     style={historyHeight ? `height: ${historyHeight}px` : ""}>
-                    {notifHistory.map((h, index) => (<Fragment key={index}>
-                        <span><span style="font-family: monospace; font-size: 0.8rem">{h.t}</span>&nbsp;&ndash;&nbsp;{h.m}</span>
-                    </Fragment>))}
-                </div>
-            </div>
+            <NotificationHistory vm={vm}/>
             <WorldMap vm={vm} debug={false} target={null} setTarget={setWarpTarget} warp={() => {}} session={ch.sessionId}
                       highlight={highlight}/>
         </div>;
@@ -552,14 +496,7 @@ export function GameViewALTTP({ch, vm, highlight}: GameViewProps) {
             }
         </div>
         <div style="grid-column: 1 / -1; margin-top: 0.5em">
-            <div>updates:</div>
-            <div ref={historyTextarea}
-                 class="notification-history"
-                 style={historyHeight ? `height: ${historyHeight}px` : ""}>
-                {notifHistory.map((h, index) => (<Fragment key={index}>
-                    <span><span style="font-family: monospace; font-size: 0.8rem">{h.t}</span>&nbsp;&ndash;&nbsp;{h.m}</span>
-                </Fragment>))}
-            </div>
+            <NotificationHistory vm={vm}/>
         </div>
         <div style="grid-column: 1 / -1; margin-top: 0.5em">
             <DebugSections ch={ch} vm={vm} warpTarget={warpTarget} setWarpTarget={setWarpTarget}/>
