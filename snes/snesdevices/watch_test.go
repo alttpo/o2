@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/alttpo/snes-devices/remex/remexsim"
+	"github.com/alttpo/snes-devices/drivers/fxpakpro/fxpaksim"
 
 	"o2/snes"
 )
@@ -17,34 +17,36 @@ var initOnce sync.Once
 
 func initDrivers() { initOnce.Do(Init) }
 
-func TestQueue_NoWatchWithoutRemex(t *testing.T) {
+func TestQueue_NoWatchWithoutSupport(t *testing.T) {
 	_, q := openFake(t)
 	rw, ok := q.(snes.ReadWatcher)
 	if !ok {
 		t.Fatal("queue should implement snes.ReadWatcher")
 	}
 	if rw.CanWatchReads() {
-		t.Fatal("a device without Remex can't watch")
+		t.Fatal("a device without watches can't watch")
 	}
 }
 
-// TestQueue_WatchReads watches memory on a simulated Remex device over TCP (no hardware) with ALTTP's NMI handshake:
+// TestQueue_WatchReads watches memory on a simulated FX Pak Pro over TCP (no hardware) with ALTTP's NMI handshake:
 // the "NMI" sets the counter to 1, the "main loop" writes the frame's data and clears it; the watch must fire once per
 // frame, after the data is written.
 func TestQueue_WatchReads(t *testing.T) {
 	initDrivers()
 
-	sim, err := remexsim.Listen("127.0.0.1:0")
+	sim, err := fxpaksim.Listen("127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer sim.Close()
+	// Frame counts frames in a byte of its own; the handshake below sets the watched byte itself:
+	sim.SetCounter(0xF5FFFF)
 
-	d, ok := snes.DriverByName("remex")
+	d, ok := snes.DriverByName("fxpaktcp")
 	if !ok {
-		t.Fatal("no remex driver")
+		t.Fatal("no fxpaktcp driver")
 	}
-	q, err := d.Open(&DeviceDescriptor{Uri: "remex://" + sim.Addr()})
+	q, err := d.Open(&DeviceDescriptor{Uri: "fxpaktcp://" + sim.Addr()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,6 +56,9 @@ func TestQueue_WatchReads(t *testing.T) {
 	if !ok || !rw.CanWatchReads() {
 		t.Fatal("the simulated device should watch memory")
 	}
+	if regions, budget := q.(snes.WatchLimiter).WatchLimits(); regions != 256 || budget == 0 {
+		t.Fatalf("watch limits: %d regions, %d bytes per frame", regions, budget)
+	}
 
 	const counter = 0xF50012
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -62,9 +67,9 @@ func TestQueue_WatchReads(t *testing.T) {
 	// frames:
 	go func() {
 		for frame := byte(1); ctx.Err() == nil; frame++ {
-			sim.Update(func(mem []byte) { mem[counter] = 1 })
+			sim.Frame(func(mem []byte) { mem[counter] = 1 })
 			time.Sleep(2 * time.Millisecond)
-			sim.Update(func(mem []byte) {
+			sim.Frame(func(mem []byte) {
 				mem[0xF50100], mem[0xF50101], mem[0xF50102] = frame, frame, frame
 				mem[0xE00010] = ^frame
 				mem[counter] = 0
@@ -109,19 +114,20 @@ func TestQueue_WatchReads(t *testing.T) {
 	}
 }
 
-// TestQueue_SRAMAutoSave turns a simulated Remex device's auto-save off, syncs SRAM, and checks that closing the
+// TestQueue_SRAMAutoSave turns a simulated FX Pak Pro's auto-save off, syncs SRAM, and checks that closing the
 // queue turns auto-save back to the device's configuration.
 func TestQueue_SRAMAutoSave(t *testing.T) {
 	initDrivers()
 
-	sim, err := remexsim.Listen("127.0.0.1:0")
+	sim, err := fxpaksim.Listen("127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer sim.Close()
+	sim.SetSRAM(true)
 
-	d, _ := snes.DriverByName("remex")
-	q, err := d.Open(&DeviceDescriptor{Uri: "remex://" + sim.Addr()})
+	d, _ := snes.DriverByName("fxpaktcp")
+	q, err := d.Open(&DeviceDescriptor{Uri: "fxpaktcp://" + sim.Addr()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,19 +146,22 @@ func TestQueue_SRAMAutoSave(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	const opAutoSave, opSyncSRAM = 0x02, 0x03
+	const opSRAM = 0x14
 	st := sim.Stats()
-	if st.Requests[opAutoSave] != 2 {
-		t.Errorf("expected auto-save set twice (off, then back to the configuration); got %d", st.Requests[opAutoSave])
+	if st.Commands[opSRAM] != 3 {
+		t.Errorf("expected 3 SRAM commands (auto-save off, sync, back to the configuration); got %d", st.Commands[opSRAM])
 	}
-	if st.Requests[opSyncSRAM] != 1 {
-		t.Errorf("expected 1 SRAM sync; got %d", st.Requests[opSyncSRAM])
+	if st.SRAMSyncs != 1 {
+		t.Errorf("expected 1 SRAM sync; got %d", st.SRAMSyncs)
+	}
+	if sim.AutoSave()&2 != 0 {
+		t.Errorf("auto-save still overridden: state %#x", sim.AutoSave())
 	}
 }
 
 func TestQueue_SRAMAutoSaveUnsupported(t *testing.T) {
 	_, q := openFake(t)
 	if err := q.(snes.SRAMSaver).DisableSRAMAutoSave(); err == nil {
-		t.Fatal("a device without Remex can't turn auto-save off")
+		t.Fatal("a device without SRAM control can't turn auto-save off")
 	}
 }

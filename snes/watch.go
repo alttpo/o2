@@ -3,7 +3,7 @@ package snes
 import "context"
 
 // ReadWatcher is implemented by queues whose device can read memory by itself every time the SNES finishes a frame
-// (an FX Pak Pro, or an emulator, that speaks Remex). The data arrives once per frame, without polling, so it is never
+// (an FX Pak Pro with the USB protocol extensions, or an emulator of one). The data arrives once per frame, without polling, so it is never
 // read twice in the same frame nor misses one, unless the host falls behind.
 type ReadWatcher interface {
 	// CanWatchReads reports whether the device supports WatchReads. The first call may talk to the device; the
@@ -18,8 +18,16 @@ type ReadWatcher interface {
 	WatchReads(ctx context.Context, counter uint32, counterBits, counterPhase uint8, reads []Read, deliver func(rsps []Response, skipped uint32) error) error
 }
 
+// WatchLimiter is implemented by ReadWatchers that know their device's limits on watches, which all its clients
+// share.
+type WatchLimiter interface {
+	// WatchLimits reports how many regions of up to 256 bytes all watches together can read, and about how many
+	// bytes per frame the device can send; zero for unknown.
+	WatchLimits() (maxRegions, frameBudget int)
+}
+
 // SRAMSaver is implemented by queues whose device writes the game's SRAM to its save file by itself (auto-save) and
-// lets the host turn that off and write it when it chooses (Remex).
+// lets the host turn that off and write it when it chooses (an FX Pak Pro with the USB protocol extensions).
 type SRAMSaver interface {
 	// DisableSRAMAutoSave turns the device's auto-save off until the queue closes, which turns it back to the
 	// device's configuration.

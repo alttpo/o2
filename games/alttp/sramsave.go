@@ -8,8 +8,8 @@ import (
 	"o2/snes"
 )
 
-// SRAM saves on devices that write the game's SRAM to its save file by themselves (snes.SRAMSaver: an FX Pak Pro or
-// an emulator that speaks Remex).
+// SRAM saves on devices that write the game's SRAM to its save file by themselves (snes.SRAMSaver: an FX Pak Pro
+// with the USB protocol extensions, or an emulator of one).
 //
 // Such a device notices SRAM changes by checksumming all of the cart's SRAM in its main loop, every quarter second
 // or so, and o2's patch makes ALTTP's SRAM 32 KiB and o2 writes into it every frame: each checksum keeps the device

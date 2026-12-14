@@ -40,9 +40,10 @@ type Queue struct {
 	closeOnce sync.Once
 	closed    chan struct{}
 
-	// whether the device supports memory watches (Remex), once known:
+	// whether the device supports memory watches, and its limits, once known:
 	watchOnce sync.Once
 	canWatch  bool
+	watchInfo devices.WatchInfo
 
 	// whether DisableSRAMAutoSave turned the device's auto-save off:
 	autoSaveOff atomic.Bool
@@ -61,8 +62,8 @@ func (q *Queue) Closed() <-chan struct{} { return q.closed }
 
 func (q *Queue) Close() (err error) {
 	q.closeOnce.Do(func() {
-		// leave the device saving the game by itself again (on an FX Pak Pro the Remex session, and the override
-		// with it, may outlive o2's connection):
+		// leave the device saving the game by itself again (the override may outlive o2's connection, as on an
+		// FX Pak Pro until its port closes):
 		if q.autoSaveOff.Load() {
 			ctx, cancel := context.WithTimeout(context.Background(), sramCommandTimeout)
 			if _, _, err := q.dev.SetSRAMAutoSave(ctx, sni.SRAMAutoSaveMode_SRAMAutoSaveFollowConfig); err != nil {
@@ -96,23 +97,33 @@ func (q *Queue) MakeWriteCommands(reqs []snes.Write, batchComplete snes.Completi
 	return snes.CommandSequence{{Command: &writeCommand{reqs: reqs}, Completion: batchComplete}}
 }
 
-// watchProbeTimeout bounds asking the device whether it supports watches; a device without Remex answers at once.
+// watchProbeTimeout bounds asking the device whether it supports watches; a device without them answers at once.
 const watchProbeTimeout = 5 * time.Second
 
 func (q *Queue) CanWatchReads() bool {
 	q.watchOnce.Do(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), watchProbeTimeout)
 		defer cancel()
-		info, err := q.dev.RemexInfo(ctx)
+		info, err := q.dev.WatchInfo(ctx)
 		if err != nil {
 			log.Printf("%s: memory watches unavailable: %v\n", q.name, err)
 			return
 		}
-		q.canWatch = info.MaxWatches > 0
-		log.Printf("%s: memory watches available: %v (Remex v%d, firmware %#08x, %d watches, %d regions)\n",
-			q.name, q.canWatch, info.ProtocolVersion, info.FirmwareVersion, info.MaxWatches, info.MaxWatchRegions)
+		q.canWatch = info.MaxWatchers > 0 && info.MaxRegions > 0
+		q.watchInfo = info
+		log.Printf("%s: memory watches available: %v (%d watchers, %d regions, %d bytes per frame)\n",
+			q.name, q.canWatch, info.MaxWatchers, info.MaxRegions, info.FrameBudget)
 	})
 	return q.canWatch
+}
+
+// WatchLimits reports the device's watch limits, which all its clients share; zero until CanWatchReads found
+// watches available.
+func (q *Queue) WatchLimits() (maxRegions, frameBudget int) {
+	if !q.CanWatchReads() {
+		return 0, 0
+	}
+	return q.watchInfo.MaxRegions, q.watchInfo.FrameBudget
 }
 
 func (q *Queue) WatchReads(ctx context.Context, counter uint32, counterBits, counterPhase uint8, reads []snes.Read, deliver func(rsps []snes.Response, skipped uint32) error) error {

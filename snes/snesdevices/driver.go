@@ -15,7 +15,6 @@ import (
 	"github.com/alttpo/snes-devices/drivers/fxpakpro"
 	"github.com/alttpo/snes-devices/drivers/mock"
 	"github.com/alttpo/snes-devices/drivers/qusb2snes"
-	"github.com/alttpo/snes-devices/drivers/remex"
 	"github.com/alttpo/snes-devices/drivers/retroarch"
 	"github.com/alttpo/snes-devices/drivers/sniclient"
 	"github.com/alttpo/snes-devices/protos/sni"
@@ -27,7 +26,7 @@ import (
 // these).
 var o2Names = map[string]string{
 	"fxpakpro":  "fxpakpro",
-	"remex":     "remex",
+	"fxpaktcp":  "fxpaktcp",
 	"ra":        "retroarch",
 	"emunwa":    "emunwa",
 	"qusb2snes": "qusb2snes",
@@ -38,7 +37,7 @@ var o2Names = map[string]string{
 // o2DisplayOrder is the order o2 lists drivers in, by o2 name.
 var o2DisplayOrder = map[string]int{
 	"fxpakpro":  0,
-	"remex":     1,
+	"fxpaktcp":  1,
 	"emunwa":    2,
 	"sni":       3,
 	"qusb2snes": 4,
@@ -51,7 +50,7 @@ func Init() {
 	devconfig.Set(newO2Config())
 
 	fxpakpro.DriverInit()
-	remex.DriverInit()
+	fxpakpro.TCPDriverInit()
 	retroarch.DriverInit()
 	emunwa.DriverInit()
 	qusb2snes.DriverInit()
@@ -118,7 +117,7 @@ func (dd *DeviceDescriptor) GetDisplayName() string {
 }
 
 // MatchesId matches the ids o2's previous drivers used for the same device: the serial port (fxpakpro), the host
-// address (retroarch, remex), the device URI known to SNI (sni), the device name (qusb2snes) and "mock".
+// address (retroarch, fxpaktcp), the device URI known to SNI (sni), the device name (qusb2snes) and "mock".
 func (dd *DeviceDescriptor) MatchesId(id string) bool {
 	if id == "" {
 		return false

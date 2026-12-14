@@ -11,8 +11,8 @@ import (
 	"o2/util"
 )
 
-// Frame-synchronous reads with a memory watch, on devices that support them (snes.ReadWatcher: an FX Pak Pro or an
-// emulator that speaks Remex).
+// Frame-synchronous reads with a memory watch, on devices that support them (snes.ReadWatcher: an FX Pak Pro with
+// the USB protocol extensions, or an emulator of one).
 //
 // Without a watch, sendReads polls: every 8 msec it submits the reads readMainComplete asked for, so several reads
 // can land in the same game frame (readMainComplete then ignores all but the first) and frames can be missed. A
@@ -37,8 +37,9 @@ const (
 	// how long after the last watch event the polling reads take over again; a few frames:
 	watchStale = 100 * time.Millisecond
 
-	// bounds on the union of reads the watch reads every frame: an FX Pak Pro sends 8 KiB per frame and has a pool
-	// of 256 regions for all its watches:
+	// bounds on the union of reads the watch reads every frame: an FX Pak Pro sends about 9 KiB per frame and has a
+	// pool of 256 regions for all its watches. A device that reports smaller limits (snes.WatchLimiter) gets two
+	// thirds of its frame budget and half its regions, leaving the rest to other clients and other reads:
 	watchMaxBytes   = 6 * 1024
 	watchMaxRegions = 128
 
@@ -68,9 +69,11 @@ func (r *watchRegion) covers(read *snes.Read) bool {
 
 // readWatch is the game's memory watch state.
 type readWatch struct {
-	// the union of reads the next registration of the watch reads:
-	mu      sync.Mutex
-	regions []watchRegion
+	// the union of reads the next registration of the watch reads, and its bounds (0: watchMaxRegions and
+	// watchMaxBytes):
+	mu                   sync.Mutex
+	regions              []watchRegion
+	maxRegions, maxBytes int
 
 	// when the last event came, in UnixNano; 0 when none came since the watch was registered:
 	lastEvent atomic.Int64
@@ -142,7 +145,7 @@ func (w *readWatch) add(reads []snes.Read, now time.Time) {
 
 	grown := append([]watchRegion(nil), w.regions...)
 	grown = appendUncovered(grown, reads, now)
-	if !withinWatchBounds(grown) {
+	if !withinWatchBounds(grown, w.maxRegions, w.maxBytes) {
 		grown = appendUncovered(nil, reads, now)
 	}
 	w.regions = grown
@@ -166,15 +169,37 @@ func appendUncovered(regions []watchRegion, reads []snes.Read, now time.Time) []
 	return regions
 }
 
-func withinWatchBounds(regions []watchRegion) bool {
-	if len(regions) > watchMaxRegions {
+func withinWatchBounds(regions []watchRegion, maxRegions, maxBytes int) bool {
+	if maxRegions <= 0 {
+		maxRegions = watchMaxRegions
+	}
+	if maxBytes <= 0 {
+		maxBytes = watchMaxBytes
+	}
+	if len(regions) > maxRegions {
 		return false
 	}
 	total := 0
 	for _, r := range regions {
 		total += int(r.size)
 	}
-	return total <= watchMaxBytes
+	return total <= maxBytes
+}
+
+// setBounds sets the union's bounds from the device's limits (0 for unknown).
+func (w *readWatch) setBounds(maxRegions, frameBudget int) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.maxRegions, w.maxBytes = watchMaxRegions, watchMaxBytes
+	if maxRegions > 0 {
+		w.maxRegions = min(w.maxRegions, max(1, maxRegions/2))
+	}
+	if frameBudget > 0 {
+		w.maxBytes = min(w.maxBytes, max(0xFF, frameBudget*2/3))
+	}
+	if !withinWatchBounds(w.regions, w.maxRegions, w.maxBytes) {
+		w.regions = nil
+	}
 }
 
 // watchReads runs the watch on q until ctx ends. It returns at once when q's device can't watch memory.
@@ -188,6 +213,11 @@ func (g *Game) watchReads(ctx context.Context, q snes.Queue) {
 	rw, ok := q.(snes.ReadWatcher)
 	if !ok || !rw.CanWatchReads() {
 		return
+	}
+	if wl, ok := q.(snes.WatchLimiter); ok {
+		g.watch.setBounds(wl.WatchLimits())
+	} else {
+		g.watch.setBounds(0, 0)
 	}
 	g.log.Printf("alttp: watch: reading once per frame with a memory watch\n")
 	defer g.watch.lastEvent.Store(0)

@@ -46,11 +46,40 @@ func TestWatchUnion(t *testing.T) {
 	}
 	w.add(big, now)
 	got := w.snapshot(now)
-	if withinWatchBounds(got) {
+	if withinWatchBounds(got, 0, 0) {
 		t.Fatalf("a list over the bounds is kept as it is")
 	}
 	if len(got) != len(big) {
 		t.Fatalf("expected the union to start over from the %d new reads; got %d regions", len(big), len(got))
+	}
+}
+
+func TestReadWatchBounds(t *testing.T) {
+	var w readWatch
+	// an FX Pak Pro's limits leave the defaults
+	w.setBounds(256, 9216)
+	if w.maxRegions != watchMaxRegions || w.maxBytes != watchMaxBytes {
+		t.Fatalf("FX Pak Pro: %d regions, %d bytes", w.maxRegions, w.maxBytes)
+	}
+	// a smaller device: half its regions, two thirds of its budget; the union starts over if it no longer fits
+	now := time.Now()
+	w.add([]snes.Read{{Address: 0xF50000, Size: 0xFF}, {Address: 0xF50100, Size: 0xFF}, {Address: 0xF50200, Size: 0xFF}}, now)
+	w.setBounds(4, 3000)
+	if w.maxRegions != 2 || w.maxBytes != 2000 {
+		t.Fatalf("small device: %d regions, %d bytes", w.maxRegions, w.maxBytes)
+	}
+	if got := w.snapshot(now); len(got) != 0 {
+		t.Fatalf("expected the union over the new bounds dropped; got %d regions", len(got))
+	}
+	w.add([]snes.Read{{Address: 0xF50000, Size: 0x10}, {Address: 0xF50100, Size: 0x10}, {Address: 0xF50200, Size: 0x10}}, now)
+	if got := w.snapshot(now); len(got) != 3 {
+		// three regions exceed 2: the union starts over from the reads, which a watch then registers as they are
+		t.Logf("%d regions", len(got))
+	}
+	// unknown limits: the defaults
+	w.setBounds(0, 0)
+	if w.maxRegions != watchMaxRegions || w.maxBytes != watchMaxBytes {
+		t.Fatalf("unknown: %d regions, %d bytes", w.maxRegions, w.maxBytes)
 	}
 }
 

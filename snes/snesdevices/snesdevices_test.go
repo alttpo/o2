@@ -19,9 +19,11 @@ import (
 
 // fakeDevice records requests and serves memory reads and writes.
 type fakeDevice struct {
-	// the Remex methods panic, except RemexInfo, which reports them unimplemented:
-	devices.DeviceRemex
-	devices.RemexFilesystem
+	// the watch, SRAM and extended file methods panic, except WatchInfo and SetSRAMAutoSave, which report them
+	// unimplemented:
+	devices.DeviceMemoryWatch
+	devices.DeviceSRAM
+	devices.DeviceFilesystemExt
 
 	lock     sync.Mutex
 	memory   []byte // 16 MiB, made by newFakeDevice
@@ -114,12 +116,12 @@ func (d *fakeDevice) NWACommand(context.Context, string, string, []byte) ([]map[
 	return nil, nil, nil
 }
 
-func (d *fakeDevice) RemexInfo(context.Context) (devices.RemexInfo, error) {
-	return devices.RemexInfo{}, errors.New("fake: no Remex")
+func (d *fakeDevice) WatchInfo(context.Context) (devices.WatchInfo, error) {
+	return devices.WatchInfo{}, errors.New("fake: no watches")
 }
 
 func (d *fakeDevice) SetSRAMAutoSave(context.Context, sni.SRAMAutoSaveMode) (bool, bool, error) {
-	return false, false, errors.New("fake: no Remex")
+	return false, false, errors.New("fake: no SRAM control")
 }
 
 type fakeDriver struct {
@@ -353,7 +355,7 @@ func TestInit_RegistersO2Drivers(t *testing.T) {
 	}
 
 	// listed in o2's order every time:
-	expected := []string{"fxpakpro", "remex", "emunwa", "sni", "qusb2snes", "retroarch"}
+	expected := []string{"fxpakpro", "fxpaktcp", "emunwa", "sni", "qusb2snes", "retroarch"}
 	for attempt := 0; attempt < 20; attempt++ {
 		var names []string
 		for _, nd := range snes.Drivers() {
