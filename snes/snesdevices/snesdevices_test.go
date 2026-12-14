@@ -353,7 +353,7 @@ func TestInit_RegistersO2Drivers(t *testing.T) {
 	}
 
 	// listed in o2's order every time:
-	expected := []string{"fxpakpro", "emunwa", "sni", "qusb2snes", "retroarch"}
+	expected := []string{"fxpakpro", "remex", "emunwa", "sni", "qusb2snes", "retroarch"}
 	for attempt := 0; attempt < 20; attempt++ {
 		var names []string
 		for _, nd := range snes.Drivers() {

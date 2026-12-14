@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/alttpo/snes-devices/drivers/fxpakpro/remexsim"
+	"github.com/alttpo/snes-devices/remex/remexsim"
 
 	"o2/snes"
 )
@@ -40,11 +40,11 @@ func TestQueue_WatchReads(t *testing.T) {
 	}
 	defer sim.Close()
 
-	d, ok := snes.DriverByName("fxpakpro")
+	d, ok := snes.DriverByName("remex")
 	if !ok {
-		t.Fatal("no fxpakpro driver")
+		t.Fatal("no remex driver")
 	}
-	q, err := d.Open(&DeviceDescriptor{Uri: "fxpakpro://" + sim.Addr()})
+	q, err := d.Open(&DeviceDescriptor{Uri: "remex://" + sim.Addr()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,8 +120,8 @@ func TestQueue_SRAMAutoSave(t *testing.T) {
 	}
 	defer sim.Close()
 
-	d, _ := snes.DriverByName("fxpakpro")
-	q, err := d.Open(&DeviceDescriptor{Uri: "fxpakpro://" + sim.Addr()})
+	d, _ := snes.DriverByName("remex")
+	q, err := d.Open(&DeviceDescriptor{Uri: "remex://" + sim.Addr()})
 	if err != nil {
 		t.Fatal(err)
 	}
