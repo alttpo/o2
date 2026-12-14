@@ -19,8 +19,12 @@ import (
 
 // fakeDevice records requests and serves memory reads and writes.
 type fakeDevice struct {
+	// the Remex methods panic, except RemexInfo, which reports them unimplemented:
+	devices.DeviceRemex
+	devices.RemexFilesystem
+
 	lock     sync.Mutex
-	memory   [0x1000000]byte
+	memory   []byte // 16 MiB, made by newFakeDevice
 	reads    []devices.MemoryReadRequest
 	readErr  error
 	closed   bool
@@ -28,6 +32,8 @@ type fakeDevice struct {
 	ops      []string
 	files    map[string][]byte
 }
+
+func newFakeDevice() *fakeDevice { return &fakeDevice{memory: make([]byte, 0x1000000)} }
 
 func (d *fakeDevice) Close() error      { d.lock.Lock(); d.closed = true; d.lock.Unlock(); return nil }
 func (d *fakeDevice) URI() *url.URL     { return &url.URL{Scheme: "fake", Opaque: "dev"} }
@@ -108,6 +114,14 @@ func (d *fakeDevice) NWACommand(context.Context, string, string, []byte) ([]map[
 	return nil, nil, nil
 }
 
+func (d *fakeDevice) RemexInfo(context.Context) (devices.RemexInfo, error) {
+	return devices.RemexInfo{}, errors.New("fake: no Remex")
+}
+
+func (d *fakeDevice) SetSRAMAutoSave(context.Context, sni.SRAMAutoSaveMode) (bool, bool, error) {
+	return false, false, errors.New("fake: no Remex")
+}
+
 type fakeDriver struct {
 	dev  *fakeDevice
 	caps []sni.DeviceCapability
@@ -126,7 +140,7 @@ func (f *fakeDriver) HasCapabilities(capabilities ...sni.DeviceCapability) (bool
 
 func openFake(t *testing.T, caps ...sni.DeviceCapability) (*fakeDevice, snes.Queue) {
 	t.Helper()
-	dev := &fakeDevice{}
+	dev := newFakeDevice()
 	d := &Driver{name: "fake", drv: &fakeDriver{dev: dev, caps: caps}}
 
 	descs, err := d.Detect()
@@ -185,7 +199,7 @@ func (f *uriDriver) Device(uri *url.URL) devices.AutoCloseableDevice {
 }
 
 func TestDriver_OpenUsesDetectedURI(t *testing.T) {
-	f := &uriDriver{fakeDriver: fakeDriver{dev: &fakeDevice{}}, uri: url.URL{Scheme: "fxpakpro", Host: ".", Path: "COM4"}}
+	f := &uriDriver{fakeDriver: fakeDriver{dev: newFakeDevice()}, uri: url.URL{Scheme: "fxpakpro", Host: ".", Path: "COM4"}}
 	d := &Driver{name: "fxpakpro", drv: f}
 
 	descs, err := d.Detect()
@@ -330,7 +344,7 @@ func TestConfig(t *testing.T) {
 }
 
 func TestInit_RegistersO2Drivers(t *testing.T) {
-	Init()
+	initDrivers()
 
 	for _, name := range []string{"mock", "luabridge", "proxy", "ra"} {
 		if _, ok := snes.DriverByName(name); ok {

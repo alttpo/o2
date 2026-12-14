@@ -7,6 +7,7 @@ import (
 	"log"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/alttpo/snes-devices/devices"
@@ -38,6 +39,13 @@ type Queue struct {
 
 	closeOnce sync.Once
 	closed    chan struct{}
+
+	// whether the device supports memory watches (Remex), once known:
+	watchOnce sync.Once
+	canWatch  bool
+
+	// whether DisableSRAMAutoSave turned the device's auto-save off:
+	autoSaveOff atomic.Bool
 }
 
 func newQueue(name string, dev devices.AutoCloseableDevice) *Queue {
@@ -53,6 +61,17 @@ func (q *Queue) Closed() <-chan struct{} { return q.closed }
 
 func (q *Queue) Close() (err error) {
 	q.closeOnce.Do(func() {
+		// leave the device saving the game by itself again (on an FX Pak Pro the Remex session, and the override
+		// with it, may outlive o2's connection):
+		if q.autoSaveOff.Load() {
+			ctx, cancel := context.WithTimeout(context.Background(), sramCommandTimeout)
+			if _, _, err := q.dev.SetSRAMAutoSave(ctx, sni.SRAMAutoSaveMode_SRAMAutoSaveFollowConfig); err != nil {
+				log.Printf("%s: SRAM auto-save: could not restore it: %v\n", q.name, err)
+			} else {
+				log.Printf("%s: SRAM auto-save: restored to the device's configuration\n", q.name)
+			}
+			cancel()
+		}
 		err = q.dev.Close()
 		close(q.closed)
 	})
@@ -75,6 +94,85 @@ func (q *Queue) MakeReadCommands(reqs []snes.Read, batchComplete snes.Completion
 
 func (q *Queue) MakeWriteCommands(reqs []snes.Write, batchComplete snes.Completion) snes.CommandSequence {
 	return snes.CommandSequence{{Command: &writeCommand{reqs: reqs}, Completion: batchComplete}}
+}
+
+// watchProbeTimeout bounds asking the device whether it supports watches; a device without Remex answers at once.
+const watchProbeTimeout = 5 * time.Second
+
+func (q *Queue) CanWatchReads() bool {
+	q.watchOnce.Do(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), watchProbeTimeout)
+		defer cancel()
+		info, err := q.dev.RemexInfo(ctx)
+		if err != nil {
+			log.Printf("%s: memory watches unavailable: %v\n", q.name, err)
+			return
+		}
+		q.canWatch = info.MaxWatches > 0
+		log.Printf("%s: memory watches available: %v (Remex v%d, firmware %#08x, %d watches, %d regions)\n",
+			q.name, q.canWatch, info.ProtocolVersion, info.FirmwareVersion, info.MaxWatches, info.MaxWatchRegions)
+	})
+	return q.canWatch
+}
+
+func (q *Queue) WatchReads(ctx context.Context, counter uint32, counterBits, counterPhase uint8, reads []snes.Read, deliver func(rsps []snes.Response, skipped uint32) error) error {
+	watch := devices.MemoryWatch{
+		Counter:      q.address(counter),
+		CounterBits:  counterBits,
+		CounterPhase: counterPhase,
+		Reads:        make([]devices.MemoryReadRequest, len(reads)),
+	}
+	for i, r := range reads {
+		watch.Reads[i] = devices.MemoryReadRequest{RequestAddress: q.address(r.Address), Size: int(r.Size)}
+	}
+
+	// stop the watch when the queue closes:
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		select {
+		case <-q.closed:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+
+	return q.dev.WatchMemory(ctx, watch, func(e devices.MemoryWatchEvent) error {
+		if len(e.Responses) != len(reads) {
+			return fmt.Errorf("%s: expected %d watch responses; got %d", q.name, len(reads), len(e.Responses))
+		}
+		rsps := make([]snes.Response, len(reads))
+		for i, r := range reads {
+			rsps[i] = snes.Response{
+				Address: r.Address,
+				Size:    r.Size,
+				Data:    e.Responses[i].Data,
+				Extra:   r.Extra,
+			}
+		}
+		return deliver(rsps, e.Skipped)
+	})
+}
+
+// sramCommandTimeout bounds the SRAM auto-save and sync requests; a sync writes the save file to the SD card.
+const sramCommandTimeout = 5 * time.Second
+
+func (q *Queue) DisableSRAMAutoSave() error {
+	ctx, cancel := context.WithTimeout(context.Background(), sramCommandTimeout)
+	defer cancel()
+	enabled, overridden, err := q.dev.SetSRAMAutoSave(ctx, sni.SRAMAutoSaveMode_SRAMAutoSaveDisable)
+	if err != nil {
+		return err
+	}
+	q.autoSaveOff.Store(true)
+	log.Printf("%s: SRAM auto-save: disabled (enabled %v, overridden %v)\n", q.name, enabled, overridden)
+	return nil
+}
+
+func (q *Queue) SyncSRAM() error {
+	ctx, cancel := context.WithTimeout(context.Background(), sramCommandTimeout)
+	defer cancel()
+	return q.dev.SyncSRAM(ctx)
 }
 
 func queueOf(queue snes.Queue) (*Queue, error) {

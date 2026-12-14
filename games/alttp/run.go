@@ -1,6 +1,7 @@
 package alttp
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -55,16 +56,7 @@ func (g *Game) readSubmit(readQueue []snes.Read) {
 				atomic.StoreInt32(&remaining, -1<<30)
 			}
 
-			g.readResponseLock.Lock()
-			// copy out read responses and clear that queue:
-			rsps := g.readResponse[:]
-			g.readResponse = nil
-			g.readResponseLock.Unlock()
-
-			g.readFinished(err)
-
-			// inform the main loop:
-			g.readComplete <- rsps
+			g.completeReads(err)
 		},
 	)
 
@@ -83,6 +75,38 @@ func (g *Game) readSubmit(readQueue []snes.Read) {
 		return
 	}
 	//log.Printf("alttp: readSubmit: enqueue complete\n")
+}
+
+// completeReads hands the responses collected by the reads' completions to the main loop once a batch of reads is
+// done (or failed).
+func (g *Game) completeReads(err error) {
+	g.readResponseLock.Lock()
+	// copy out read responses and clear that queue:
+	rsps := g.readResponse[:]
+	g.readResponse = nil
+	g.readResponseLock.Unlock()
+
+	g.readFinished(err)
+
+	// inform the main loop:
+	g.readComplete <- rsps
+}
+
+// takeReads takes the highest priority reads readMainComplete asked for, or nil if none are waiting.
+func (g *Game) takeReads() (reads []snes.Read) {
+	g.priorityReadsMu.Lock()
+	defer g.priorityReadsMu.Unlock()
+	for p := range g.priorityReads {
+		reads = g.priorityReads[p]
+		if len(reads) == 0 {
+			continue
+		}
+
+		// clear the read so it doesn't repeat on the next tick:
+		g.priorityReads[p] = nil
+		return reads
+	}
+	return nil
 }
 
 const debugSprites = false
@@ -136,39 +160,44 @@ func (g *Game) sendReads() {
 
 	// every 8 msec prepare to send a batch of read requests:
 	t := time.NewTicker(time.Millisecond * 8)
+	defer t.Stop()
+
+	// a memory watch delivers the reads once per frame instead, on devices that support one (see watch.go); it runs
+	// for as long as the queue stays the same:
+	var watchedQueue snes.Queue
+	stopWatch := func() {}
+	defer func() { stopWatch() }()
 
 sendloop:
 	for {
 		select {
 		case <-t.C:
-			// leave the reads queued while backing off after a failed read:
-			if g.inReadBackoff(time.Now()) {
-				break
+			if q := g.getQueue(); q != watchedQueue {
+				stopWatch()
+				stopWatch = func() {}
+				watchedQueue = q
+				if q != nil {
+					// not waiting for it to end: it may be handing a frame to the main loop, which may have stopped
+					ctx, cancel := context.WithCancel(context.Background())
+					go g.watchReads(ctx, q)
+					stopWatch = cancel
+				}
 			}
 
-			var reads []snes.Read
+			now := time.Now()
+			// leave the reads to the watch while its events arrive:
+			if g.watch.active(now) {
+				break
+			}
+			// leave the reads queued while backing off after a failed read:
+			if g.inReadBackoff(now) {
+				break
+			}
 
 			// submit and clear the highest priority read:
-			g.priorityReadsMu.Lock()
-			for p := range g.priorityReads {
-				reads = g.priorityReads[p]
-				if len(reads) == 0 {
-					continue
-				}
-
-				// clear the read so it doesn't repeat on the next tick:
-				g.priorityReads[p] = nil
-
-				// we have `reads` assigned and need to submit it to the queue:
-				break
-			}
-			g.priorityReadsMu.Unlock()
-
-			if reads != nil {
-				// NOTE: very important to not do this while under g.priorityReadsMu.Lock():
+			if reads := g.takeReads(); reads != nil {
 				g.readSubmit(reads)
 			}
-			break
 		case <-g.stopped:
 			break sendloop
 		}
@@ -632,6 +661,8 @@ func (g *Game) readMainComplete(rsps []snes.Response) {
 
 		// log module changes regardless of syncing:
 		if g.lastModule != moduleStaging || g.lastSubModule != submoduleStaging {
+			// write the save file once the game saved, or in the pause menu (sramsave.go):
+			g.noteModuleForSRAM(g.lastModule, g.lastSubModule, moduleStaging, submoduleStaging)
 			//g.log.Printf("alttp: local: module [$%02x,$%02x]\n", moduleStaging, submoduleStaging)
 			if moduleStaging <= 0x05 && g.lastModule > 0x05 {
 				// back at the title, file select or loading screens; a different game may be loaded so re-read small

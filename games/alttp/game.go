@@ -120,6 +120,11 @@ type Game struct {
 
 	readComplete chan []snes.Response
 
+	// the memory watch that reads once per frame on devices that support one (watch.go):
+	watch readWatch
+	// when the device writes SRAM to the save file, on devices that let o2 choose (sramsave.go):
+	sramSave sramSave
+
 	// readErrLock guards the read failure state, which backs off reads while the SNES returns errors (e.g. while an
 	// emulator has no game loaded) and collapses repeated identical errors in the log:
 	readErrLock      sync.Mutex
