@@ -386,6 +386,14 @@ func addRSPlayer(h *skScenario, name string, x, y uint16) {
 func (h *skScenario) profileFrame(p *cycleProfile, i int) {
 	for j, gs := range h.gs {
 		gs.g.cooldownTime = time.Time{}
+		// a profiled frame steps every instruction and can take longer than remoteSpritesStale of wall-clock time (far
+		// longer under -race), which would make o2 drop every remote player; the frames are 17ms apart in the
+		// scenario's time, so keep the sprites received as fresh as that:
+		for k := range gs.g.players {
+			if s := &gs.g.players[k].Sprites; !s.received.IsZero() {
+				s.received = time.Now()
+			}
+		}
 		if j == i {
 			testCycleProfile = p
 		}
