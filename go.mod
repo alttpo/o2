@@ -5,7 +5,7 @@ go 1.24.0
 require (
 	fyne.io/systray v1.10.0
 	github.com/alttpo/snes v0.0.0-20261123003932-790c3dc89468
-	github.com/alttpo/snes-devices v0.0.0-20261213233216-34f7d18137de
+	github.com/alttpo/snes-devices v0.0.0-20261214144634-7c74aff204a8
 	github.com/gobwas/ws v1.4.0
 	github.com/skratchdot/open-golang v0.0.0-20200116055534-eef842397966
 )
