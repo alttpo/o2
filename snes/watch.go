@@ -11,11 +11,11 @@ type ReadWatcher interface {
 	CanWatchReads() bool
 
 	// WatchReads reads reads every time the byte at counter (an FX Pak Pro address) changes to a value whose low
-	// counterBits bits equal counterPhase (with counterBits 0: on every change), and calls deliver with the
-	// responses, in request order, and with how many such changes were missed since the previous call. It runs until
-	// ctx ends (returning nil), deliver fails (returning its error), or the device fails. The responses' Completion
-	// callbacks are not called.
-	WatchReads(ctx context.Context, counter uint32, counterBits, counterPhase uint8, reads []Read, deliver func(rsps []Response, skipped uint32) error) error
+	// counterBits bits equal counterPhase (with counterBits 0: on every change), and calls deliver with the counter's
+	// value, the responses, in request order, and how many such changes were missed since the previous call. It runs
+	// until ctx ends (returning nil), deliver fails (returning its error), or the device fails. The responses'
+	// Completion callbacks are not called. Several watches of one queue may run at once.
+	WatchReads(ctx context.Context, counter uint32, counterBits, counterPhase uint8, reads []Read, deliver func(value uint8, rsps []Response, skipped uint32) error) error
 }
 
 // WatchLimiter is implemented by ReadWatchers that know their device's limits on watches, which all its clients

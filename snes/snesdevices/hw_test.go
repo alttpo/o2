@@ -39,8 +39,9 @@ func openHW(t *testing.T) snes.Queue {
 	return q
 }
 
-// TestHW_WatchReads watches ALTTP's NMI handshake ($7E0012 changing to 0, as games/alttp/watch.go does) with a 6 KiB
-// union of reads, and checks that every event is a new frame of the game's frame counter ($7E001A).
+// TestHW_WatchReads watches ALTTP's NMI handshake ($7E0012 changing to 0; it runs on an unpatched ROM, unlike
+// games/alttp/watch.go's watches on the patch's counter) with a 6 KiB union of reads, and checks that every event is a
+// new frame of the game's frame counter ($7E001A).
 func TestHW_WatchReads(t *testing.T) {
 	q := openHW(t)
 	defer q.Close()
@@ -71,7 +72,7 @@ func TestHW_WatchReads(t *testing.T) {
 	var skippedTotal uint32
 	var last byte
 	start := time.Now()
-	err := rw.WatchReads(ctx, 0xF50012, 1, 0, reads, func(rsps []snes.Response, skipped uint32) error {
+	err := rw.WatchReads(ctx, 0xF50012, 1, 0, reads, func(_ uint8, rsps []snes.Response, skipped uint32) error {
 		if len(rsps) != len(reads) || rsps[0].Extra != "frame" || rsps[1].Extra != "sram" || len(rsps[1].Data) != 0xF0 {
 			t.Fatalf("unexpected responses: %d", len(rsps))
 		}

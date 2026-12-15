@@ -218,7 +218,8 @@ const (
 	// CPU cycles per scanline, rounded down:
 	rfCyclesPerLine = (1364 - 40 - rfHDMAClocks) / 8
 	// the game's work after preMain returns, until `STZ $12`: PrepareOAMForTransfer with the animated tiles' timers
-	// running out, measured on the US ROM (1,660 cycles), with a margin:
+	// running out, measured on the US ROM (1,660 cycles), and preMain's frame done count before it returns (about
+	// 25), with a margin:
 	rfTailCycles = 1_800
 	// the OAM entries the scan looks at between time checks:
 	rfScanBlock = 16

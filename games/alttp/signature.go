@@ -294,6 +294,8 @@ func (g *Game) setROMStatus(verified bool, status string) (changed bool) {
 	g.log.Printf("alttp: rom: %s\n", status)
 	g.ROMVerified = verified
 	g.ROMStatus = status
+	// the memory watch's counter is the patch's (see watch.go):
+	g.watch.romOK.Store(verified)
 	g.clean = false
 	g.NotifyView()
 	return true

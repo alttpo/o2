@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"sync"
 	"testing"
 	"time"
 
@@ -25,32 +26,35 @@ func TestWatchUnion(t *testing.T) {
 	}
 
 	var w readWatch
-	w.add(reads, now)
-	w.add([]snes.Read{{Address: 0xF5F280, Size: 0xC0}}, now)
-	if got := w.snapshot(now); len(got) != 3 {
-		t.Fatalf("expected the union to grow to 3 regions; got %+v", got)
+	w.add(laneFrame, reads, now)
+	w.add(laneFrame, []snes.Read{{Address: 0xF5F280, Size: 0xC0}}, now)
+	w.add(laneCycle, []snes.Read{{Address: 0xF5F000, Size: 0xFE}}, now)
+	if got := w.snapshot(now); len(got[laneFrame]) != 3 || len(got[laneCycle]) != 1 {
+		t.Fatalf("expected the unions to grow to 3 and 1 regions; got %+v", got)
 	}
 
 	// regions unused for a while are dropped:
 	w.mu.Lock()
-	w.regions[2].lastUsed = now.Add(-watchRegionUnused)
+	w.regions[laneFrame][2].lastUsed = now.Add(-watchRegionUnused)
 	w.mu.Unlock()
-	if got := w.snapshot(now); len(got) != 2 {
+	if got := w.snapshot(now); len(got[laneFrame]) != 2 {
 		t.Fatalf("expected the unused region dropped; got %+v", got)
 	}
 
-	// a union over the bounds starts over from the new reads:
-	big := make([]snes.Read, 0, watchMaxBytes/0xFF+1)
-	for i := 0; i <= watchMaxBytes/0xFF; i++ {
+	// the bounds hold for both lanes together: a lane's union that would take them over starts over from the new
+	// reads, and the other lane's stays:
+	big := make([]snes.Read, 0, watchMaxBytes/0xFF)
+	for i := 0; i < watchMaxBytes/0xFF; i++ {
 		big = append(big, snes.Read{Address: 0xF51000 + uint32(i)*0x100, Size: 0xFF})
 	}
-	w.add(big, now)
+	w.add(laneFrame, big, now)
 	got := w.snapshot(now)
+	if len(got[laneFrame]) != len(big) || len(got[laneCycle]) != 1 {
+		t.Fatalf("expected the frame lane to start over from the %d new reads and the cycle lane kept; got %d and %d regions",
+			len(big), len(got[laneFrame]), len(got[laneCycle]))
+	}
 	if withinWatchBounds(got, 0, 0) {
 		t.Fatalf("a list over the bounds is kept as it is")
-	}
-	if len(got) != len(big) {
-		t.Fatalf("expected the union to start over from the %d new reads; got %d regions", len(big), len(got))
 	}
 }
 
@@ -61,20 +65,16 @@ func TestReadWatchBounds(t *testing.T) {
 	if w.maxRegions != watchMaxRegions || w.maxBytes != watchMaxBytes {
 		t.Fatalf("FX Pak Pro: %d regions, %d bytes", w.maxRegions, w.maxBytes)
 	}
-	// a smaller device: half its regions, two thirds of its budget; the union starts over if it no longer fits
+	// a smaller device: half its regions, two thirds of its budget; the unions start over if they no longer fit
 	now := time.Now()
-	w.add([]snes.Read{{Address: 0xF50000, Size: 0xFF}, {Address: 0xF50100, Size: 0xFF}, {Address: 0xF50200, Size: 0xFF}}, now)
+	w.add(laneFrame, []snes.Read{{Address: 0xF50000, Size: 0xFF}, {Address: 0xF50100, Size: 0xFF}}, now)
+	w.add(laneCycle, []snes.Read{{Address: 0xF50200, Size: 0xFF}}, now)
 	w.setBounds(4, 3000)
 	if w.maxRegions != 2 || w.maxBytes != 2000 {
 		t.Fatalf("small device: %d regions, %d bytes", w.maxRegions, w.maxBytes)
 	}
-	if got := w.snapshot(now); len(got) != 0 {
-		t.Fatalf("expected the union over the new bounds dropped; got %d regions", len(got))
-	}
-	w.add([]snes.Read{{Address: 0xF50000, Size: 0x10}, {Address: 0xF50100, Size: 0x10}, {Address: 0xF50200, Size: 0x10}}, now)
-	if got := w.snapshot(now); len(got) != 3 {
-		// three regions exceed 2: the union starts over from the reads, which a watch then registers as they are
-		t.Logf("%d regions", len(got))
+	if got := w.snapshot(now); len(got[laneFrame])+len(got[laneCycle]) != 0 {
+		t.Fatalf("expected the unions over the new bounds dropped; got %+v", got)
 	}
 	// unknown limits: the defaults
 	w.setBounds(0, 0)
@@ -107,50 +107,96 @@ func TestCutReads(t *testing.T) {
 	}
 }
 
-// watchQueue is a testQueue whose watch delivers the emulator's WRAM for a fixed number of frames.
+// watchQueue is a testQueue whose watches read the emulator's WRAM on the frames the test sends.
 type watchQueue struct {
 	testQueue
-	tick        chan struct{} // one frame per receive
-	frames      int
-	registered  [][]snes.Read
-	deliverErrs []error
+	mu         sync.Mutex
+	watches    map[*fakeWatch]struct{}
+	registered [][]snes.Read // the frame lane's reads at each registration
+	changed    chan struct{}
 }
 
-func (q *watchQueue) Enqueue(cmd snes.CommandWithCompletion) error {
-	return q.testQueue.Enqueue(cmd)
+type fakeWatch struct {
+	bits, phase uint8
+	reads       []snes.Read
+	frames      chan uint8
+}
+
+func newWatchQueue(tq testQueue) *watchQueue {
+	return &watchQueue{testQueue: tq, watches: map[*fakeWatch]struct{}{}, changed: make(chan struct{}, 16)}
 }
 
 func (q *watchQueue) CanWatchReads() bool { return true }
 
-func (q *watchQueue) WatchReads(ctx context.Context, counter uint32, bits, phase uint8, reads []snes.Read, deliver func([]snes.Response, uint32) error) error {
-	if counter != watchCounter || bits != watchCounterBits || phase != watchCounterPhase {
+func (q *watchQueue) WatchReads(ctx context.Context, counter uint32, bits, phase uint8, reads []snes.Read, deliver func(uint8, []snes.Response, uint32) error) error {
+	if counter != watchCounter {
 		return errors.New("unexpected counter")
 	}
-	q.registered = append(q.registered, reads)
-	for ; q.frames > 0; q.frames-- {
+	w := &fakeWatch{bits: bits, phase: phase, reads: reads, frames: make(chan uint8, 4)}
+	q.mu.Lock()
+	q.watches[w] = struct{}{}
+	if bits == 0 {
+		q.registered = append(q.registered, reads)
+	}
+	q.mu.Unlock()
+	q.changed <- struct{}{}
+	defer func() {
+		q.mu.Lock()
+		delete(q.watches, w)
+		q.mu.Unlock()
+		q.changed <- struct{}{}
+	}()
+	for {
 		select {
-		case <-q.tick:
 		case <-ctx.Done():
 			return nil
-		}
-		rsps := make([]snes.Response, len(reads))
-		for i, r := range reads {
-			rsps[i] = snes.Response{Address: r.Address, Size: r.Size, Data: append([]byte(nil), q.E.WRAM[r.Address-0xF50000:][:r.Size]...)}
-		}
-		err := deliver(rsps, 127)
-		q.deliverErrs = append(q.deliverErrs, err)
-		if err != nil {
-			q.frames--
-			return err
+		case value := <-w.frames:
+			rsps := make([]snes.Response, len(reads))
+			for i, r := range reads {
+				rsps[i] = snes.Response{Address: r.Address, Size: r.Size, Data: append([]byte(nil), q.E.WRAM[r.Address-0xF50000:][:r.Size]...)}
+			}
+			if err := deliver(value, rsps, 0); err != nil {
+				return err
+			}
 		}
 	}
-	<-ctx.Done()
-	return nil
 }
 
-// TestWatchReads_DeliversRequestedReads checks that the watch hands the game exactly the reads it asked for: the
-// first frame's reads aren't covered by the initial union, so they go out the ordinary way and the watch is
-// registered again with them; the next frames come from the watch.
+// waitWatches waits until n watches are registered.
+func (q *watchQueue) waitWatches(t *testing.T, n int) {
+	t.Helper()
+	timeout := time.After(5 * time.Second)
+	for {
+		q.mu.Lock()
+		have := len(q.watches)
+		q.mu.Unlock()
+		if have == n {
+			return
+		}
+		select {
+		case <-q.changed:
+		case <-timeout:
+			t.Fatalf("expected %d watches registered; have %d", n, have)
+		}
+	}
+}
+
+// frame fires the watches that match the counter's value, the cycle lane's first (the device may send either first).
+func (q *watchQueue) frame(value uint8) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	for _, bits := range []uint8{cycleBits, 0} {
+		for w := range q.watches {
+			if w.bits == bits && value&(1<<bits-1) == w.phase {
+				w.frames <- value
+			}
+		}
+	}
+}
+
+// TestWatchReads_DeliversRequestedReads checks that the watches hand the game exactly the reads it asked for, and the
+// SRAM cycle's on cycle frames in the same batch: reads the unions don't cover go out the ordinary way and the
+// watches are registered again with them; the next frames come from the watches.
 func TestWatchReads_DeliversRequestedReads(t *testing.T) {
 	gs, err := createTestGameSync("VT test", "o2player", io.Discard)
 	if err != nil {
@@ -158,11 +204,15 @@ func TestWatchReads_DeliversRequestedReads(t *testing.T) {
 	}
 	g := gs.g
 	g.running.Store(true)
-	q := &watchQueue{testQueue: testQueue{E: gs.e}, tick: make(chan struct{}), frames: 3}
+	g.watch.romOK.Store(true)
+	q := newWatchQueue(testQueue{E: gs.e})
 	g.queue = q
 
 	for i := range gs.e.WRAM[:0x200] {
 		gs.e.WRAM[i] = byte(i * 7)
+	}
+	for i := range gs.e.WRAM[0xF000:0xF100] {
+		gs.e.WRAM[0xF000+i] = byte(i * 3)
 	}
 	request := func() {
 		reads := g.readEnqueue(nil, 0xF50100, 0x36, "a")
@@ -170,6 +220,10 @@ func TestWatchReads_DeliversRequestedReads(t *testing.T) {
 		reads = g.enqueueMainRead(reads)
 		g.priorityReadsMu.Lock()
 		g.priorityReads = [3][]snes.Read{2: reads}
+		g.readsForWatch = true
+		if g.cycleReads == nil {
+			g.cycleReads = g.readEnqueue(nil, 0xF5F000, 0xFE, "c")
+		}
 		g.priorityReadsMu.Unlock()
 	}
 
@@ -180,26 +234,42 @@ func TestWatchReads_DeliversRequestedReads(t *testing.T) {
 		g.watchReads(ctx, q)
 	}()
 
-	for frame := 0; frame < 3; frame++ {
+	frames := []struct {
+		value   uint8
+		watches int  // the watches registered by then
+		cycle   bool // whether the SRAM cycle comes with it
+	}{
+		{1, 1, false},  // the frame lane only has the main read: a miss
+		{2, 1, false},  // from the watch
+		{7, 1, true},   // the SRAM cycle, but no cycle lane yet: a miss
+		{8, 2, false},  // from the watch
+		{15, 2, true},  // both lanes, in one batch
+		{16, 2, false}, // from the watch
+	}
+	for _, f := range frames {
 		request()
-		q.tick <- struct{}{}
+		q.waitWatches(t, f.watches)
+		q.frame(f.value)
 		var rsps []snes.Response
 		select {
 		case rsps = <-g.readComplete:
 		case <-time.After(5 * time.Second):
-			t.Fatalf("frame %d: no reads completed", frame)
+			t.Fatalf("frame %d: no reads completed", f.value)
 		}
-		if len(rsps) != 3 {
-			t.Fatalf("frame %d: expected 3 responses; got %d", frame, len(rsps))
+		want := []any{"a", "b", nil}
+		if f.cycle {
+			want = append([]any{"c"}, want...)
 		}
-		for _, rsp := range rsps {
-			want := gs.e.WRAM[rsp.Address-0xF50000:][:rsp.Size]
-			if !bytes.Equal(rsp.Data, want) {
-				t.Errorf("frame %d: $%06x: % x; expected % x", frame, rsp.Address, rsp.Data, want)
+		if len(rsps) != len(want) {
+			t.Fatalf("frame %d: expected %d responses; got %d", f.value, len(want), len(rsps))
+		}
+		for i, rsp := range rsps {
+			if rsp.Extra != want[i] {
+				t.Errorf("frame %d: response %d is %v; expected %v", f.value, i, rsp.Extra, want[i])
 			}
-		}
-		if rsps[0].Extra != "a" || rsps[1].Extra != "b" {
-			t.Errorf("frame %d: responses out of order or without their Extra: %v, %v", frame, rsps[0].Extra, rsps[1].Extra)
+			if wram := gs.e.WRAM[rsp.Address-0xF50000:][:rsp.Size]; !bytes.Equal(rsp.Data, wram) {
+				t.Errorf("frame %d: $%06x: % x; expected % x", f.value, rsp.Address, rsp.Data, wram)
+			}
 		}
 	}
 
@@ -212,16 +282,43 @@ func TestWatchReads_DeliversRequestedReads(t *testing.T) {
 		t.Error("the watch should not count as active once it stopped")
 	}
 
-	if len(q.registered) != 2 {
-		t.Fatalf("expected the watch registered twice; got %d", len(q.registered))
+	if len(q.registered) != 3 {
+		t.Fatalf("expected the watches registered 3 times; got %d", len(q.registered))
 	}
 	if len(q.registered[0]) != 1 || len(q.registered[1]) != 3 {
 		t.Errorf("expected the main read, then the union of 3 reads; got %d, then %d", len(q.registered[0]), len(q.registered[1]))
 	}
-	if !errors.Is(q.deliverErrs[0], errRewatch) || q.deliverErrs[1] != nil || q.deliverErrs[2] != nil {
-		t.Errorf("unexpected deliver results: %v", q.deliverErrs)
+	if m := g.watch.misses.Load(); m != 2 {
+		t.Errorf("expected 2 misses; got %d", m)
 	}
-	if m := g.watch.misses.Load(); m != 1 {
-		t.Errorf("expected 1 miss; got %d", m)
+}
+
+// TestWatchReads_WaitsForVerifiedROM checks that the watches, whose counter is the patch's, are registered only while
+// the ROM is verified, and end when it no longer is.
+func TestWatchReads_WaitsForVerifiedROM(t *testing.T) {
+	gs, err := createTestGameSync("VT test", "o2player", io.Discard)
+	if err != nil {
+		t.Fatal(err)
 	}
+	g := gs.g
+	g.running.Store(true)
+	q := newWatchQueue(testQueue{E: gs.e})
+	g.queue = q
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go g.watchReads(ctx, q)
+
+	time.Sleep(3 * watchROMWait)
+	q.mu.Lock()
+	n := len(q.registered)
+	q.mu.Unlock()
+	if n != 0 {
+		t.Fatal("watches registered before the ROM was verified")
+	}
+	g.watch.romOK.Store(true)
+	q.waitWatches(t, 1)
+	g.watch.romOK.Store(false)
+	q.frame(1)
+	q.waitWatches(t, 0)
 }

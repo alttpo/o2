@@ -352,6 +352,8 @@ func TestCycleBudgets_GatesOff(t *testing.T) {
 		// the gate tests and branches:
 		"preMain: full OAM copy":       15,
 		"preMain: gate, Link OAM copy": 15,
+		// the frame done count and the RTL:
+		"preMain: exit": 30,
 	})
 }
 

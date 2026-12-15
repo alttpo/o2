@@ -499,7 +499,8 @@ func emitSRAMStub(a *asm.Emitter, map16Update, manipUpdate, openChests, flyingTi
 // (gameModes is its operand). It counts the frame and latches the run's start and finish (see runtiming.go), runs the
 // module, then the update routine if the module left a safe one in $10, and then, if the sprites gate is set, copies
 // Link's OAM entries and the captured sprites for o2 and draws the remote players with the routine at remoteFrame.
-// Everything after the module checks the time first (see lagcheck.go). Called with A and X 8-bit.
+// Everything after the module checks the time first (see lagcheck.go). Last, it counts the frame done (rtmFrameDone),
+// which is what o2's memory watches fire on. Called with A and X 8-bit.
 func emitPreMain(a *asm.Emitter, gameModes []byte, remoteFrame, manipPending uint32) {
 	a.AssumeSEP(0x30)
 	a.Label("preMain")
@@ -559,6 +560,13 @@ func emitPreMain(a *asm.Emitter, gameModes []byte, remoteFrame, manipPending uin
 	a.Comment("remoteFrame checks the time itself; started too late, it only draws or replays:")
 	a.JSL(remoteFrame)
 	a.Label("preMainExit")
+	a.Comment("the frame's work is done: count it for o2's memory watches (see watch.go):")
+	a.PHP()
+	a.SEP(0x20)
+	a.LDA_long(frameDoneAddr)
+	a.INC()
+	a.STA_long(frameDoneAddr)
+	a.PLP()
 	a.RTL()
 }
 

@@ -126,7 +126,7 @@ func (q *Queue) WatchLimits() (maxRegions, frameBudget int) {
 	return q.watchInfo.MaxRegions, q.watchInfo.FrameBudget
 }
 
-func (q *Queue) WatchReads(ctx context.Context, counter uint32, counterBits, counterPhase uint8, reads []snes.Read, deliver func(rsps []snes.Response, skipped uint32) error) error {
+func (q *Queue) WatchReads(ctx context.Context, counter uint32, counterBits, counterPhase uint8, reads []snes.Read, deliver func(value uint8, rsps []snes.Response, skipped uint32) error) error {
 	watch := devices.MemoryWatch{
 		Counter:      q.address(counter),
 		CounterBits:  counterBits,
@@ -161,7 +161,7 @@ func (q *Queue) WatchReads(ctx context.Context, counter uint32, counterBits, cou
 				Extra:   r.Extra,
 			}
 		}
-		return deliver(rsps, e.Skipped)
+		return deliver(e.Counter, rsps, e.Skipped)
 	})
 }
 

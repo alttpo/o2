@@ -47,7 +47,7 @@ func TestSRAMSave_WatchTurnsAutoSaveOffAndSyncs(t *testing.T) {
 	}
 	g := gs.g
 	g.running.Store(true)
-	q := &saverWatchQueue{watchQueue: watchQueue{testQueue: testQueue{E: gs.e}, tick: make(chan struct{})}}
+	q := &saverWatchQueue{watchQueue: *newWatchQueue(testQueue{E: gs.e})}
 	g.queue = q
 
 	ctx, cancel := context.WithCancel(context.Background())

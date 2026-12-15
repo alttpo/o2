@@ -3,6 +3,7 @@ package snesdevices
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -60,57 +61,77 @@ func TestQueue_WatchReads(t *testing.T) {
 		t.Fatalf("watch limits: %d regions, %d bytes per frame", regions, budget)
 	}
 
-	const counter = 0xF50012
+	// a frame counter in SRAM, as the ALTTP patch keeps one (games/alttp/watch.go):
+	const counter = 0xE0700E
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	// frames:
+	// frames: the data first, then the counter:
 	go func() {
 		for frame := byte(1); ctx.Err() == nil; frame++ {
-			sim.Frame(func(mem []byte) { mem[counter] = 1 })
-			time.Sleep(2 * time.Millisecond)
 			sim.Frame(func(mem []byte) {
 				mem[0xF50100], mem[0xF50101], mem[0xF50102] = frame, frame, frame
 				mem[0xE00010] = ^frame
-				mem[counter] = 0
+				mem[counter] = frame
 			})
-			time.Sleep(3 * time.Millisecond)
+			time.Sleep(5 * time.Millisecond)
 		}
 	}()
 
-	reads := []snes.Read{
-		{Address: 0xF50100, Size: 3, Extra: "wram"},
-		{Address: 0xE00010, Size: 1, Extra: "sram"},
-	}
+	// two watches at once on the counter: one every frame, one every 8th frame (at phase 7):
 	errEnough := errors.New("enough")
-	var events int
+	type result struct {
+		events int
+		err    error
+	}
+	results := make(chan result, 2)
+	watch := func(bits, phase uint8, reads []snes.Read, check func(value uint8, rsps []snes.Response) error) {
+		var r result
+		r.err = rw.WatchReads(ctx, counter, bits, phase, reads, func(value uint8, rsps []snes.Response, skipped uint32) error {
+			if len(rsps) != len(reads) {
+				return fmt.Errorf("expected %d responses; got %d", len(reads), len(rsps))
+			}
+			for i := range rsps {
+				if rsps[i].Address != reads[i].Address || rsps[i].Extra != reads[i].Extra || len(rsps[i].Data) != int(reads[i].Size) {
+					return fmt.Errorf("unexpected response %d: %+v", i, rsps[i])
+				}
+			}
+			if value&(1<<bits-1) != phase {
+				return fmt.Errorf("counter $%02x does not match phase %d of %d bits", value, phase, bits)
+			}
+			if err := check(value, rsps); err != nil {
+				return err
+			}
+			r.events++
+			if r.events == 5 {
+				return errEnough
+			}
+			return nil
+		})
+		results <- r
+	}
 	var last byte
-	err = rw.WatchReads(ctx, counter, 1, 0, reads, func(rsps []snes.Response, skipped uint32) error {
-		if len(rsps) != 2 {
-			t.Fatalf("expected 2 responses; got %d", len(rsps))
+	go watch(0, 0, []snes.Read{{Address: 0xF50100, Size: 3, Extra: "wram"}}, func(value uint8, rsps []snes.Response) error {
+		w := rsps[0].Data
+		if w[0] != value || w[1] != value || w[2] != value {
+			return fmt.Errorf("frame $%02x: data of another frame: % x", value, w)
 		}
-		w, s := rsps[0], rsps[1]
-		if w.Address != 0xF50100 || w.Size != 3 || w.Extra != "wram" || len(w.Data) != 3 || s.Extra != "sram" {
-			t.Fatalf("unexpected responses: %+v", rsps)
+		if last != 0 && value == last {
+			return fmt.Errorf("frame $%02x delivered twice", value)
 		}
-		frame := w.Data[0]
-		if w.Data[1] != frame || w.Data[2] != frame || s.Data[0] != ^frame {
-			t.Fatalf("data of different frames: % x, % x", w.Data, s.Data)
-		}
-		// skipped is meaningless here: the device counts the matching values the byte passed over as if it were
-		// a counter, so 0 -> 1 -> 0 reads as a wrap past 127 other even values:
-		if events > 0 && frame == last {
-			t.Errorf("frame %d delivered twice", frame)
-		}
-		last = frame
-		events++
-		if events == 20 {
-			return errEnough
+		last = value
+		return nil
+	})
+	go watch(3, 7, []snes.Read{{Address: 0xE00010, Size: 1, Extra: "sram"}}, func(value uint8, rsps []snes.Response) error {
+		if rsps[0].Data[0] != ^value {
+			return fmt.Errorf("frame $%02x: data of another frame: % x", value, rsps[0].Data)
 		}
 		return nil
 	})
-	if !errors.Is(err, errEnough) {
-		t.Fatalf("WatchReads: %v", err)
+	for i := 0; i < 2; i++ {
+		if r := <-results; !errors.Is(r.err, errEnough) {
+			t.Errorf("WatchReads: %d events, then %v", r.events, r.err)
+		}
 	}
 }
 

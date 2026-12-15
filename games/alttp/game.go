@@ -56,6 +56,10 @@ type Game struct {
 
 	priorityReadsMu sync.Mutex
 	priorityReads   [3][]snes.Read
+	// the SRAM cycle's reads for the memory watch's cycle lane, and whether the last reads queueReads made were made
+	// for the watch (see watch.go); guarded by priorityReadsMu:
+	cycleReads    []snes.Read
+	readsForWatch bool
 
 	deserTable map[MessageType]DeserializeFunc
 	// the frame's packets, while sendPackets runs (see frameBatch):

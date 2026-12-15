@@ -40,6 +40,9 @@ const (
 	rtmLatches = 0x0C
 	// u8, the gate byte, written by clients (zeroed by the init code):
 	rtmGates = 0x0D
+	// u8, incremented at the end of preMain, once the frame's work is done: the counter o2's memory watches fire on
+	// (see watch.go):
+	rtmFrameDone = 0x0E
 
 	runTimingSize = 0x10
 	// the bytes o2 reads:
@@ -53,6 +56,8 @@ const (
 	runFinishModule = 0x19
 
 	gatesAddr = runTimingAddr + rtmGates
+	// frameDoneAddr is the frame done counter; see rtmFrameDone:
+	frameDoneAddr = runTimingAddr + rtmFrameDone
 	// gateSprites enables copying Link's OAM entries, capturing the local player's effects, drawing remote players
 	// and uploading their tiles in NMI (see remotesprites.go):
 	gateSprites = uint8(0x01)

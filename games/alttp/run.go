@@ -484,7 +484,15 @@ func (g *Game) queueReads(q []snes.Read) []snes.Read {
 	// stopped on a cycle of SRAM reads, it would never read WRAM, nor the menus watchers see, there again. The SRAM
 	// cycle's reads are only of use while syncing:
 	_, synced := modulesOKForSync[g.wram[0x10]]
-	if synced && g.monotonicFrameTime&7 == 7 {
+	// with the memory watch delivering, its cycle lane reads the SRAM cycle every 8th frame of the patch's counter,
+	// and these reads are the frame lane's (see watch.go); the SRAM cycle is built once per cycle (the pot reads go
+	// round a chunk per cycle):
+	watching := g.watch.active(time.Now())
+	g.readsForWatch = watching
+	if watching && synced && g.cycleReads == nil {
+		g.cycleReads = g.enqueueSRAMRead(nil)
+	}
+	if !watching && synced && g.monotonicFrameTime&7 == 7 {
 		// Link's sprites and sfx are sent every frame, so read their copy on this cycle too; before the SRAM, which
 		// changes far less often, so that it is read as close to the frame as the other cycles read it:
 		q = g.enqueueSpriteReads(q)
@@ -504,9 +512,10 @@ func (g *Game) queueReads(q []snes.Read) []snes.Read {
 		q = g.enqueueMenuReads(q)
 
 		// the SRAM reads include the patch signature, but they only happen while syncing; read the signature until
-		// it matches, and then periodically in case a different ROM was loaded:
+		// it matches, and then periodically in case a different ROM was loaded (the watch's cycle lane reads it while
+		// syncing):
 		g.readCycle++
-		if !g.ROMVerified || g.readCycle&7 == 0 {
+		if !(watching && synced) && (!g.ROMVerified || g.readCycle&7 == 0) {
 			q = g.enqueuePatchSignatureRead(q)
 		}
 	}
