@@ -26,9 +26,10 @@ func testEndToEndFileSelect(t *testing.T) {
 	}
 	dir := t.TempDir()
 	// the menu is submodule $05, $04 in JP 1.0 and the randomizers built on it (which have a submodule less):
-	menu := uint8(0x05)
+	// and a file's in-use mark ($55AA) is at $3E1 there, $3E5 in US (underworldmap's saveMark):
+	menu, saveMark := uint8(0x05), uint32(0x3E5)
 	if rom[0x7FD9] == 0x00 && rom[0x7FDB] == 0 {
-		menu = 0x04
+		menu, saveMark = 0x04, 0x3E1
 	}
 	h.Do("frame 200")
 	for i := 0; i < 60; i++ {
@@ -39,6 +40,36 @@ func testEndToEndFileSelect(t *testing.T) {
 		h.Do("frame 4")
 		h.Do("input 1")
 		h.Do("frame 20")
+	}
+	press := func(k string) {
+		h.Do("input 1 %s", k)
+		h.Do("frame 3")
+		h.Do("input 1")
+		h.Do("frame 12")
+	}
+	// toEmpty, at the file menu, moves the cursor up to the first empty file and picks it, for naming; which file is
+	// empty depends on the save and on what the steps before erased, and VT's menu offers only file 1 and erasing (its
+	// copy steps erase file 1, and its name step's first A already names it):
+	toEmpty := func(step string) {
+		if h.Read(0x7E0010, 1)[0] != 0x01 {
+			return
+		}
+		empty := -1
+		for k := 0; k < 3 && empty < 0; k++ {
+			if b := h.Read(0x700000+uint32(k)*0x500+saveMark, 2); b[0] != 0xAA || b[1] != 0x55 {
+				empty = k
+			}
+		}
+		if empty < 0 {
+			t.Fatalf("%s: the save %s has no empty file to name", step, e2eSRAM)
+		}
+		for i := 0; i < 5 && h.Read(0x7E00C8, 1)[0] != uint8(empty); i++ {
+			press("up")
+		}
+		if c := h.Read(0x7E00C8, 1)[0]; c != uint8(empty) {
+			t.Fatalf("%s: the cursor is at %d, not at the empty file %d", step, c, empty)
+		}
+		press("a")
 	}
 	rd := newRenderer(hub)
 	rd.ramp = &LinearRamp
@@ -54,14 +85,15 @@ func testEndToEndFileSelect(t *testing.T) {
 		{"back", []string{"down", "a"}},
 		{"erase", []string{"down", "down", "down", "down", "a"}},
 		{"erase_confirm", []string{"a"}},
-		{"name", []string{"down", "a", "up", "up", "up", "up", "a"}},
+		{"name", []string{"down", "a", "empty"}},
 		{"name_typed", []string{"a", "right", "right", "a", "down", "a"}},
 	} {
 		for _, k := range step.keys {
-			h.Do("input 1 %s", k)
-			h.Do("frame 3")
-			h.Do("input 1")
-			h.Do("frame 12")
+			if k == "empty" {
+				toEmpty(step.name)
+			} else {
+				press(k)
+			}
 		}
 		h.Do("frame 20")
 		b := h.Read(0x7E0000, 0x100)
