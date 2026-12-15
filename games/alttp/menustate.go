@@ -175,10 +175,10 @@ func (g *Game) enqueueMenuReads(q []snes.Read) []snes.Read {
 	switch {
 	case menuInItemMenu(m, sub):
 		for _, s := range menuItemSpans {
-			q = g.readEnqueue(q, 0xF50000|uint32(s.offs), s.n, nil)
+			q = g.readEnqueue(q, 0xF50000|uint32(s.offs), int(s.n), nil)
 		}
 	case menuInText(m, sub):
-		q = g.readEnqueue(q, 0xF50000|uint32(menuTextSpan.offs), menuTextSpan.n, nil)
+		q = g.readEnqueue(q, 0xF50000|uint32(menuTextSpan.offs), int(menuTextSpan.n), nil)
 		if g.altTextOK {
 			q = g.readEnqueue(q, 0xF50000+g.altText.Flag, 1, nil)
 			for o := uint32(0); o < underworldmap.AltTextSize; o += 0x80 {
@@ -188,13 +188,13 @@ func (g *Game) enqueueMenuReads(q []snes.Read) []snes.Read {
 	case menuInFileSelect(m):
 		// (the cursors are in the main read):
 		for _, s := range menuFileSelectSpans[1:] {
-			q = g.readEnqueue(q, 0xF50000|uint32(s.offs), s.n, nil)
+			q = g.readEnqueue(q, 0xF50000|uint32(s.offs), int(s.n), nil)
 		}
 		st := &g.menuState
 		if st.saveFilesFrame--; st.saveFilesFrame <= 0 {
 			st.saveFilesFrame = menuSaveFilesReadEvery
 			for _, s := range menuSaveFileSpansAll {
-				q = g.readEnqueue(q, menuSaveSlotPak(0, s.offs), s.n, nil)
+				q = g.readEnqueue(q, menuSaveSlotPak(0, s.offs), int(s.n), nil)
 			}
 		}
 	default:

@@ -305,7 +305,7 @@ func TestRunTiming_AcceptLatches(t *testing.T) {
 		setU24(d[rtmLoopFrames:], nmi-uint32(i/10))
 		setU24(d[rtmStartFrame:], start)
 		d[rtmLatches] = latches
-		g.readRunTimingResponse(snes.Response{Address: runTimingPak, Size: uint8(len(d)), Data: d}, t0.Add(framesToDuration(int64(nmi-0x1000))))
+		g.readRunTimingResponse(snes.Response{Address: runTimingPak, Size: len(d), Data: d}, t0.Add(framesToDuration(int64(nmi-0x1000))))
 	}
 
 	// latched long before o2 saw the counter:
@@ -424,7 +424,7 @@ func TestRunTiming_RestoreStart(t *testing.T) {
 		setU24(d[rtmStartFrame:], start)
 		setU24(d[rtmFinishFrame:], finish)
 		d[rtmLatches] = latches
-		g.readRunTimingResponse(snes.Response{Address: runTimingPak, Size: uint8(len(d)), Data: d}, at)
+		g.readRunTimingResponse(snes.Response{Address: runTimingPak, Size: len(d), Data: d}, at)
 	}
 	step := func(frames int64) { at = at.Add(framesToDuration(frames)) }
 
@@ -517,7 +517,7 @@ func TestRunTiming_FreshSRAMBeforeStart(t *testing.T) {
 		setU24(d[rtmStartFrame:], start)
 		setU24(d[rtmFinishFrame:], finish)
 		d[rtmLatches] = latches
-		g.readRunTimingResponse(snes.Response{Address: runTimingPak, Size: uint8(len(d)), Data: d}, at)
+		g.readRunTimingResponse(snes.Response{Address: runTimingPak, Size: len(d), Data: d}, at)
 	}
 	step := func(frames int64) { at = at.Add(framesToDuration(frames)) }
 

@@ -209,7 +209,7 @@ func (g *Game) enqueueUpdateCheckRead(q []snes.Read) []snes.Read {
 	// read the first instruction of the last update routine to check if it completed (if it's a RTS):
 	addr := g.lastUpdateTarget
 	if addr != 0xFFFFFF {
-		q = g.readEnqueue(q, addr, uint8(0x02+len(g.updateGenerators)), nil)
+		q = g.readEnqueue(q, addr, 0x02+len(g.updateGenerators), nil)
 	}
 	return q
 }

@@ -175,7 +175,7 @@ func TestRunRestore_WaitsBeforeClearing(t *testing.T) {
 		setU24(d[rtmLoopFrames:], nmi)
 		setU24(d[rtmStartFrame:], 0x0100)
 		d[rtmLatches] = rtmLatchStart
-		g.readRunTimingResponse(snes.Response{Address: runTimingPak, Size: uint8(len(d)), Data: d}, t0.Add(at))
+		g.readRunTimingResponse(snes.Response{Address: runTimingPak, Size: len(d), Data: d}, t0.Add(at))
 	}
 	for _, at := range []time.Duration{0, 100 * time.Millisecond, 200 * time.Millisecond} {
 		read(at)

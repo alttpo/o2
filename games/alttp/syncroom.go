@@ -322,7 +322,7 @@ func (g *Game) enqueueRoomReads(q []snes.Read) []snes.Read {
 	if !g.SyncUnderworldLocal || g.local.Module != 0x07 {
 		return q
 	}
-	q = g.readEnqueue(q, 0xF50000+uint32(roomBlockOffs), uint8(roomChestPos+12-roomBlockOffs), nil)
+	q = g.readEnqueue(q, 0xF50000+uint32(roomBlockOffs), int(roomChestPos+12-roomBlockOffs), nil)
 	if g.roomState.readSprites {
 		// $0D90 (sprite_A), $0DD0 state, $0E20 type:
 		q = g.readEnqueue(q, 0xF50D90, 0xA0, nil) // [$0D90..$0E2F]

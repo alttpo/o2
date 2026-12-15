@@ -167,7 +167,7 @@ func (g *Game) enqueueRupeesRead(q []snes.Read) []snes.Read {
 	if _, ok := g.romFunctions[fnDeleteRupeeTile]; !ok {
 		return q
 	}
-	return g.readEnqueue(q, rupeeLogPak, uint8(rupeeLogReadN), nil)
+	return g.readEnqueue(q, rupeeLogPak, int(rupeeLogReadN), nil)
 }
 
 // readRupeesRoom follows the local player's room. Called when WRAM is read from the SNES.

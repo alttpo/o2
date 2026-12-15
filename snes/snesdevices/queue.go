@@ -134,7 +134,7 @@ func (q *Queue) WatchReads(ctx context.Context, counter uint32, counterBits, cou
 		Reads:        make([]devices.MemoryReadRequest, len(reads)),
 	}
 	for i, r := range reads {
-		watch.Reads[i] = devices.MemoryReadRequest{RequestAddress: q.address(r.Address), Size: int(r.Size)}
+		watch.Reads[i] = devices.MemoryReadRequest{RequestAddress: q.address(r.Address), Size: r.Size}
 	}
 
 	// stop the watch when the queue closes:
@@ -208,7 +208,7 @@ func (c *readCommand) Execute(queue snes.Queue, _ snes.KeepAlive) error {
 
 	reads := make([]devices.MemoryReadRequest, len(c.reqs))
 	for i, r := range c.reqs {
-		reads[i] = devices.MemoryReadRequest{RequestAddress: q.address(r.Address), Size: int(r.Size)}
+		reads[i] = devices.MemoryReadRequest{RequestAddress: q.address(r.Address), Size: r.Size}
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)

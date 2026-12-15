@@ -87,7 +87,7 @@ var (
 // watchRegion is one read of a union a watch reads.
 type watchRegion struct {
 	address  uint32
-	size     uint8
+	size     int
 	lastUsed time.Time
 }
 
@@ -387,7 +387,7 @@ func (g *Game) runWatches(ctx context.Context, rw snes.ReadWatcher, unions [lane
 
 func regionBytes(regions []watchRegion) (n int) {
 	for _, r := range regions {
-		n += int(r.size)
+		n += r.size
 	}
 	return
 }

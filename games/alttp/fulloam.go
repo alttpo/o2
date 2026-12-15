@@ -228,7 +228,7 @@ func (g *Game) enqueueFullOAMReads(q []snes.Read) []snes.Read {
 	}
 	for o := 0; o < fullOAMSize; o += fullOAMReadSize {
 		n := min(fullOAMReadSize, fullOAMSize-o)
-		q = g.readEnqueue(q, fullOAMPak+uint32(o), uint8(n), nil)
+		q = g.readEnqueue(q, fullOAMPak+uint32(o), n, nil)
 	}
 	return q
 }

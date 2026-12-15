@@ -14,7 +14,7 @@ import (
 	"github.com/alttpo/snes/timing"
 )
 
-func (g *Game) readEnqueue(q []snes.Read, addr uint32, size uint8, extra interface{}) []snes.Read {
+func (g *Game) readEnqueue(q []snes.Read, addr uint32, size int, extra interface{}) []snes.Read {
 	q = append(q, snes.Read{
 		Address: addr,
 		Size:    size,

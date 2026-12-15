@@ -79,7 +79,7 @@ func (g *Game) enqueuePotsRead(q []snes.Read) []snes.Read {
 		size = potReadChunk
 	}
 	ps.next++
-	return g.readEnqueue(q, 0xF50000+potTablesWRAM+uint32(o), uint8(size), nil)
+	return g.readEnqueue(q, 0xF50000+potTablesWRAM+uint32(o), size, nil)
 }
 
 // readPots records which bytes of the tables were read this frame. Called when WRAM is read from the SNES.

@@ -120,7 +120,7 @@ func (g *Game) enqueueFlyingTilesRead(q []snes.Read, always bool) []snes.Read {
 	if !always && !g.flyingTiles.active {
 		return q
 	}
-	return g.readEnqueue(q, 0xF50000+uint32(overlordType), uint8(overlordGen2+overlordSlots-overlordType), nil)
+	return g.readEnqueue(q, 0xF50000+uint32(overlordType), int(overlordGen2+overlordSlots-overlordType), nil)
 }
 
 // readFlyingTiles samples the tile room overlord of the current room. Called when WRAM is read from the SNES.

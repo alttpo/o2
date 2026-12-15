@@ -78,7 +78,7 @@ func hwRun(t *testing.T, q snes.Queue, cmds snes.CommandSequence) {
 }
 
 // hwRead reads size bytes at addr from q.
-func hwRead(t *testing.T, q snes.Queue, addr uint32, size uint8) []byte {
+func hwRead(t *testing.T, q snes.Queue, addr uint32, size int) []byte {
 	t.Helper()
 	var data []byte
 	var mu sync.Mutex
