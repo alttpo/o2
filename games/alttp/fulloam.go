@@ -191,10 +191,8 @@ func emitFullOAMCopy(a *asm.Emitter) {
 // fullOAMState is the local player's OAM table as last read, and what was last sent of it.
 type fullOAMState struct {
 	buf [fullOAMSize]byte
-	// fresh is set when the last part of a read arrived, and count is the copy's count the last one sent had:
-	fresh   bool
-	count   uint8
-	countOK bool
+	// fresh is set when the last part of a read arrived:
+	fresh bool
 
 	sent changeSender
 	// audience is who it last went to: the watchers' count, and +1 for a view of the local player's own:
@@ -330,12 +328,9 @@ func (g *Game) sendFullOAM() {
 	if !remote && !self {
 		return
 	}
-	count := s.buf[fullOAMCount]
-	if s.countOK && count == s.count {
-		// the patch hasn't copied a new frame since:
-		return
-	}
-	s.count, s.countOK = count, true
+	// the patch doesn't copy on a frame it ran late in, and the copy is then the last frame's again; it's still sent
+	// when due for a refresh, or views would stop drawing it (OAMFresh) and draw the room's objects in their default
+	// poses instead, as they did while a dialog's text scrolled:
 	// someone new watching gets the table and its palettes at once:
 	audience := g.net.watchers
 	if self {

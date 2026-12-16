@@ -332,9 +332,12 @@ func (g *Game) readLinkSprites() {
 	if local := g.local; !(local.Module == 0x0E && local.SubModule == 0x07) {
 		local.XOffs = int16(binary.LittleEndian.Uint16(s.oamCopy[linkOAMCopyScroll:]))
 		local.YOffs = int16(binary.LittleEndian.Uint16(s.oamCopy[linkOAMCopyScroll+2:]))
-		// BG1 at the distance from BG2 that WRAM last had, so that the two stay together:
-		local.BG1XOffs = local.XOffs + int16(g.wramU16(0xE0)-g.wramU16(0xE2))
-		local.BG1YOffs = local.YOffs + int16(g.wramU16(0xE6)-g.wramU16(0xE8))
+		// BG1's and BG3's as of the same frame (WRAM is read some time after it, when the game may have set BG1's
+		// again for the next one):
+		local.BG1XOffs = int16(binary.LittleEndian.Uint16(s.oamCopy[linkOAMCopyBGScroll:]))
+		local.BG1YOffs = int16(binary.LittleEndian.Uint16(s.oamCopy[linkOAMCopyBGScroll+2:]))
+		local.BG3XOffs = int16(binary.LittleEndian.Uint16(s.oamCopy[linkOAMCopyBGScroll+4:]))
+		local.BG3YOffs = int16(binary.LittleEndian.Uint16(s.oamCopy[linkOAMCopyBGScroll+6:]))
 	}
 
 	if g.local.isGameOver() {

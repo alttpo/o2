@@ -120,8 +120,13 @@ const (
 	// sprites with the offsets of the same frame; offsets sampled from another frame shift the sprites by however far
 	// the screen scrolled in between, e.g. during room transitions:
 	linkOAMCopyScroll = linkOAMCopyExtrasEnd
+	// BG1's scroll minus the shake ($E0 - $011A, $E6 - $011C) and BG3's ($E4, $EA), captured at the same time as the
+	// BG2 scroll above. The game sets BG1's scroll several times a frame (the camera sets it to BG2's, then
+	// OrientLampLightCone moves it to the lamp's cone), so o2 can't read it from WRAM some time after the frame:
+	// it would sometimes see the camera's value, which draws the cone centered, facing down:
+	linkOAMCopyBGScroll = linkOAMCopyScroll + 4
 	// the local sound effects the trampoline captured, and its count of remote sound effects played (see sfx.go):
-	linkOAMCopySfx = linkOAMCopyScroll + 4
+	linkOAMCopySfx = linkOAMCopyBGScroll + 8
 	// the screen positions of the enemies drawing their death in the frame the extras were captured in, listed on the
 	// first captured chr of enemyDeathChrs (see emitDyingEnemiesList), for o2 to leave out the death chrs near them:
 	// byte length (u16; $FFFF if more than linkOAMDyingMax enemies were dying), then x and y (s16 each):
