@@ -4,6 +4,8 @@ github.com/alttpo/snes v0.0.0-20261123003932-790c3dc89468 h1:o5Nm1AInQs3QpEe+EhC
 github.com/alttpo/snes v0.0.0-20261123003932-790c3dc89468/go.mod h1:hqcMbI1PDqZfNOwDdcGcsJPS5ca1nRhBIj9wwkMrS1c=
 github.com/alttpo/snes-devices v0.0.0-20261216052516-3f65e83bab7b h1:oTKf0vD5YziDlTfywqGxvsQwfX3kfOMkLSW1VBTadrs=
 github.com/alttpo/snes-devices v0.0.0-20261216052516-3f65e83bab7b/go.mod h1:qqLAGElWBmskwjkBWAeLFDR1+EQfNNyNJdbwRn4oQRM=
+github.com/alttpo/snes-devices v0.0.0-20261216155756-6a4202ab36fa h1:0hPGP2cX5aXSTk2mBsEvBb6gvjB0AEY62RgZhurCZBk=
+github.com/alttpo/snes-devices v0.0.0-20261216155756-6a4202ab36fa/go.mod h1:qqLAGElWBmskwjkBWAeLFDR1+EQfNNyNJdbwRn4oQRM=
 github.com/creack/goselect v0.1.2 h1:2DNy14+JPjRBgPzAd1thbQp4BSIihxcBf0IXhQXDRa0=
 github.com/creack/goselect v0.1.2/go.mod h1:a/NhLweNvqIYMuxcMOuWY516Cimucms3DglDzQP3hKY=
 github.com/davecgh/go-spew v1.1.1 h1:vj9j/u1bqnvCEfJOwUhtlOARqs3+rkHYY13jYWTU97c=
