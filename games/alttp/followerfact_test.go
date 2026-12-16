@@ -2,8 +2,10 @@ package alttp
 
 import (
 	"bytes"
+	"encoding/binary"
 	"github.com/alttpo/snes/emulator"
 	"o2/snes"
+	"o2/util/bsnesheadless"
 	"os"
 	"testing"
 )
@@ -123,6 +125,92 @@ func TestFollowerFactTile(t *testing.T) {
 	} {
 		if got := followerFactTile(tc.follower, tc.dma); got != tc.want {
 			t.Errorf("followerFactTile(%#02x, %#02x) = %#x; want %#x", tc.follower, tc.dma, got, tc.want)
+		}
+	}
+}
+
+// Zelda in the sanctuary has no follower but draws with the follower's chrs, from the graphics her SpritePrep had
+// LoadFollowerGraphics build for Zelda: the chrs npcFollower and bindFollowerChrs bind from the sprite table and
+// dma_var6/7 are the ones the NMI uploads to VRAM. Needs bsnes-headless and a save next to the repository.
+func TestNPCFollowerChrs_MatchGame(t *testing.T) {
+	const romPath = "../../../alttp-us.sfc"
+	if _, err := os.Stat("../../../alttp-us.srm"); err != nil {
+		t.Skip(err)
+	}
+	contents, err := os.ReadFile(romPath)
+	if err != nil {
+		t.Skip(err)
+	}
+	rom, err := snes.NewROM("alttp-us.sfc", contents)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fact, err := NewGame(rom).buildFollowerFact()
+	if err != nil {
+		t.Fatal(err)
+	}
+	emu := bsnesheadless.Start(t, "../../../bsnes-as/bsnes/out/bsnes-headless", romPath, "--sram=../../../alttp-us.srm")
+	emu.ScriptLoad()
+	emu.ALTTPPlaying()
+	// Zelda waits in the sanctuary once she was brought there (progress flag 4), without a follower:
+	emu.Do("write $7ef3c6 %02x", emu.Read(0x7EF3C6, 1)[0]|4)
+	emu.Do("write $7ef3cc 00")
+	emu.Do("write $7e010e 02")
+	emu.Do("write $7e010c 06")
+	emu.Do("write $7e0011 00")
+	emu.Do("write $7e00b0 00")
+	emu.Do("write $7e0010 0f")
+	emu.ALTTPWaitPlaying()
+	emu.Do("frame 30")
+	if room := emu.U16(0x7E00A0); room != 0x12 {
+		t.Fatalf("in room $%03x, not the sanctuary", room)
+	}
+	f := npcFollower(emu.Read(0x7E0DD0, fullOAMSpritesSize), emu.Read(0x7E040C, 1)[0])
+	if f != 0x01 {
+		t.Fatalf("npcFollower = %#02x; want Zelda's", f)
+	}
+	var tiles [0x40]uint16
+	for i := range tiles {
+		tiles[i] = noFactTile
+	}
+	bindFollowerChrs(&tiles, f, [2]uint8{emu.Read(0x7E0AE8, 1)[0], emu.Read(0x7E0AEA, 1)[0]})
+	// the next frame's NMI uploads them:
+	emu.Do("frame 1")
+	vram := emu.VRAM(0x4000, 0x400)
+	for _, c := range []int{0x20, 0x21, 0x22, 0x23, 0x30, 0x31, 0x32, 0x33} {
+		if tiles[c] == noFactTile {
+			t.Errorf("chr $%02x not bound", c)
+			continue
+		}
+		o := int(tiles[c]) * 32
+		for w := 0; w < 16; w++ {
+			if binary.LittleEndian.Uint16(fact[o+w*2:]) != vram[c*16+w] {
+				t.Errorf("chr $%02x: bound to tile %d of fact 0x01, which differs from VRAM", c, tiles[c])
+				break
+			}
+		}
+	}
+}
+
+func TestNPCFollower(t *testing.T) {
+	sprites := func(state, typ uint8) []byte {
+		b := make([]byte, fullOAMSpritesSize)
+		b[3], b[0x50+3] = state, typ
+		return b
+	}
+	for _, tc := range []struct {
+		state, typ, dungeon, want uint8
+	}{
+		{0x09, npcZelda, 0, 0x01},
+		{0x09, npcOldMan, 0, 0x04},
+		{0x09, npcBlindMaiden, 22, 0x06},
+		{0x09, npcCrystalMaiden, crystalMaidenZeldaDungeon, 0x01},
+		{0x09, npcCrystalMaiden, 20, 0x06},
+		{0x00, npcZelda, 0, 0},
+		{0x09, 0x73, 0, 0},
+	} {
+		if got := npcFollower(sprites(tc.state, tc.typ), tc.dungeon); got != tc.want {
+			t.Errorf("npcFollower(state %#02x, type %#02x, dungeon %d) = %#02x; want %#02x", tc.state, tc.typ, tc.dungeon, got, tc.want)
 		}
 	}
 }

@@ -211,6 +211,11 @@ func TestLagCheck_Budgets(t *testing.T) {
 			for i := 0; i < 2*fullOAMShopEntries; i++ {
 				e.WRAM[0xCB00+i], e.WRAM[0xCB40+i] = uint8(0x20*k+i), uint8(0x80+0x20*k+i)
 			}
+			// an NPC drawn with the follower's chrs (Zelda in her cell), and the sprites' states and types around it:
+			for i := 0; i < fullOAMSpritesSize; i++ {
+				e.WRAM[fullOAMSpritesWRAM+i] = uint8(0x30*k + i)
+			}
+			e.WRAM[0x0AE8], e.WRAM[0x0AEA] = uint8(0x20+k), uint8(0xC0+k)
 		})
 	}
 
@@ -233,6 +238,12 @@ func TestLagCheck_Budgets(t *testing.T) {
 		!bytes.Equal(full[fullOAMSources:fullOAMSources+2*fullOAMShopEntries], e.WRAM[0xCB00:0xCB00+2*fullOAMShopEntries]) ||
 		!bytes.Equal(full[fullOAMTargets:fullOAMTargets+2*fullOAMShopEntries], e.WRAM[0xCB40:0xCB40+2*fullOAMShopEntries]) {
 		t.Errorf("the full OAM copy's shop % x; want the shop and the item graphics stacks", full[fullOAMShop:fullOAMSize])
+	}
+	if !bytes.Equal(full[fullOAMSprites:fullOAMSprites+fullOAMSpritesSize], e.WRAM[fullOAMSpritesWRAM:fullOAMSpritesWRAM+fullOAMSpritesSize]) {
+		t.Errorf("the full OAM copy's sprite table % x; want $0DD0..$0E2F", full[fullOAMSprites:fullOAMSprites+fullOAMSpritesSize])
+	}
+	if d := full[fullOAMNPCDMA : fullOAMNPCDMA+2]; d[0] != e.WRAM[0x0AE8] || d[1] != e.WRAM[0x0AEA] {
+		t.Errorf("the full OAM copy's dma_var6/7 % x; want %02x %02x", d, e.WRAM[0x0AE8], e.WRAM[0x0AEA])
 	}
 	if n := full[fullOAMCount]; n != 3 {
 		t.Errorf("the full OAM copy counted %d copies; want 3", n)

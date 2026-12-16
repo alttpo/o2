@@ -64,7 +64,14 @@ const (
 	fullOAMShop    = fullOAMDrops + underworldmap.DropSlotsMax
 	fullOAMSources = fullOAMShop + 2
 	fullOAMTargets = fullOAMSources + 2*fullOAMShopEntries
-	fullOAMSize    = fullOAMTargets + 2*fullOAMShopEntries
+	// then dma_var6 and dma_var7 ($0AE8, $0AEA) and the sprites' states and types ($0DD0..$0E2F), for the NPCs that
+	// draw with the follower's chrs while the player has no follower (see npcFollower):
+	fullOAMNPCDMA  = fullOAMTargets + 2*fullOAMShopEntries
+	fullOAMSprites = fullOAMNPCDMA + 2
+	fullOAMSize    = fullOAMSprites + fullOAMSpritesSize
+	// fullOAMSprites holds $0DD0..$0E2F, the states ($0DD0) and the types ($0E20) of the 16 sprites:
+	fullOAMSpritesWRAM = 0x0DD0
+	fullOAMSpritesSize = 0x60
 	// fullOAMShopEntries is how many of the stacks' entries the copy has: a shop's items are the first ones the room
 	// queues as it loads:
 	fullOAMShopEntries = 8
@@ -73,14 +80,14 @@ const (
 	// o2 reads it in reads of at most fullOAMReadSize bytes:
 	fullOAMReadSize = 0xFF
 	// fullOAMRefresh is how often an unchanged OAM table is sent again, in frames: views draw it for
-	// remoteSpritesStale (250 ms):
+	// spectate's oamStale (600 ms), several times this with lag frames and delays:
 	fullOAMRefresh = 8
 	// fullOAMPaletteRefresh is how often the palettes it uses are sent again:
 	fullOAMPaletteRefresh = 64
 	// fullOAMCopyCycles is the time check's budget for the copy (lagcheck.go), in cycles of 8 master clocks: the DMAs
-	// of 689 bytes take 689 of them (8 master clocks a byte), which the test emulator doesn't count, and the rest 335
-	// (lagcheck_test.go):
-	fullOAMCopyCycles = 1024
+	// of 785 bytes take 785 of them (8 master clocks a byte), which the test emulator doesn't count, and the rest about
+	// 390 (lagcheck_test.go):
+	fullOAMCopyCycles = 1200
 )
 
 // the copy is between the SRAM stub and the patch signature:
@@ -97,8 +104,9 @@ var fullOAMPak = func() uint32 {
 }()
 
 // emitFullOAMCopy copies the OAM buffer to fullOAMAddr with DMA channel 5 from the WRAM port, as emitLinkOAMCopy does,
-// with the scroll offsets, the sprite sheets and the standing items' graphics slots, and counts the copy. Called with A and X 8-bit; leaves them so. About
-// 890 cycles with its time check (see fullOAMCopyCycles); 12 for the gate test while the gate is off (cycles_test.go).
+// with the scroll offsets, the sprite sheets, the standing items' graphics slots, the shop's item graphics, the sprite
+// table's states and types and dma_var6/7, and counts the copy. Called with A and X 8-bit; leaves them so. About 1170
+// cycles with its time check (see fullOAMCopyCycles); 12 for the gate test while the gate is off (cycles_test.go).
 func emitFullOAMCopy(a *asm.Emitter) {
 	a.Comment("copy the OAM buffer and its extended attributes to SRAM for the players watching (see fulloam.go):")
 	a.PHP()
@@ -180,7 +188,20 @@ func emitFullOAMCopy(a *asm.Emitter) {
 		a.STA_abs(0x4355)
 		a.STX_abs(0x420B)
 	}
+	a.Comment("the sprites' states and types, for the NPCs drawn with the follower's chrs:")
+	a.LDA_imm16_w(fullOAMSpritesWRAM)
+	a.STA_abs(0x2181)
+	a.LDA_imm16_w(uint16((fullOAMAddr + fullOAMSprites) & 0xFFFF))
+	a.STA_abs(0x4352)
+	a.LDA_imm16_w(fullOAMSpritesSize)
+	a.STA_abs(0x4355)
+	a.STX_abs(0x420B)
 	a.SEP(0x20)
+	a.Comment("dma_var6 and dma_var7, which the follower's chrs are uploaded from:")
+	a.LDA_abs(0x0AE8)
+	a.STA_long(fullOAMAddr + fullOAMNPCDMA)
+	a.LDA_abs(0x0AEA)
+	a.STA_long(fullOAMAddr + fullOAMNPCDMA + 1)
 	a.LDA_long(fullOAMAddr + fullOAMCount)
 	a.INC()
 	a.STA_long(fullOAMAddr + fullOAMCount)
@@ -328,9 +349,9 @@ func (g *Game) sendFullOAM() {
 	if !remote && !self {
 		return
 	}
-	// the patch doesn't copy on a frame it ran late in, and the copy is then the last frame's again; it's still sent
+	// (the patch doesn't copy on a frame it ran late in, and the copy is then the last frame's again; it's still sent
 	// when due for a refresh, or views would stop drawing it (OAMFresh) and draw the room's objects in their default
-	// poses instead, as they did while a dialog's text scrolled:
+	// poses instead)
 	// someone new watching gets the table and its palettes at once:
 	audience := g.net.watchers
 	if self {

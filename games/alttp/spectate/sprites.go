@@ -46,6 +46,14 @@ func IsStaticChr(chr uint16) bool {
 // remoteSpritesStale is how long a player's last sprites are drawn; the players' own rule (remotesprites.go):
 const remoteSpritesStale = 250 * time.Millisecond
 
+// oamStale is how long a player's last whole OAM table is drawn. An unchanged table (during a dialog, a received
+// item's message, a telepathic tile: the game stops the sprites) is sent again only every 8 game frames (fulloam.go's
+// fullOAMRefresh, 133 ms), which the game's lag frames (drawing a text box) and the SNES's and the network's delays
+// stretch: with remoteSpritesStale the views drew the room's objects in their first poses and no Link between two
+// of them, flickering. It stays well under a second, which a player that stopped sending (out of the game's modules,
+// gone) is drawn for:
+const oamStale = 600 * time.Millisecond
+
 // isBadTimeToDraw is the players' rule for not drawing a player (remotesprites.go).
 func isBadTimeToDraw(module, sub uint8) bool {
 	if module <= 0x05 || module == 0x14 || module >= 0x1B {
@@ -181,9 +189,9 @@ func (p *PlayerSnapshot) palettes(cgram *[0x100]uint16) (pal [8][16]uint16) {
 	return
 }
 
-// OAMFresh reports whether the player's whole OAM table is recent enough to draw at now, as their sprites are.
+// OAMFresh reports whether the player's whole OAM table is recent enough to draw at now (see oamStale).
 func (p *PlayerSnapshot) OAMFresh(now time.Time) bool {
-	return !p.OAMAt.IsZero() && now.Sub(p.OAMAt) < remoteSpritesStale
+	return !p.OAMAt.IsZero() && now.Sub(p.OAMAt) < oamStale
 }
 
 // drawList draws OAM entries into sp, back to front, moved by (dx, dy) (the scroll offsets they were drawn with less

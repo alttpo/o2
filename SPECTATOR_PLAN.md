@@ -937,3 +937,18 @@ in parallel and a slow one never holds up the others.
     half left alone. Players report the area they warp from until subsubmodule 3 (frame ~178, when the colors are
     nearly back), so the view draws the same area in the other world from the first step back from white
     (`fadeState.otherWorld`) and loads it while the screen washes out. No waving HDMA. `TestFadeState_Warp`.
+- [x] 32. Dialogs and NPCs drawn with the follower's chrs:
+  - During a dialog, a received item's message or a telepathic tile the game stops the sprites, so the OAM table
+    doesn't change and o2 sends it again only every 8 game frames (133 ms). Views drew it for 250 ms
+    (remoteSpritesStale), which the lag frames of drawing a text box and the SNES's and the network's delays used
+    up (150 ms between tables at real-time pace in the scenario harness, with neither), so views flickered to the
+    room's objects in their first poses and no Link. The OAM table is now drawn for `oamStale` (600 ms). Checked in
+    bsnes-headless that the patch copies the table on every game frame of a dialog.
+  - Zelda in her cell and the sanctuary, the old man, the blind maiden and the crystal maidens draw with the follower's
+    chrs ($20-$23, $30-$33, from dma_var6/7) while the player has no follower: their SpritePrep (the crystal cutscene
+    for the maidens) runs LoadFollowerGraphics for a follower set just for it. Views bound those chrs only for a
+    follower, so drew nothing. The whole OAM table's copy now has the sprites' states and types ($0DD0..$0E2F) and
+    dma_var6/7; `npcFollower` picks the follower whose graphics the NPC loaded (Zelda $01; the old man $04; the
+    blind maiden $06; a crystal maiden Zelda in dungeon 24, else $06) and o2 binds the chrs to fact 0x01 in
+    MsgSpriteChrs while it's watched. `TestNPCFollowerChrs_MatchGame` (bsnes-headless: Zelda in the sanctuary, the
+    bound tiles equal VRAM), `TestNPCFollower`; the copy's budget is 1200 cycles (381 measured + 785 DMA bytes).

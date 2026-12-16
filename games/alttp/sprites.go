@@ -238,8 +238,30 @@ func (g *Game) linkChrTiles() (tiles [0x40]uint16) {
 // dma_var7 in the copy of its sprites (see emitFollowerCopy).
 func (s *linkSpriteSync) followerChrTiles(tiles *[0x40]uint16) {
 	fc := s.oamCopy[linkOAMCopyFollower:]
+	bindFollowerChrs(tiles, fc[lfcFollower], [2]uint8(fc[lfcDMA:lfcDMA+2]))
+}
+
+// npcFollowerChrTiles sets the tiles of fact 0x01 that the follower's chrs show while the player has no follower
+// drawn but an NPC draws with those chrs (Zelda in her cell, the old man, the maidens; see npcFollower), from the
+// whole OAM table's copy, which has the sprite table and dma_var6 and dma_var7. Only while the copy is made, for the
+// views (fullOAMWanted).
+func (g *Game) npcFollowerChrTiles(tiles *[0x40]uint16) {
+	if g.linkSprites.oamCopy[linkOAMCopyFollower+lfcFollower] != 0 || !g.fullOAMWanted() {
+		return
+	}
+	buf := g.fullOAM.buf[:]
+	f := npcFollower(buf[fullOAMSprites:fullOAMSprites+fullOAMSpritesSize], g.wram[0x040C])
+	if f == 0 {
+		return
+	}
+	bindFollowerChrs(tiles, f, [2]uint8(buf[fullOAMNPCDMA:fullOAMNPCDMA+2]))
+}
+
+// bindFollowerChrs sets the tiles of fact 0x01 that the follower's chrs show for follower's graphics, uploaded from
+// dma_var6 and dma_var7 (dma).
+func bindFollowerChrs(tiles *[0x40]uint16, follower uint8, dma [2]uint8) {
 	for _, r := range followerChrRows {
-		t := followerFactTile(fc[lfcFollower], fc[lfcDMA+r.dma])
+		t := followerFactTile(follower, dma[r.dma])
 		if t == noFactTile {
 			continue
 		}
@@ -361,6 +383,7 @@ func (g *Game) readLinkSprites() {
 	}
 	s.chrTiles = g.linkChrTiles()
 	s.followerChrTiles(&s.chrTiles)
+	g.npcFollowerChrTiles(&s.chrTiles)
 
 	s.sprites = s.sprites[:0]
 	for j := 0; j < linkOAMCount; j++ {

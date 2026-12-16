@@ -178,3 +178,39 @@ func followerFactTile(follower, dma uint8) uint16 {
 	}
 	return uint16(follower)*followerFactTiles + uint16(dma>>4)
 }
+
+// The NPCs that draw with the follower's chrs ($20-$23, $30-$33, from dma_var6 and dma_var7) while the player has no
+// follower: their SpritePrep (or the crystal cutscene, for the maidens) runs LoadFollowerGraphics for a follower they
+// set just for it, and puts $7EF3CC back to 0:
+const (
+	npcZelda         = 0x76 // SpritePrep_Zelda_bounce: Zelda ($01), in her cell and the sanctuary
+	npcOldMan        = 0xAD // SpritePrep_OldMan_bounce: the old man ($04)
+	npcCrystalMaiden = 0xAB // CrystalCutscene_SpawnMaiden: Zelda ($01) in Turtle Rock, else the blind maiden ($06)
+	npcBlindMaiden   = 0xB7 // SpritePrep_BlindMaiden: the blind maiden ($06)
+	// the crystal maiden's dungeon (cur_palace_index_x2, $040C) that is Zelda:
+	crystalMaidenZeldaDungeon = 24
+)
+
+// npcFollower returns the follower whose graphics an NPC had LoadFollowerGraphics build, from the sprites' states and
+// types (sprites: $0DD0..$0E2F) and the dungeon ($040C); 0 if no such NPC is alive.
+func npcFollower(sprites []byte, dungeon uint8) uint8 {
+	for k := 0; k < 16; k++ {
+		if sprites[k] == 0 {
+			continue
+		}
+		switch sprites[0x0E20-0x0DD0+k] {
+		case npcZelda:
+			return 0x01
+		case npcOldMan:
+			return 0x04
+		case npcBlindMaiden:
+			return 0x06
+		case npcCrystalMaiden:
+			if dungeon == crystalMaidenZeldaDungeon {
+				return 0x01
+			}
+			return 0x06
+		}
+	}
+	return 0
+}
