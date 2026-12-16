@@ -371,6 +371,9 @@ func (g *Game) sendUnsynced() {
 		return
 	} else {
 		st.unsyncedFrame, st.unsyncedFrameOK = f, true
+		// the frame number the packets carry (see makeBroadcastMessage), which the synced path in readMainComplete
+		// otherwise keeps; left stale here, every packet sent from a menu would carry the frame it was entered on:
+		g.lastGameFrame = f
 	}
 	if g.spectating() || g.local.Index() < 0 && !g.spectatesSelf() || g.IsResetting() {
 		return

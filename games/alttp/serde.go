@@ -175,6 +175,10 @@ func (g *Game) Deserialize(r io.Reader, p *Player) (err error) {
 	return g.deserializeWith(g.deserTable, data, p)
 }
 
+// staleFrames is how many frames before the last packet's a packet is taken to have arrived out of order (and is
+// discarded) rather than to come after the sender's game reset.
+const staleFrames = 16
+
 // deserializeWith parses a game packet with the deserializers of table. A shadow player (see spectate.go) is given a
 // table of only some messages, and skips the others without logging them.
 func (g *Game) deserializeWith(table map[MessageType]DeserializeFunc, data []byte, p *Player) (err error) {
@@ -182,14 +186,15 @@ func (g *Game) deserializeWith(table map[MessageType]DeserializeFunc, data []byt
 		return fmt.Errorf("alttp: deserialize: empty packet")
 	}
 
-	// discard stale frame data:
+	// discard stale frame data: a packet from up to staleFrames frames before the last one arrived out of order. A
+	// frame further back is the sender's game reset or reloaded (save and quit), whose $1A starts over anywhere:
 	frame := data[0]
 	nextFrame := int(frame)
 	lastFrame := int(p.Frame)
 	if lastFrame-nextFrame >= 128 {
 		lastFrame -= 256
 	}
-	if nextFrame < lastFrame {
+	if nextFrame < lastFrame && lastFrame-nextFrame <= staleFrames {
 		g.log.Printf("alttp: discard stale frame data (%d < %d)\n", nextFrame, lastFrame)
 		return
 	}

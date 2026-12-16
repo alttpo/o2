@@ -822,6 +822,35 @@ func TestAlttpoCompat_UnknownMessageTypeKeepsPacket(t *testing.T) {
 	}
 }
 
+// TestAlttpoCompat_StaleFrameAfterReset discards a packet that arrives a few frames late, but takes one far behind the
+// last (the sender's game reloaded, its $1A starting over) as the start of its new frames.
+func TestAlttpoCompat_StaleFrameAfterReset(t *testing.T) {
+	gs, err := createTestGameSync("VT test", "o2player", io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := gs.g
+
+	send := func(frame uint8, x uint16) {
+		p := newAlttpoPacket(3, frame)
+		p.location(0x07, 0x04, 0x010012, x, 0)
+		p.send(t, g)
+	}
+	send(222, 0x1000)
+	send(220, 0x1001)
+	if x := g.players[3].X; x != 0x1000 {
+		t.Errorf("expected the late packet to be discarded; x = %04x", x)
+	}
+	send(98, 0x1002)
+	if x := g.players[3].X; x != 0x1002 {
+		t.Errorf("expected the packet after a reset to be read; x = %04x", x)
+	}
+	send(99, 0x1003)
+	if x, f := g.players[3].X, g.players[3].Frame; x != 0x1003 || f != 99 {
+		t.Errorf("expected the frames after the reset to be read; x = %04x, frame = %d", x, f)
+	}
+}
+
 // TestAlttpoCompat_TransitionSeenByBothRooms has g2 scroll from g1's room into g3's: during the transition g2 reports
 // the room being left and is in the sector of the one being entered, and sends its sprites to both, so g1 and g3 both
 // draw it on every frame of the transition. A server with multi-sector gets one broadcast-sectors for the sprites, an
