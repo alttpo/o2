@@ -443,7 +443,7 @@ func (g *Game) addLinkSprites(m *gameBroadcastMessage) {
 	}
 
 	// the bindings and palettes first, so that receivers have them for the sprites:
-	_ = m.add(func(w io.Writer) error { return SerializeSpriteChrs(w, s.sprites, &s.chrTiles) })
+	_ = m.add(func(w io.Writer) error { return SerializeSpriteChrs(w, s.sprites, &s.chrTiles, s.npcChrs) })
 	_ = m.add(func(w io.Writer) error { return g.SerializeSpritePalettes(w, sendPalette) })
 	_ = m.add(func(w io.Writer) error { return SerializeSprites(w, s.sprites) })
 	// after the sprites, which clear what receivers have of these:

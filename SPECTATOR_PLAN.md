@@ -952,3 +952,6 @@ in parallel and a slow one never holds up the others.
     blind maiden $06; a crystal maiden Zelda in dungeon 24, else $06) and o2 binds the chrs to fact 0x01 in
     MsgSpriteChrs while it's watched. `TestNPCFollowerChrs_MatchGame` (bsnes-headless: Zelda in the sanctuary, the
     bound tiles equal VRAM), `TestNPCFollower`; the copy's budget is 1200 cycles (381 measured + 785 DMA bytes).
+  - Fix: MsgSpriteChrs sends only the rows the sent sprites use, and the NPC is in the whole OAM table, not among
+    them, so the bindings never left o2 and views still drew no Zelda. `linkSpriteSync.npcChrs` makes
+    `SerializeSpriteChrs` send the follower's rows too (`TestSerializeSpriteChrs_NPCChrs`).

@@ -214,3 +214,33 @@ func TestNPCFollower(t *testing.T) {
 		}
 	}
 }
+
+// An NPC drawn with the follower's chrs is in the whole OAM table, not in the sprites o2 sends, so MsgSpriteChrs
+// carries the follower's chrs' bindings for it with npcChrs; views drew no Zelda in the sanctuary without them.
+func TestSerializeSpriteChrs_NPCChrs(t *testing.T) {
+	var tiles [0x40]uint16
+	for i := range tiles {
+		tiles[i] = noFactTile
+	}
+	bindFollowerChrs(&tiles, 0x01, [2]uint8{0x00, 0x20})
+	// one of Link's sprites, whose chr has no tile here: only the follower's rows can be bound:
+	link := []linkSprite{{b: [5]byte{0x80, 0x80, 0x00, 0x00, 0x00}}}
+	for _, npc := range []bool{false, true} {
+		var w bytes.Buffer
+		if err := SerializeSpriteChrs(&w, link, &tiles, npc); err != nil {
+			t.Fatal(err)
+		}
+		p := &Player{}
+		if w.Len() > 0 {
+			if err := (&Game{}).DeserializeSpriteChrs(p, bytes.NewReader(w.Bytes()[1:])); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, c := range []int{0x20, 0x21, 0x22, 0x23, 0x30, 0x31, 0x32, 0x33} {
+			ch := p.Sprites.chrs[c]
+			if ok := ch.ok && ch.fact == factFollowerGraphics && ch.tile == tiles[c]; ok != npc {
+				t.Errorf("npcChrs %v: chr $%02x bound %v (%+v); want %v", npc, c, ok, ch, npc)
+			}
+		}
+	}
+}

@@ -134,6 +134,9 @@ type linkSpriteSync struct {
 	// the tiles of fact 0x00 that Link's chrs $00..$1F show this frame, and of fact 0x01 that the follower's chrs
 	// $20-$23 and $30-$33 show (see followerChrRows); noFactTile where none:
 	chrTiles [0x40]uint16
+	// npcChrs is set while chrTiles binds the follower's chrs for an NPC (see npcFollowerChrTiles): the views draw
+	// the NPC from the whole OAM table, so the bindings are sent though none of the sprites sent use them:
+	npcChrs bool
 }
 
 func (g *Game) initSpriteSync() {
@@ -245,16 +248,18 @@ func (s *linkSpriteSync) followerChrTiles(tiles *[0x40]uint16) {
 // drawn but an NPC draws with those chrs (Zelda in her cell, the old man, the maidens; see npcFollower), from the
 // whole OAM table's copy, which has the sprite table and dma_var6 and dma_var7. Only while the copy is made, for the
 // views (fullOAMWanted).
-func (g *Game) npcFollowerChrTiles(tiles *[0x40]uint16) {
+// It reports whether it bound them.
+func (g *Game) npcFollowerChrTiles(tiles *[0x40]uint16) bool {
 	if g.linkSprites.oamCopy[linkOAMCopyFollower+lfcFollower] != 0 || !g.fullOAMWanted() {
-		return
+		return false
 	}
 	buf := g.fullOAM.buf[:]
 	f := npcFollower(buf[fullOAMSprites:fullOAMSprites+fullOAMSpritesSize], g.wram[0x040C])
 	if f == 0 {
-		return
+		return false
 	}
 	bindFollowerChrs(tiles, f, [2]uint8(buf[fullOAMNPCDMA:fullOAMNPCDMA+2]))
+	return true
 }
 
 // bindFollowerChrs sets the tiles of fact 0x01 that the follower's chrs show for follower's graphics, uploaded from
@@ -383,7 +388,7 @@ func (g *Game) readLinkSprites() {
 	}
 	s.chrTiles = g.linkChrTiles()
 	s.followerChrTiles(&s.chrTiles)
-	g.npcFollowerChrTiles(&s.chrTiles)
+	s.npcChrs = g.npcFollowerChrTiles(&s.chrTiles)
 
 	s.sprites = s.sprites[:0]
 	for j := 0; j < linkOAMCount; j++ {
@@ -497,9 +502,17 @@ func SerializeSprites(w io.Writer, sprites []linkSprite) error {
 
 // SerializeSpriteChrs writes MsgSpriteChrs: `u8 count`, then per binding `u8 chr, u8 n, u8 factNum, u16 factTile`:
 // chrs [chr, chr+n) show tiles [factTile, factTile+n) of the fact. Only the rows of Link's and the follower's chrs
-// (spriteChrRows) that the sprites show are bound.
-func SerializeSpriteChrs(w io.Writer, sprites []linkSprite, tiles *[0x40]uint16) error {
+// (spriteChrRows) that the sprites show are bound, and the follower's with npcChrs (see linkSpriteSync.npcChrs).
+func SerializeSpriteChrs(w io.Writer, sprites []linkSprite, tiles *[0x40]uint16, npcChrs bool) error {
 	var used [0x40]bool
+	if npcChrs {
+		// an NPC in the whole OAM table draws with the follower's chrs:
+		for _, r := range followerChrRows {
+			for k := uint8(0); k < r.n; k++ {
+				used[r.chr+k] = true
+			}
+		}
+	}
 	for _, sp := range sprites {
 		if sp.b[3]&1 != 0 {
 			continue
